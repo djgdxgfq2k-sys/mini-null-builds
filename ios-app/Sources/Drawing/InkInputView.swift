@@ -19,6 +19,8 @@ final class InkInputView: UIView {
     private var seed: UInt32 = 0
     private var generation = 0
     private var pendingPreview: Int?
+    private var previewTask: DispatchWorkItem?
+    private var previewPredicted: [InkSample] = []
     private var awaitingEnd = false
     private var completion: DispatchWorkItem?
     private var holdTask: DispatchWorkItem?
@@ -77,9 +79,8 @@ final class InkInputView: UIView {
             else if value.time > (samples.last?.time ?? -.infinity) { samples.append(value) }
         }
         if let base = recognizedBase, let point = samples.last?.point { recognized = snap(base.adjusted(from: holdHandle, to: point)) }
-        else if strokeSettings.tool == .shapes && !strokeSettings.holdForShapes { recognized = ShapeRecognition.recognize(samples.map(\.point)).map(snap) }
         else { scheduleRecognition() }
-        updatePreview(predicted: strokeSettings.reduceLatency ? predicted : [])
+        schedulePreview(predicted: strokeSettings.reduceLatency ? predicted : [])
     }
     func endStroke() {
         guard active else { return }
@@ -89,17 +90,17 @@ final class InkInputView: UIView {
             let expected = generation
             let task = DispatchWorkItem { [weak self] in if self?.generation == expected { self?.finishStroke() } }; completion = task
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: task)
-            updatePreview(predicted: [])
+            refreshPreview(predicted: [])
         } else { finishStroke() }
     }
     func updateEstimate(_ sample: InkSample) {
         guard active, let id = sample.estimateID, let i = samples.firstIndex(where: { $0.estimateID == id }) else { return }
-        samples[i] = sample; updatePreview(predicted: [])
+        samples[i] = sample; schedulePreview(predicted: [])
         if awaitingEnd && !samples.contains(where: \.awaitingUpdate) { finishStroke() }
     }
     func cancelStroke() {
         guard active else { return }
-        completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil; active = false; activeTouch = nil; awaitingEnd = false; samples.removeAll(keepingCapacity: true)
+        completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil; cancelPreview(); active = false; activeTouch = nil; awaitingEnd = false; samples.removeAll(keepingCapacity: true)
         preview.drawing = PKDrawing(); restoreScrolling(); onInteraction?(false)
     }
     func finishPendingStroke() { if active { finishStroke() } }
@@ -110,7 +111,7 @@ final class InkInputView: UIView {
     }
     private func finishStroke() {
         guard active else { return }
-        completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil
+        completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil; cancelPreview(); refreshShapeRecognition()
         let strokes = InkBuilder.strokes(samples, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized)
         active = false; activeTouch = nil; awaitingEnd = false; samples.removeAll(keepingCapacity: true)
         pendingPreview = generation
@@ -121,6 +122,35 @@ final class InkInputView: UIView {
     }
     private func updatePreview(predicted: [InkSample]) {
         preview.drawing = PKDrawing(strokes: InkBuilder.strokes(samples + predicted.filter { $0.time > (samples.last?.time ?? -.infinity) }, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized))
+    }
+    /// Input can deliver several coalesced/estimated updates per display frame. Building a complete
+    /// PencilKit stroke for every one makes long strokes quadratic, while only the latest frame is visible.
+    private func schedulePreview(predicted: [InkSample]) {
+        previewPredicted = predicted
+        guard previewTask == nil else { return }
+        let expected = generation
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.previewTask = nil
+            guard self.active, self.generation == expected else { return }
+            let predicted = self.previewPredicted; self.previewPredicted.removeAll(keepingCapacity: true)
+            self.refreshPreview(predicted: predicted)
+        }
+        previewTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: task)
+    }
+    private func refreshPreview(predicted: [InkSample]) {
+        cancelPreview()
+        refreshShapeRecognition()
+        updatePreview(predicted: predicted)
+    }
+    private func refreshShapeRecognition() {
+        if recognizedBase == nil, strokeSettings.tool == .shapes, !strokeSettings.holdForShapes {
+            recognized = ShapeRecognition.recognize(samples.map(\.point)).map(snap)
+        }
+    }
+    private func cancelPreview() {
+        previewTask?.cancel(); previewTask = nil; previewPredicted.removeAll(keepingCapacity: true)
     }
     private func snap(_ shape: RecognizedShape) -> RecognizedShape { strokeSettings.roundedShapes ? (snapShape?(shape) ?? shape) : shape }
     func recognizeHeldShape() {

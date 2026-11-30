@@ -105,7 +105,10 @@ import PencilKit
     private func ensureEntries(around index: Int, includeVisible: Bool) {
         guard !pages.isEmpty else { return }
         // Pages are built a few pages ahead so scrolling never shows a page being drawn in.
-        var lower = max(0, index - 3), upper = min(pages.count - 1, index + 3)
+        // Opening a notebook used to synchronously decode seven pages before the first frame.
+        // One neighbor on either side is enough until layout identifies the actual visible range.
+        let initialRadius = fitted ? 3 : 1
+        var lower = max(0, index - initialRadius), upper = min(pages.count - 1, index + initialRadius)
         if includeVisible && fitted {
             let visible = stack.convert(scroll.bounds, from: scroll)
             let indices = visibleIndices(in: visible)

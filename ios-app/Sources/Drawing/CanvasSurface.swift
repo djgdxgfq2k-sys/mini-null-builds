@@ -151,6 +151,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         private(set) var drawing = PKDrawing() { didSet { needsSave = true; drawingGeneration += 1 } }
         private var needsSave = false
         private var drawingGeneration = 0
+        private var snapAnchorGeneration = -1
+        private var snapAnchors: [CGPoint] = []
         private var saveGeneration = 0
         private let persistenceQueue = DispatchQueue(label: "studio.nullmini.page-save", qos: .utility)
         private(set) var usingTool = false
@@ -222,10 +224,13 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             }
             view.inkInput.snapShape = { [weak self] shape in
                 guard let self else { return shape }
-                let anchors = self.drawing.strokes.flatMap { stroke -> [CGPoint] in
-                    [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
+                if self.snapAnchorGeneration != self.drawingGeneration {
+                    self.snapAnchors = self.drawing.strokes.flatMap { stroke -> [CGPoint] in
+                        [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
+                    }
+                    self.snapAnchorGeneration = self.drawingGeneration
                 }
-                return shape.snapped(to: anchors)
+                return shape.snapped(to: self.snapAnchors)
             }
             view.onErase = { [weak self] points in
                 guard let self, let settings = self.currentSettings, settings.tool == .eraser, !settings.readOnly else { return }
@@ -1004,17 +1009,23 @@ final class InkDetailView: UIView {
 
 /// Temporary on-device log (Documents/ink-diagnostics.log) to find where strokes get lost.
 enum InkDiagnostics {
+    /// The temporary diagnostics file is disabled: formatting stroke statistics and opening a file from the
+    /// render/input paths is itself enough to distort latency on large pages.
+    private static let enabled = false
     private static let queue = DispatchQueue(label: "studio.nullmini.ink-diagnostics", qos: .utility)
     private static let scaleLock = NSLock()
     private static var loggedScales = Set<Int>()
-    static func logOnce(scale: Int, _ line: String) {
+    static func logOnce(scale: Int, _ line: @autoclosure () -> String) {
+        guard enabled else { return }
         scaleLock.lock(); let inserted = loggedScales.insert(scale).inserted; scaleLock.unlock()
-        if inserted { log(line) }
+        if inserted { log(line()) }
     }
     private static let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ink-diagnostics.log")
-    static func log(_ line: String) {
+    static func log(_ line: @autoclosure () -> String) {
+        guard enabled else { return }
         let date = Date()
-        queue.async { write(line, at: date) }
+        let text = line()
+        queue.async { write(text, at: date) }
     }
     private static func write(_ line: String, at date: Date) {
         let text = ISO8601DateFormatter().string(from: date) + " " + line + String(UnicodeScalar(10))
