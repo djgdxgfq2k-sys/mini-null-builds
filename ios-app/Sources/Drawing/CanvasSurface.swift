@@ -363,9 +363,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                         return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: controls, creationDate: s.path.creationDate), transform: s.transform, mask: s.mask, randomSeed: s.randomSeed)
                     }
                 }
-                // Ballpoint is deliberately even. The other writing tools keep the pressure, graphite
-                // shading and tapered ends produced above instead of falling back to PencilKit's plain line.
-                if settings.strokePattern == .solid && shape == nil && settings.tool == .pen && settings.penStyle == .ballpoint { made = [stroke.densified()] }
+                // Plain writing stays exactly as PencilKit drew it; only patterns, held shapes and tape rebuild.
+                if settings.strokePattern == .solid && shape == nil && !(settings.tool == .marker && settings.tape) && settings.tool != .shapes { made = [stroke.densified()] }
                 rebuilt += made
             }
             let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy { $0.path.creationDate == $1.path.creationDate && $0.path.count == $1.path.count && $0.ink.inkType == $1.ink.inkType && $0.path.first?.size == $1.path.first?.size }
