@@ -48,16 +48,16 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
         ZStack {
             // The library stays alive under an open notebook, so closing it returns to the same folder and scroll position.
             LibraryView()
-                .scaleEffect(store.active == nil ? 1 : 0.97)
+                .opacity(store.active == nil ? 1 : 0.85)
                 .allowsHitTesting(store.active == nil).accessibilityHidden(store.active != nil)
             if let item = store.item(store.active) {
                 // Opening zooms the notebook out of the card that was tapped, closing zooms it back.
                 EditorView(bookID:item.id).id(item.id)
-                    .transition(.scale(scale: 0.12, anchor: store.openAnchor).combined(with: .opacity))
+                    .transition(.scale(scale: 0.2, anchor: store.openAnchor).combined(with: .opacity))
                     .zIndex(1)
             }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.9), value: store.active)
+        .animation(.spring(response: 0.45, dampingFraction: 1.0), value: store.active)
         .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages" }
         .alert("Hinweis",isPresented:Binding(get:{ store.error != nil },set:{ if !$0 {store.error = nil} })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }

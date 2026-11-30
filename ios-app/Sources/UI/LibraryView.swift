@@ -182,10 +182,9 @@ import PhotosUI
                                 ForEach(visible) { item in itemCard(item) }
                             }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 40)
                         }
-                        if visible.isEmpty {
-                            ContentUnavailableView(librarySection ?? (trash ? "Papierkorb ist leer" : "Keine Ergebnisse"), systemImage: trash ? "trash" : "doc.text.magnifyingglass", description: Text(query.isEmpty ? "Hier werden deine Dokumente angezeigt." : "Keine Dokumente für diese Suche.")).padding(.top, 80)
-                        }
+                        if visible.isEmpty { emptyState.padding(.top, 92) }
                     }.scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.always)
                     .id(locationKey)
                     .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)).combined(with: .opacity))
                     }.clipped()
@@ -201,7 +200,9 @@ import PhotosUI
             Spacer()
             if folder != nil { Text(heading).font(.system(size: 15, weight: .semibold)); Spacer() }
             HStack(spacing: 0) {
-                Button { searchShown.toggle() } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 23).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
+                Button {
+                    if searchShown { query = ""; searchShown = false } else { searchShown = true }
+                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 23).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
                 Button { notifications.toggle() } label: { Image(systemName: "bell").font(.system(size: 22)).frame(width: 54, height: 40) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
                         VStack { HStack { Button { notifications = false } label: { Image(systemName: "xmark") }; Spacer(); Text("Benachrichtigungen").font(.system(size: 15, weight: .semibold)); Spacer() }.padding(); Spacer(); Text("Keine neuen Benachrichtigungen").font(.system(size: 13)).foregroundStyle(Theme.secondary); Spacer() }.frame(width: 330, height: 540).background(Theme.popover).presentationBackground(Theme.popover)
@@ -270,7 +271,7 @@ import PhotosUI
     private func navigate(favorites: Bool = false, trash: Bool = false) {
         navigationGeneration += 1
         forward = true
-        withAnimation(.easeInOut(duration: 0.25)) { self.favorites = favorites; self.trash = trash; librarySection = nil; folder = nil; filter = "Alle"; selecting = false; selectedIDs.removeAll(); activeMenu = nil }
+        withAnimation(.easeInOut(duration: 0.25)) { self.favorites = favorites; self.trash = trash; librarySection = nil; folder = nil; filter = "Alle"; query = ""; searchShown = false; selecting = false; selectedIDs.removeAll(); activeMenu = nil }
     }
     private var locationKey: String { (folder ?? "root") + (trash ? "/trash" : "") + (favorites ? "/favorites" : "") + (librarySection ?? "") + (listLayout ? "/list" : "") }
     /// Folders push like Goodnotes: the direction is set first so both the leaving and the arriving grid slide the same way.
@@ -280,7 +281,7 @@ import PhotosUI
         let generation = navigationGeneration
         DispatchQueue.main.async {
             guard navigationGeneration == generation else { return }
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { folder = target; favorites = false; activeMenu = nil; contextID = nil }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.92)) { folder = target; favorites = false; query = ""; searchShown = false; activeMenu = nil; contextID = nil }
         }
     }
     private func remember(_ location: CGPoint) {
@@ -371,19 +372,20 @@ import PhotosUI
                 Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).font(.system(size: 19)).foregroundStyle(selecting ? Theme.accent : Color(hex: "#BDBDBD")).frame(width: 30, height: 30) }
                     .padding(.trailing, item.folder ? 10 : 14).padding(.top, item.folder ? 39 : 5).accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
-            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); chevron(item) }.frame(minHeight: 28).padding(.top, 9)
+            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 9)
             Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 10)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1)
         }
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
-        .contextMenu { contextActions(item) }
+        .contextMenu { if !selecting { contextActions(item) } }
     }
     private func itemRow(_ item: LibraryItem) -> some View {
         HStack(spacing: 16) {
             Button { open(item) } label: { HStack(spacing: 16) { Image(systemName: item.folder ? (item.symbol ?? "folder.fill") : "book.closed.fill").font(.system(size: 26)).foregroundStyle(Color(hex: item.color)); VStack(alignment: .leading, spacing: 4) { Text(item.title).foregroundStyle(.white); Text(Theme.libraryDate.string(from: item.modified)).font(.caption).foregroundStyle(Theme.secondary) } }.frame(maxWidth: .infinity, alignment: .leading) }
-            Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).foregroundStyle(selecting ? Theme.accent : Theme.secondary) }; chevron(item)
+            Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).foregroundStyle(selecting ? Theme.accent : Theme.secondary) }
+            if !selecting { chevron(item) }
         }.padding(.vertical, 14)
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
-        .contextMenu { contextActions(item) }
+        .contextMenu { if !selecting { contextActions(item) } }
     }
     private func chevron(_ item: LibraryItem) -> some View {
         Button { contextID = item.id } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 24, height: 32) }.accessibilityLabel("Optionen für \(item.title)")
@@ -392,6 +394,7 @@ import PhotosUI
                     if trash { menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil } }
                     else {
                         if item.folder { menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }; menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }; Divider().overlay(Theme.border) }
+                        menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id); contextID = nil }
                         menuRow("Umbenennen", symbol: "pencil") { editItem = item; title = item.title; contextID = nil; renaming = true }
                         menuRow("Bewegen", symbol: "folder") { edit(item, action: .move) }
                         Divider().overlay(Theme.border)
@@ -407,12 +410,28 @@ import PhotosUI
         if trash { Button("Wiederherstellen", systemImage: "arrow.uturn.backward") { store.restore(item.id) } }
         else {
             if item.folder { Button("Farbe anpassen", systemImage: "paintpalette") { edit(item, action: .color) }; Button("Symbol festlegen", systemImage: "star.square") { edit(item, action: .symbol) } }
+            Button(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", systemImage: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id) }
             Button("Umbenennen", systemImage: "pencil") { editItem = item; title = item.title; renaming = true }
             Button("Bewegen", systemImage: "folder") { edit(item, action: .move) }
             Button("In Papierkorb", systemImage: "trash", role: .destructive) { store.trash(item.id) }
         }
     }
     private func edit(_ item: LibraryItem, action: LibraryEdit) { editItem = item; contextID = nil; editing = action }
+    @ViewBuilder private var emptyState: some View {
+        if librarySection == "Geteilt" {
+            LibraryEmptyState(kind: .shared, title: "Möchtest du ein Dokument teilen?", detail: "Tippe bei einem Dokument auf Teilen, um gemeinsam daran zu arbeiten.")
+        } else if favorites {
+            LibraryEmptyState(kind: .favorites, title: "Bessere Übersicht mit Favoriten", detail: "Markiere wichtige Dokumente und Ordner mit einem Stern.")
+        } else if trash {
+            LibraryEmptyState(kind: .trash, title: "Papierkorb ist leer", detail: "Gelöschte Dokumente und Ordner werden hier angezeigt.")
+        } else if !query.isEmpty {
+            LibraryEmptyState(kind: .search, title: "Keine Ergebnisse", detail: "Keine Dokumente für diese Suche.")
+        } else if folder != nil {
+            LibraryEmptyState(kind: .folder, title: "Dieser Ordner ist leer", detail: "Erstelle ein neues Dokument oder verschiebe vorhandene Dokumente hierher.")
+        } else {
+            LibraryEmptyState(kind: .documents, title: "Noch keine Dokumente", detail: "Tippe auf Neu, um dein erstes Dokument zu erstellen.")
+        }
+    }
     private func colorChoices(selected: String, action: @escaping (String) -> Void) -> some View {
         FolderColorGrid(selected: selected, action: action)
     }
@@ -433,6 +452,39 @@ import PhotosUI
                 }
             }.goodnotesSheet().navigationTitle(action.rawValue).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { editing = nil } } }
         }.presentationDetents([.medium]).preferredColorScheme(.dark)
+    }
+}
+
+private struct LibraryEmptyState: View {
+    enum Kind { case documents, folder, favorites, shared, trash, search }
+    let kind: Kind
+    let title: String
+    let detail: String
+    private var symbol: String {
+        switch kind {
+        case .documents: return "doc.text"
+        case .folder: return "shippingbox.fill"
+        case .favorites: return "star.fill"
+        case .shared: return "puzzlepiece.extension.fill"
+        case .trash: return "trash"
+        case .search: return "doc.text.magnifyingglass"
+        }
+    }
+    private var color: Color {
+        switch kind {
+        case .folder: return Color(hex: "#B66A3C")
+        case .favorites: return Color(hex: "#E3B847")
+        case .shared: return Color(hex: "#9A4D8F")
+        default: return Color(hex: "#A3B7DF")
+        }
+    }
+    var body: some View {
+        VStack(spacing: 0) {
+            Image(systemName: symbol).font(.system(size: 72, weight: .light)).foregroundStyle(color)
+                .frame(height: 104).symbolRenderingMode(.hierarchical)
+            Text(title).font(.system(size: 15, weight: .semibold)).padding(.top, 18)
+            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(maxWidth: 310).padding(.top, 8)
+        }.frame(maxWidth: .infinity)
     }
 }
 private enum LibraryEdit: String, Identifiable { case color = "Farbe anpassen", symbol = "Symbol festlegen", move = "Bewegen"; var id: String { rawValue } }

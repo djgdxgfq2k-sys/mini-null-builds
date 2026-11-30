@@ -38,7 +38,7 @@ enum EditorTool: String, CaseIterable, Codable {
 }
 struct ToolSettings: Equatable, Codable {
     var tool = EditorTool.pen
-    var color = "#000001"
+    var color = "display-p3:#69A7F8"
     var width: CGFloat = 1
     var widthPresets: [CGFloat] = [1, 2, 4]
     var strokePattern = StrokePattern.solid
@@ -358,8 +358,9 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                         return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: controls, creationDate: s.path.creationDate), transform: s.transform, mask: s.mask, randomSeed: s.randomSeed)
                     }
                 }
-                // Plain writing stays exactly as PencilKit drew it; only patterns, held shapes and tape rebuild.
-                if settings.strokePattern == .solid && shape == nil && !(settings.tool == .marker && settings.tape) && settings.tool != .shapes { made = [stroke.densified()] }
+                // Ballpoint is deliberately even. The other writing tools keep the pressure, graphite
+                // shading and tapered ends produced above instead of falling back to PencilKit's plain line.
+                if settings.strokePattern == .solid && shape == nil && settings.tool == .pen && settings.penStyle == .ballpoint { made = [stroke.densified()] }
                 rebuilt += made
             }
             let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy { $0.path.creationDate == $1.path.creationDate && $0.path.count == $1.path.count && $0.ink.inkType == $1.ink.inkType && $0.path.first?.size == $1.path.first?.size }
@@ -847,8 +848,8 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
             points.append(p)
         default: break
         }
-        laser.strokeColor = UIColor(white: 0.45, alpha: 0.9).cgColor; laser.lineWidth = 1 / max(0.1, outerZoom * scroll.zoomScale)
-        laser.fillColor = UIColor(white: 1, alpha: 0.35).cgColor
+        laser.strokeColor = UIColor(white: 0.55, alpha: 0.48).cgColor; laser.lineWidth = 1 / max(0.1, outerZoom * scroll.zoomScale)
+        laser.fillColor = UIColor(white: 1, alpha: 0.12).cgColor
         laser.path = UIBezierPath(ovalIn: CGRect(x: p.x - eraserDiameter / 2, y: p.y - eraserDiameter / 2, width: eraserDiameter, height: eraserDiameter)).cgPath
         if [.began, .changed, .ended].contains(recognizer.state) { onErase?(Array(points.suffix(2))) }
         if recognizer.state == .ended { onInteraction?(false); laser.path = nil; points.removeAll() }
@@ -941,11 +942,11 @@ enum StrokeFactory {
 /// Whether PencilKit divides a tool's width by the canvas zoom. The sharp canvas is zoomed to its render
 /// scale, so the tool width is multiplied back when it does; the answer is measured from real strokes.
 enum PencilKitZoom {
-    // v2: the first version learned from strokes PencilKit had clamped to its minimum width and got it wrong.
-    private static let key = "nullmini.pencilKitDividesByZoom.v2"
+    // v3 resets the old zoom-multiplied default; PencilKit stores tool widths in page coordinates.
+    private static let key = "nullmini.pencilKitDividesByZoom.v3"
     static var needsReapply = false
     static var dividesByZoom: Bool {
-        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? false }
         set { if newValue != dividesByZoom { UserDefaults.standard.set(newValue, forKey: key); needsReapply = true } }
     }
     static func widthFactor(renderScale: CGFloat) -> CGFloat { dividesByZoom ? renderScale : 1 }

@@ -17,7 +17,7 @@ struct ToolbarPressStyle: ButtonStyle {
                     .frame(width: 36, height: 36)
             }
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: configuration.isPressed ? 0.05 : 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: configuration.isPressed ? 0.08 : 0.25), value: configuration.isPressed)
     }
 }
 
@@ -50,7 +50,7 @@ struct SolidPlainButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(Rectangle())
             .opacity(configuration.isPressed ? 0.55 : 1)
-            .animation(.easeOut(duration: configuration.isPressed ? 0.05 : 0.15), value: configuration.isPressed)
+            .animation(.easeOut(duration: configuration.isPressed ? 0.08 : 0.25), value: configuration.isPressed)
     }
 }
 extension ButtonStyle where Self == SolidPlainButtonStyle { static var solidPlain: SolidPlainButtonStyle { SolidPlainButtonStyle() } }
