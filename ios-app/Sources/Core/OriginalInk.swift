@@ -220,7 +220,9 @@ struct OriginalInk {
             return lines
         }
         guard name.hasSuffix("A(v)A(u)A(u)A(v)A(v)A(u)A(u)A(u)A(u)A(v)") else { throw NotebookError.invalid("Unbekannte variable Strichversion.") }
-        if name.hasPrefix("vu") { _ = try r.float() }
+        // Type 4 stores one pen width up front; its move (0) and curve (1) commands carry no radius of their own.
+        var fixedRadius: CGFloat = 0.5
+        if name.hasPrefix("vu") { fixedRadius = max(0.05, min(5000, try r.float() / 2)) }
         var arrays: [[CGFloat]] = []
         for size in [2, 4, 4, 2, 2, 4, 4, 4, 4, 2] {
             let n = Int(try r.uint(4)); guard n <= r.remaining / size else { throw NotebookError.invalid("Stricharray abgeschnitten.") }
@@ -236,11 +238,14 @@ struct OriginalInk {
         func dot(_ p: [CGFloat]) { if !line.isEmpty { lines.append(line) }; line = [InkPoint(point: CGPoint(x: p[0], y: p[1]), radius: max(0.05, p[2]))] }
         for command in arrays[0] {
             switch Int(command) {
-            case 0, 2: dot(try take(1, &i1, 3))
+            case 0, 2:
+                if type == 4, Int(command) == 0 { let p = try take(1, &i1, 2); dot([p[0], p[1], fixedRadius]) } else { dot(try take(1, &i1, 3)) }
             case 4: dot(try take(1, &i1, 4))
             case 1, 5:
-                let p = try take(2, &i2, Int(command) == 1 ? 6 : 9)
-                let control = InkPoint(point: CGPoint(x: p[0], y: p[1]), radius: max(0.05, p[2])), end = InkPoint(point: CGPoint(x: p[3], y: p[4]), radius: max(0.05, p[5]))
+                let fixed = type == 4 && Int(command) == 1
+                let p = try take(2, &i2, fixed ? 4 : (Int(command) == 1 ? 6 : 9))
+                let control = fixed ? InkPoint(point: CGPoint(x: p[0], y: p[1]), radius: fixedRadius) : InkPoint(point: CGPoint(x: p[0], y: p[1]), radius: max(0.05, p[2]))
+                let end = fixed ? InkPoint(point: CGPoint(x: p[2], y: p[3]), radius: fixedRadius) : InkPoint(point: CGPoint(x: p[3], y: p[4]), radius: max(0.05, p[5]))
                 if let last = line.last { sampleQuad(last, control, end, into: &line) } else { line = [control, end] }
             case 3:
                 // Type 4 draws in short overlapping pieces; a piece touching the line's end continues it.
@@ -416,6 +421,25 @@ extension OriginalInk {
             c.setLineWidth(s.width); c.setLineCap(.round); c.setLineJoin(.round); c.addPath(s.path)
             if s.filled { c.fillPath() } else { c.strokePath() }; c.restoreGState()
         }
+    }
+    /// Box around everything on the page, or nil for an empty page.
+    var contentBounds: CGRect? {
+        var boxes = editable.map { $0.renderBounds }
+        boxes += strokes.map { $0.path.boundingBoxOfPath.insetBy(dx: -$0.width / 2, dy: -$0.width / 2) }
+        boxes += images.map { CGRect(x: $0.center.x - $0.size.width / 2, y: $0.center.y - $0.size.height / 2, width: $0.size.width, height: $0.size.height) }
+        boxes += texts.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+        var union: CGRect?
+        for box in boxes where !box.isNull && !box.isInfinite { union = union.map { $0.union(box) } ?? box }
+        return union
+    }
+    /// Everything moved by `t`; a whiteboard's far-off ink is brought onto a finite page this way.
+    func shifted(by t: CGAffineTransform) -> OriginalInk {
+        var moved = self
+        moved.strokes = strokes.map { $0.moved(t) }
+        moved.editable = editable.map { var stroke = $0; stroke.transform = stroke.transform.concatenating(t); return stroke }
+        moved.images = images.map { OriginalImage(attachment: $0.attachment, center: $0.center.applying(t), size: $0.size, rotation: $0.rotation, image: $0.image) }
+        moved.texts = texts.map { var box = $0; box.x += Double(t.tx); box.y += Double(t.ty); return box }
+        return moved
     }
     /// Decodes picture attachments copied next to the notebook, downsampled so a page never holds full camera images.
     mutating func loadImages(from directory: URL) {

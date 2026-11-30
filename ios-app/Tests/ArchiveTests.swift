@@ -60,6 +60,28 @@ final class WireTests:XCTestCase {
             XCTAssertEqual(SHA256.hash(data:try Data(contentsOf:input)),SHA256.hash(data:try Data(contentsOf:output)))
         }
     }
+    /// A Goodnotes whiteboard has no page: its 56 live strokes sit around x/y 240 000 and used to land far off the 595 × 842 page.
+    func testWhiteboardInkIsBroughtOntoItsPage() throws {
+        let input = try XCTUnwrap(Bundle(for:Self.self).url(forResource:"sample_whiteboard",withExtension:"goodnotes") ?? Bundle(for:Self.self).url(forResource:"sample_whiteboard",withExtension:"goodnotes",subdirectory:"Fixtures"))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let store = LibraryStore(root:root)
+        let item = try NotebookArchive.importFile(input,into:store,parent:nil)
+        let page = try XCTUnwrap(item.pages.first)
+        XCTAssertNotNil(page.inkShift)
+        let drawing = try DrawingDisk.load(store.directory(item.id),page.id)
+        XCTAssertGreaterThanOrEqual(drawing.strokes.count,56,"every live stroke is kept")
+        let pageRect = CGRect(origin:.zero,size:page.nativeSize)
+        for stroke in drawing.strokes { XCTAssertTrue(pageRect.contains(stroke.renderBounds),"stroke at \(stroke.renderBounds) is off the \(pageRect) page") }
+    }
+    func testWhiteboardFitLeavesOrdinaryPagesAlone() throws {
+        let a4 = CGSize(width:595,height:842)
+        XCTAssertNil(GoodnotesLayout.whiteboardFit(CGRect(x:-30,y:20,width:700,height:900),page:a4))
+        let fit = try XCTUnwrap(GoodnotesLayout.whiteboardFit(CGRect(x:232_000,y:232_000,width:18_000,height:17_000),page:a4))
+        XCTAssertGreaterThanOrEqual(fit.size.width,18_000); XCTAssertGreaterThanOrEqual(fit.size.height,17_000)
+        let moved = CGRect(x:232_000,y:232_000,width:18_000,height:17_000).applying(fit.shift)
+        XCTAssertTrue(CGRect(origin:.zero,size:fit.size).contains(moved))
+    }
     func testNativeRoundTripKeepsPageSizeAndNewStrokes() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }

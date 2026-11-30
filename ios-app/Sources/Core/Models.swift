@@ -12,6 +12,8 @@ struct NotebookPage: Identifiable, Codable, Hashable {
     var sourceNotes: String?
     /// Imported Goodnotes strokes were turned into editable PencilKit strokes; the original layer only draws what could not be.
     var inkConverted: Bool?
+    /// Whiteboard ink was moved by this much onto the finite page; the original layer gets the same move.
+    var inkShift: CGPoint?
     var bookmarked = false
     var paper = "lined"
     var paperColor: String?

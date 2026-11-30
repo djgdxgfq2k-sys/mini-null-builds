@@ -95,6 +95,24 @@ final class OriginalInkConversionTests: XCTestCase {
         XCTAssertEqual(marker.editable.first?.ink.inkType, .marker)
     }
 
+    /// Type 4 curved pieces: a move holds (x, y) and a curve (control x, y, end x, y); both take the pen width stored up front.
+    /// Read as type 1 they ran out of values and the whole stroke was dropped (34 strokes in a real backup).
+    func testType4MoveAndCurveCommandsKeepTheStroke() throws {
+        var body = f32(1.5)
+        body += u32(2) + u16(0) + u16(1)
+        body += u32(2) + f32(10) + f32(10)
+        body += u32(4) + [20, 10, 30, 10].map { f32($0) }.reduce(Data(), +)
+        for _ in 0 ..< 7 { body += u32(0) }
+        let raw = container("vuA(v)A(u)A(u)A(v)A(v)A(u)A(u)A(u)A(u)A(v)", body)
+        let ink = try OriginalInk.read(stroke(type: 4, raw: raw, color: (1, 1, 0, 0.5), marker: true), convert: true)
+        XCTAssertEqual(ink.unsupported, 0)
+        let points = Array(try XCTUnwrap(ink.editable.first).path)
+        XCTAssertEqual(ink.editable.count, 1)
+        XCTAssertEqual(points.first?.location.x ?? 0, 10, accuracy: 0.01)
+        XCTAssertEqual(points.last?.location.x ?? 0, 30, accuracy: 0.01)
+        XCTAssertEqual(points.last?.size.width ?? 0, 1.5, accuracy: 0.01)
+    }
+
     func testTouchingHighlighterPiecesJoinIntoOneStroke() {
         let a = [OriginalInk.InkPoint(point: CGPoint(x: 0, y: 0), radius: 4), OriginalInk.InkPoint(point: CGPoint(x: 10, y: 0), radius: 4)]
         let b = [OriginalInk.InkPoint(point: CGPoint(x: 11, y: 1), radius: 4), OriginalInk.InkPoint(point: CGPoint(x: 20, y: 0), radius: 4)]

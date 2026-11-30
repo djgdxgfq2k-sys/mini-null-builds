@@ -24,6 +24,17 @@ enum GoodnotesLayout {
         return String(id.dropLast(2)) + String(format: "%02X", last &+ 1)
     }
 
+    /// A whiteboard has no template, so its ink stays where it was drawn (around 240 000 pt). When ink lies far
+    /// outside the default page, this returns the finite page that holds `box` with room around it and the move
+    /// that centres the ink on that page; nil when the ink already sits on the page.
+    static func whiteboardFit(_ box: CGRect, page: CGSize) -> (size: CGSize, shift: CGAffineTransform)? {
+        guard CGRect(origin: .zero, size: page).insetBy(dx: -2000, dy: -2000).contains(box) == false else { return nil }
+        let margin: CGFloat = 512, step: CGFloat = 512
+        func fit(_ extent: CGFloat, minimum: CGFloat) -> CGFloat { min(100_000, max(minimum, ((extent + 2 * margin) / step).rounded(.up) * step)) }
+        let size = CGSize(width: fit(box.width, minimum: 6144), height: fit(box.height, minimum: 4096))
+        return (size, CGAffineTransform(translationX: size.width / 2 - box.midX, y: size.height / 2 - box.midY))
+    }
+
     private struct Order: Comparable {
         var key: String; var version: UInt64
         static func < (a: Order, b: Order) -> Bool { a.key.utf8.lexicographicallyPrecedes(b.key.utf8) }

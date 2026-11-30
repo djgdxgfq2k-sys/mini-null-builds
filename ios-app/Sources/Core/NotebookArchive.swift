@@ -119,8 +119,15 @@ enum NotebookArchive {
                     }
                     // Strokes become editable PencilKit strokes. A page whose strokes cannot all be read still
                     // imports; unreadable elements stay in the original archive and its overlay draws what it can.
-                    if let data = files[layout.notesPath], let ink = try? OriginalInk.read(data, convert: true) {
+                    if let data = files[layout.notesPath], var ink = try? OriginalInk.read(data, convert: true) {
                         unsupported += ink.unsupported
+                        // Whiteboards have no page: bring their ink onto one instead of leaving it off-page.
+                        if layout.size == nil, page.pdf == nil, let box = ink.contentBounds,
+                           let fit = GoodnotesLayout.whiteboardFit(box, page: page.nativeSize) {
+                            page.width = Double(fit.size.width); page.height = Double(fit.size.height)
+                            page.inkShift = CGPoint(x: fit.shift.tx, y: fit.shift.ty)
+                            ink = ink.shifted(by: fit.shift)
+                        }
                         if !ink.editable.isEmpty { try DrawingDisk.save(PKDrawing(strokes: ink.editable), directory: directory, page: page.id) }
                         if !ink.texts.isEmpty { try JSONEncoder().encode(ink.texts).write(to: directory.appendingPathComponent(page.id + ".texts.json"), options: .atomic) }
                         // Pictures stay on the original layer; their files are copied once next to the notebook.
@@ -156,6 +163,7 @@ enum NotebookArchive {
         // Converted pages keep only what could not become PencilKit strokes on the original layer.
         var ink = try OriginalInk.read(entry(path, in: archive), convert: page.inkConverted == true, overlayOnly: true)
         ink.editable = []; ink.texts = []
+        if let shift = page.inkShift { ink = ink.shifted(by: CGAffineTransform(translationX: shift.x, y: shift.y)) }
         ink.loadImages(from: directory)
         let imageCost = ink.images.reduce(0) { $0 + (($1.image?.cgImage).map { $0.bytesPerRow * $0.height } ?? 0) }
         inkCache.setObject(InkCacheEntry(ink), forKey: key, cost: max(1024, imageCost + ink.strokes.count * 1024))
