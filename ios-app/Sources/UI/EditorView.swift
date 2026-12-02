@@ -39,6 +39,9 @@ import PDFKit
     @State private var outlineName = ""
     @State private var movingPage = false
     @State private var movePosition = 0
+    @State private var moveTargetBookID = ""
+    @State private var changingTemplate = false
+    @State private var exportRangeShown = false
     @State private var destructivePageAction: PageMenuAction?
     @State private var pageMedia: PageMediaRequest?
     @State private var pencilHistory = PencilToolHistory()
@@ -66,13 +69,35 @@ import PDFKit
             toolbar
             HStack(spacing: 0) {
                 if let sidebar, let item {
-                    DocumentSidebar(item: item, directory: store.directory(bookID), mode: sidebar, pageIndex: $pageIndex, close: { self.sidebar = nil }, addPage: { addPage(page?.paper ?? "blank") }, flush: { commands.flush() }, pageAction: handlePageAction, restorePage: restorePage, showRecordings: { panel = .audio })
-                        .frame(width: ReferenceLayout.pageSidebar)
+                    DocumentSidebar(
+                        item: item,
+                        directory: store.directory(bookID),
+                        mode: sidebar,
+                        pageIndex: $pageIndex,
+                        close: { self.sidebar = nil },
+                        addPage: { addPage(page?.paper ?? "blank") },
+                        flush: { commands.flush() },
+                        pageAction: handlePageAction,
+                        onReorderPage: { sourceID, destIndex in reorderPage(sourceID, to: destIndex) },
+                        canPastePage: PageEditing.canPastePage(store: store),
+                        pastePage: { pasteCopiedPage() },
+                        restorePage: restorePage,
+                        showRecordings: { panel = .audio }
+                    )
+                    .frame(width: ReferenceLayout.pageSidebar)
                 }
                 ZStack(alignment: .top) {
                     Theme.canvas
                     if let page {
-                        NotebookCanvas(pages: item?.pages ?? [], directory: store.directory(bookID), settings: settings, commands: commands, pageIndex: $pageIndex)
+                        NotebookCanvas(
+                            pages: item?.pages ?? [],
+                            directory: store.directory(bookID),
+                            settings: settings,
+                            commands: commands,
+                            pageIndex: $pageIndex,
+                            zoomState: zoom,
+                            onPullToAddPage: { addPage(page.paper, position: 2) }
+                        )
                         if !settings.readOnly { floatingControls.transition(.opacity) }
                         VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, 33) }
                         KnightOverlay(commands: commands, pageSize: page.size, directory: store.directory(bookID)).id("extensions-" + page.id)
@@ -104,6 +129,12 @@ import PDFKit
             // Errors can arrive while SwiftUI tears the editor down; publish them on the next run loop turn.
             commands.reportError = { message in DispatchQueue.main.async { store.error = message } }
             commands.didFinishErasing = { if settings.eraserAutoDeselect && settings.tool == .eraser { settings.tool = .pen } }
+            commands.onNavigateToPDFPage = { pdfPageIdx in
+                guard let currentPDF = page?.pdf, let pages = item?.pages,
+                      let targetIdx = pages.firstIndex(where: { $0.pdf == currentPDF && $0.pdfPage == pdfPageIdx }) else { return }
+                commands.flush()
+                pageIndex = targetIdx
+            }
         }
         .onChange(of: settings.color) { _, color in InkPaletteStore().remember(color) }
         .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new) }
@@ -111,7 +142,29 @@ import PDFKit
         .onChange(of: settings) { _, value in ToolSettingsStore.save(value) }
         .sheet(item: $panel) { p in sheet(p) }
         .sheet(isPresented: $customizingToolbar) { ToolbarCustomizationView(settings: $settings) }
-        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) { if let shareURL { ShareView(url: shareURL) } }
+        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { if let url = shareURL { try? FileManager.default.removeItem(at: url) }; shareURL = nil } })) {
+            if let shareURL {
+                ShareView(url: shareURL) {
+                    try? FileManager.default.removeItem(at: shareURL)
+                    self.shareURL = nil
+                }
+            }
+        }
+        .sheet(isPresented: $changingTemplate) {
+            if let current = page {
+                PageTemplateEditorSheet(currentPage: current) { paper, color, size, customPDF in
+                    applyPageTemplate(paper: paper, paperColor: color, size: size, customTemplatePDF: customPDF)
+                }
+            }
+        }
+        .sheet(isPresented: $exportRangeShown) {
+            if let item {
+                PDFExportRangeSheet(pages: item.pages, currentIndex: pageIndex) { selectedIndices in
+                    exportRangeShown = false
+                    export(.pdf, pageIndices: selectedIndices)
+                }
+            }
+        }
         .alert("Notizbuch umbenennen", isPresented: $renaming) { TextField("Name", text: $newTitle); Button("Abbrechen", role: .cancel) {}; Button("Sichern") { if var item, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty { item.title = newTitle; store.update(item, deferred: true) } } }
         .alert("Zur Gliederung hinzufügen", isPresented: $outlineEditing) {
             TextField("Name", text: $outlineName)
@@ -127,10 +180,35 @@ import PDFKit
         } message: { (_: PageMenuAction) in Text("Die vorherige Seite lässt sich über das Seitenmenü wiederherstellen.") }
         .sheet(isPresented: $movingPage) {
             NavigationStack {
+                let targetBooks = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
+                let selectedTargetBook = store.item(moveTargetBookID.isEmpty ? bookID : moveTargetBookID)
+                let maxPos = (selectedTargetBook?.id == bookID) ? max(0, (selectedTargetBook?.pages.count ?? 1) - 1) : (selectedTargetBook?.pages.count ?? 0)
                 Form {
-                    Picker("Position im aktuellen Notizbuch", selection: $movePosition) { ForEach(0..<(item?.pages.count ?? 0), id: \.self) { index in Text("Seite \(index + 1)").tag(index) } }
+                    Picker("Ziel-Notizbuch", selection: $moveTargetBookID) {
+                        ForEach(targetBooks) { book in
+                            Text(book.id == bookID ? "\(book.title) (Aktuell)" : book.title).tag(book.id)
+                        }
+                    }
+                    .onChange(of: moveTargetBookID) { _, nextID in
+                        if let book = store.item(nextID) {
+                            movePosition = nextID == bookID ? min(movePosition, max(0, book.pages.count - 1)) : book.pages.count
+                        }
+                    }
+                    Picker("Position", selection: $movePosition) {
+                        ForEach(0...maxPos, id: \.self) { index in
+                            Text(index == (selectedTargetBook?.pages.count ?? 0) ? "Am Ende (Seite \(index + 1))" : "Seite \(index + 1)").tag(index)
+                        }
+                    }
                 }.goodnotesSheet().navigationTitle("Seite bewegen").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { movingPage = false } }; ToolbarItem(placement: .confirmationAction) { Button("Bewegen") { if let actionPageID { performPageAction(.move, pageID: actionPageID) }; movingPage = false } } }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { movingPage = false } }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Bewegen") {
+                                if let actionPageID { performPageAction(.move, pageID: actionPageID) }
+                                movingPage = false
+                            }
+                        }
+                    }
             }.presentationDetents([.medium])
         }
     }
@@ -212,10 +290,10 @@ import PDFKit
                         Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel("Neue Seite")
                             .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                         Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel("Teilen")
-                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; export(.pdf, currentPage: true) }, exportAll: { sharing = false; export(.pdf) }, exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }) }
+                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; export(.pdf, currentPage: true) }, exportAll: { sharing = false; export(.pdf) }, exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; exportRangeShown = true }) }
                         Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel("Mehr")
                             .goodnotesPopover(isPresented: $moreDocument) {
-                                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, changeTemplate: { paper in changeTemplate(paper); moreDocument = false }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction)
+                                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
                         Button { commands.toggleKnight?() } label: { BucketIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 20).frame(width: 44, height: 44) }.accessibilityLabel("Milcheimer")
                     }
@@ -237,7 +315,7 @@ import PDFKit
                         if settings.toolbarTools.contains(.eraser) { mainTool(.eraser, name: "newToolbar/eraser/eraser_stroke") }
                         if !settings.hiddenToolbarItems.contains("text") { mainTool(.text, name: "newToolbar/text") }
                         if !settings.hiddenToolbarItems.contains("elements") { mainTool(.elements, name: "newToolbar/element") }
-                        if !settings.hiddenToolbarItems.contains("image") { toolbarAction("newToolbar/image", "Bilder") { if let page { pageMedia = PageMediaRequest(kind: .photos, anchorID: page.id, position: 1) } } }
+                        if !settings.hiddenToolbarItems.contains("image") { toolbarAction("newToolbar/image", "Bilder") { if let page { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) } } }
                         if settings.toolbarTools.contains(.geometry) { mainTool(.geometry, name: "newToolbar/shapes") }
                         if !settings.hiddenToolbarItems.contains("sticky") { toolbarAction("newToolbar/sticky_note", "Notizzettel") { settings.readOnly = false; settings.tool = .text; DispatchQueue.main.async { commands.addStickyNote() } } }
                         if settings.toolbarTools.contains(.laser) { mainTool(.laser, name: "newToolbar/laser_pointer") }
@@ -349,7 +427,7 @@ import PDFKit
         let selected = settings.tool == tool && !(tool == .marker && settings.tape)
         return Button { if selected { toolPopover = tool } else { toolPopover = nil; settings.tape = false; settings.tool = tool } } label: {
             HStack(spacing: 0) {
-                WritingToolIcon(base: writingArtwork(tool), selected: selected, color: settings.color, colorLayer: writingColorLayer(tool))
+                WritingToolIcon(base: writingArtwork(tool), selected: selected, color: settings.color(for: tool), colorLayer: writingColorLayer(tool))
                 if selected { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 10) }
             }.frame(width: selected ? 54 : 44, height: 36)
                 .background(selected ? Color(referenceHex: "#4D8292") : .clear, in: RoundedRectangle(cornerRadius: 11))
@@ -397,73 +475,155 @@ import PDFKit
         let page = item.pages[index]; actionPageID = page.id
         switch action {
         case .outline: outlineName = page.outlineTitle ?? "Seite \(index + 1)"; outlineEditing = true
-        case .move: movePosition = index; movingPage = true
+        case .move: movePosition = index; moveTargetBookID = bookID; movingPage = true
         case .clear, .trash: destructivePageAction = action
         case .window: commands.flush(); openWindow(id: "notebook", value: NotebookWindowTarget(bookID: bookID, pageID: page.id))
         default: performPageAction(action, pageID: page.id)
         }
     }
-    private func performPageAction(_ action: PageMenuAction, pageID: String) {
-        let destination = movePosition
+    private func runUndoablePageMutation(_ mutation: @escaping () throws -> Int?) {
         commands.afterInput {
+            guard let beforeItem = store.item(bookID) else { return }
+            let beforeIndex = pageIndex
             do {
-                switch action {
-                case .before, .after: pageIndex = try PageEditing.insert(relativeTo: pageID, after: action == .after, bookID: bookID, store: store)
-                case .duplicate: pageIndex = try PageEditing.duplicate(pageID, bookID: bookID, store: store)
-                case .rotate: try PageEditing.rotate(pageID, bookID: bookID, store: store)
-                case .move: pageIndex = try PageEditing.move(pageID, to: destination, bookID: bookID, store: store)
-                case .clear, .trash: pageIndex = try PageEditing.remove(pageID, clearOnly: action == .clear, bookID: bookID, store: store)
-                case .copy, .export:
-                    guard var selection = store.item(bookID), let page = selection.pages.first(where: { $0.id == pageID }) else { return }
-                    selection.pages = [page]
-                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("Seite-" + UUID().uuidString + ".pdf")
-                    try NotebookArchive.exportPDF(item: selection, directory: store.directory(bookID), to: url)
-                    if action == .copy { defer { try? FileManager.default.removeItem(at: url) }; UIPasteboard.general.setData(try Data(contentsOf: url), forPasteboardType: "com.adobe.pdf") }
-                    else { shareURL = url }
-                default: break
-                }
+                if let nextIndex = try mutation() { pageIndex = nextIndex }
+                guard let afterItem = store.item(bookID), afterItem != beforeItem else { return }
+                let afterIndex = pageIndex
+                commands.recordNotebookUndo(
+                    undo: {
+                        store.update(beforeItem)
+                        pageIndex = min(beforeIndex, max(0, beforeItem.pages.count - 1))
+                    },
+                    redo: {
+                        store.update(afterItem)
+                        pageIndex = min(afterIndex, max(0, afterItem.pages.count - 1))
+                    }
+                )
             } catch { store.error = error.localizedDescription }
         }
     }
+    private func reorderPage(_ sourcePageID: String, to destination: Int) {
+        runUndoablePageMutation {
+            try PageEditing.move(sourcePageID, to: destination, bookID: bookID, store: store)
+        }
+    }
+    private func pasteCopiedPage() {
+        guard let pageID = page?.id else { return }
+        runUndoablePageMutation {
+            try PageEditing.pastePageFromClipboard(relativeTo: pageID, after: true, bookID: bookID, store: store)
+        }
+    }
+    private func performPageAction(_ action: PageMenuAction, pageID: String) {
+        let destination = movePosition
+        let targetBook = moveTargetBookID.isEmpty ? bookID : moveTargetBookID
+        switch action {
+        case .before, .after:
+            runUndoablePageMutation { try PageEditing.insert(relativeTo: pageID, after: action == .after, bookID: bookID, store: store) }
+        case .duplicate:
+            runUndoablePageMutation { try PageEditing.duplicate(pageID, bookID: bookID, store: store) }
+        case .rotate:
+            runUndoablePageMutation { try PageEditing.rotate(pageID, bookID: bookID, store: store); return nil }
+        case .move:
+            if targetBook == bookID {
+                runUndoablePageMutation { try PageEditing.move(pageID, to: destination, bookID: bookID, store: store) }
+            } else {
+                commands.afterInput {
+                    do { pageIndex = try PageEditing.movePageAcrossNotebooks(pageID, from: bookID, to: targetBook, at: destination, store: store) }
+                    catch { store.error = error.localizedDescription }
+                }
+            }
+        case .clear:
+            if page?.id == pageID {
+                // Clearing the active page keeps it on the page undo stack so one Undo restores all ink/text/images/shapes.
+                commands.clearCurrentPage()
+            } else {
+                runUndoablePageMutation { try PageEditing.remove(pageID, clearOnly: true, bookID: bookID, store: store) }
+            }
+        case .trash:
+            runUndoablePageMutation { try PageEditing.remove(pageID, clearOnly: false, bookID: bookID, store: store) }
+        case .copy, .export:
+            commands.afterInput {
+                do {
+                    guard var selection = store.item(bookID), let page = selection.pages.first(where: { $0.id == pageID }) else { return }
+                    selection.pages = [page]
+                    let url = try exportTempURL(name: "Seite-" + UUID().uuidString, ext: "pdf")
+                    try NotebookArchive.exportPDF(item: selection, directory: store.directory(bookID), to: url)
+                    if action == .copy {
+                        defer { try? FileManager.default.removeItem(at: url) }
+                        UIPasteboard.general.setData(try Data(contentsOf: url), forPasteboardType: "com.adobe.pdf")
+                        PageEditing.copyPageToClipboard(pageID, bookID: bookID)
+                    } else {
+                        shareURL = url
+                    }
+                } catch { store.error = error.localizedDescription }
+            }
+        default: break
+        }
+    }
     private func restorePage() {
-        commands.afterInput { do { pageIndex = try PageEditing.restoreLast(at: pageIndex, bookID: bookID, store: store) } catch { store.error = error.localizedDescription } }
+        runUndoablePageMutation { try PageEditing.restoreLast(at: pageIndex, bookID: bookID, store: store) }
     }
     private func rotatePage(_ turns: Int) {
         moreDocument = false; guard let pageID = page?.id else { return }
-        commands.afterInput { do { try PageEditing.rotate(pageID, turns: turns, bookID: bookID, store: store) } catch { store.error = error.localizedDescription } }
+        runUndoablePageMutation { try PageEditing.rotate(pageID, turns: turns, bookID: bookID, store: store); return nil }
     }
     private func addPage(_ paper: String, position: Int = 1) {
         guard let pageID = page?.id else { return }
-        commands.afterInput {
-            do { pageIndex = try PageEditing.insert(relativeTo: pageID, after: position != 0, bookID: bookID, store: store, paper: paper, atEnd: position == 2) }
-            catch { store.error = error.localizedDescription }
+        runUndoablePageMutation {
+            try PageEditing.insert(relativeTo: pageID, after: position != 0, bookID: bookID, store: store, paper: paper, atEnd: position == 2)
         }
     }
-    private func changeTemplate(_ paper: String) {
-        guard var item, item.pages.indices.contains(pageIndex), item.pages[pageIndex].pdf == nil else { return }
-        item.pages[pageIndex].paper = paper; store.update(item, deferred: true)
+    private func applyPageTemplate(paper: String, paperColor: String, size: CGSize, customTemplatePDF: URL?) {
+        guard let pageID = page?.id else { return }
+        runUndoablePageMutation {
+            try PageEditing.updateTemplate(pageID, paper: paper, paperColor: paperColor, size: size, customTemplatePDF: customTemplatePDF, bookID: bookID, store: store)
+            return nil
+        }
+    }
+    private func exportTempURL(name: String, ext: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("NullMiniExports", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Prune stale export files older than 1 hour so temp storage stays clean.
+        if let existing = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            let cutoff = Date().addingTimeInterval(-3600)
+            for file in existing {
+                let mod = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if mod < cutoff { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+        let clean = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\\", with: "-")
+        let base = clean.isEmpty ? "Export" : clean
+        return dir.appendingPathComponent("\(base)-\(UUID().uuidString.prefix(6)).\(ext)")
     }
     private func printDocument() {
         commands.flush(); guard let item else { return }
         do {
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("Print-" + UUID().uuidString + ".pdf")
+            let url = try exportTempURL(name: "Print-\(item.title)", ext: "pdf")
             try NotebookArchive.exportPDF(item: item, directory: store.directory(bookID), to: url)
             let controller = UIPrintInteractionController.shared
-            controller.printingItem = url; controller.present(animated: true)
+            controller.printingItem = url
+            controller.present(animated: true) { _, _, _ in
+                try? FileManager.default.removeItem(at: url)
+            }
         } catch { store.error = error.localizedDescription }
     }
     private func bookmark() { guard var item, item.pages.indices.contains(pageIndex) else { return }; item.pages[pageIndex].bookmarked.toggle(); store.update(item, deferred: true) }
-    private func export(_ kind: ExportKind, currentPage: Bool = false) {
+    private func export(_ kind: ExportKind, currentPage: Bool = false, pageIndices: [Int]? = nil) {
         commands.flush(); guard var item else { return }
-        if currentPage, let page { item.pages = [page] }
+        if let pageIndices {
+            let picked = pageIndices.filter { item.pages.indices.contains($0) }.map { item.pages[$0] }
+            guard !picked.isEmpty else { return }
+            item.pages = picked
+        } else if currentPage, let page {
+            item.pages = [page]
+        }
         do {
             let ext = kind == .pdf ? "pdf" : (kind == .original ? "goodnotes" : "nullmini")
-            let name = item.title.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:"\\",with:"-")
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent(name+"."+ext)
+            let url = try exportTempURL(name: item.title, ext: ext)
             switch kind {
-            case .pdf: try NotebookArchive.exportPDF(item:item,directory:store.directory(bookID),to:url)
-            case .native: try NotebookArchive.exportNative(item:item,directory:store.directory(bookID),to:url)
-            case .original: try NotebookArchive.exportOriginal(directory:store.directory(bookID),to:url)
+            case .pdf: try NotebookArchive.exportPDF(item: item, directory: store.directory(bookID), to: url)
+            case .native: try NotebookArchive.exportNative(item: item, directory: store.directory(bookID), to: url)
+            case .original: try NotebookArchive.exportOriginal(directory: store.directory(bookID), to: url)
             }
             shareURL = url
         } catch { store.error = error.localizedDescription }
@@ -508,9 +668,111 @@ enum EditorPanel: String, Identifiable {
     var title: String { switch self { case .pages:return "Seiten"; case .bookmarks:return "Lesezeichen"; case .search:return "Suchen"; case .audio:return "Audio"; case .report:return "Importbericht"; case .assistant:return "Assistent"; case .math:return "Mathe-Assistenz" } }
 }
 @MainActor struct ShareView: UIViewControllerRepresentable {
-    let url:URL
-    func makeUIViewController(context:Context) -> UIActivityViewController { UIActivityViewController(activityItems:[url],applicationActivities:nil) }
-    func updateUIViewController(_ uiViewController:UIActivityViewController,context:Context) {}
+    let url: URL
+    var onComplete: (() -> Void)? = nil
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
+        return vc
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// Multi-page / page-range picker sheet for selective PDF export.
+@MainActor struct PDFExportRangeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let pages: [NotebookPage]
+    let currentIndex: Int
+    let onExport: ([Int]) -> Void
+
+    @State private var selected: Set<Int>
+    @State private var rangeText = ""
+
+    init(pages: [NotebookPage], currentIndex: Int, onExport: @escaping ([Int]) -> Void) {
+        self.pages = pages
+        self.currentIndex = currentIndex
+        self.onExport = onExport
+        _selected = State(initialValue: Set(pages.indices))
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Seitenbereich (z. B. 1-3, 5, 8)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+                    HStack {
+                        TextField("1-\(max(1, pages.count))", text: $rangeText)
+                            .textFieldStyle(.plain)
+                            .padding(.horizontal, 12).frame(height: 36)
+                            .background(Theme.pill, in: RoundedRectangle(cornerRadius: 10))
+                        Button("Übernehmen") {
+                            let parsed = Self.parseRange(rangeText, pageCount: pages.count)
+                            if !parsed.isEmpty { selected = parsed }
+                        }
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(Theme.libraryAccent, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    HStack(spacing: 10) {
+                        Button("Alle") { selected = Set(pages.indices) }
+                        Button("Keine") { selected.removeAll() }
+                        Button("Aktuelle") { selected = [currentIndex] }
+                        Button("Lesezeichen") {
+                            let bm = Set(pages.enumerated().filter { $0.element.bookmarked }.map(\.offset))
+                            if !bm.isEmpty { selected = bm }
+                        }
+                    }.font(.system(size: 13)).foregroundStyle(Theme.accent)
+                }.padding(.horizontal, 16).padding(.top, 12)
+
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 10)], spacing: 10) {
+                        ForEach(pages.indices, id: \.self) { idx in
+                            let isSelected = selected.contains(idx)
+                            Button {
+                                if isSelected { selected.remove(idx) } else { selected.insert(idx) }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Text("\(idx + 1)").font(.system(size: 15, weight: .semibold))
+                                    if pages[idx].bookmarked {
+                                        Image(systemName: "bookmark.fill").font(.system(size: 10)).foregroundStyle(Theme.accent)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity).frame(height: 48)
+                                .background(isSelected ? Theme.libraryAccent : Theme.pill, in: RoundedRectangle(cornerRadius: 10))
+                                .overlay { RoundedRectangle(cornerRadius: 10).stroke(isSelected ? Theme.accent : Theme.border, lineWidth: 1) }
+                            }
+                        }
+                    }.padding(.horizontal, 16)
+                }
+            }
+            .goodnotesSheet()
+            .navigationTitle("Seiten exportieren (\(selected.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Exportieren") { onExport(selected.sorted()) }
+                        .disabled(selected.isEmpty)
+                }
+            }
+        }.presentationDetents([.medium, .large])
+    }
+
+    static func parseRange(_ input: String, pageCount: Int) -> Set<Int> {
+        var result = Set<Int>()
+        for part in input.split(separator: ",") {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            if trimmed.contains("-") {
+                let bounds = trimmed.split(separator: "-", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if bounds.count == 2, let a = Int(bounds[0]), let b = Int(bounds[1]) {
+                    let lo = max(1, min(a, b)), hi = min(pageCount, max(a, b))
+                    if lo <= hi { for p in lo...hi { result.insert(p - 1) } }
+                }
+            } else if let single = Int(trimmed), (1...pageCount).contains(single) {
+                result.insert(single - 1)
+            }
+        }
+        return result
+    }
 }
 struct BucketIcon: Shape {
     func path(in r:CGRect) -> Path {

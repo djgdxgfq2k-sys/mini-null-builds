@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import UniformTypeIdentifiers
 
 @MainActor struct DocumentSidebar: View {
     let item: LibraryItem
@@ -10,6 +11,9 @@ import PDFKit
     let addPage: () -> Void
     let flush: () -> Void
     var pageAction: (PageMenuAction, Int) -> Void = { _, _ in }
+    var onReorderPage: ((String, Int) -> Void)? = nil
+    var canPastePage: Bool = false
+    var pastePage: (() -> Void)? = nil
     var restorePage: () -> Void = {}
     var showRecordings: () -> Void = {}
     @State private var query = ""
@@ -18,6 +22,8 @@ import PDFKit
     @State private var selectedTab = 0
     @State private var searchScope = 0
     @State private var contextPage: String?
+    @State private var draggedPageID: String?
+    @State private var pdfFallbackOutline: [(Int, String)] = []
     @State private var searchTask: Task<Void, Never>?
     var body: some View {
         VStack(spacing: 16) {
@@ -26,6 +32,9 @@ import PDFKit
                 HStack {
                     Menu {
                         Toggle("Nur Lesezeichen", isOn: $bookmarksOnly)
+                        if canPastePage, let pastePage {
+                            Button("Kopierte Seite einfügen", systemImage: "doc.on.clipboard", action: pastePage)
+                        }
                         Button("Zuletzt entfernte Seite wiederherstellen", action: restorePage).disabled(item.deletedPages?.isEmpty != false)
                     } label: { Image(systemName: "ellipsis").frame(width: 50, height: 44) }
                     Spacer()
@@ -55,14 +64,38 @@ import PDFKit
                 if selectedTab == 1 {
                     ScrollView {
                         VStack(spacing: 0) {
-                            ForEach(Array(item.pages.enumerated()), id: \.element.id) { index, page in
-                                if let title = page.outlineTitle {
-                                    Button { flush(); pageIndex = index } label: { HStack { Text(title); Spacer(); Text("\(index + 1)").foregroundStyle(Theme.secondary) }.font(.system(size: 15)).padding(.vertical, 14) }
-                                    Divider().overlay(Theme.border)
+                            let entries: [(Int, String)] = {
+                                let stored = item.pages.enumerated().compactMap { idx, p in p.outlineTitle.map { (idx, $0) } }
+                                return stored.isEmpty ? pdfFallbackOutline : stored
+                            }()
+                            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                                Button { flush(); pageIndex = entry.0 } label: {
+                                    HStack {
+                                        Text(entry.1).multilineTextAlignment(.leading)
+                                        Spacer()
+                                        Text("\(entry.0 + 1)").foregroundStyle(Theme.secondary)
+                                    }.font(.system(size: 15)).padding(.vertical, 14)
                                 }
+                                Divider().overlay(Theme.border)
                             }
-                            if !item.pages.contains(where: { $0.outlineTitle != nil }) { Text("Keine Gliederung").foregroundStyle(Theme.secondary).padding(.top, 40) }
+                            if entries.isEmpty { Text("Keine Gliederung").foregroundStyle(Theme.secondary).padding(.top, 40) }
                         }
+                    }
+                    .task(id: "\(item.id)-\(item.pages.count)-\(selectedTab)") {
+                        guard !item.pages.contains(where: { $0.outlineTitle != nil }) else { pdfFallbackOutline = []; return }
+                        let pages = item.pages, dir = directory
+                        pdfFallbackOutline = await Task.detached(priority: .utility) {
+                            var loaded: [String: [Int: String]] = [:]
+                            var out: [(Int, String)] = []
+                            for (idx, p) in pages.enumerated() {
+                                guard let name = p.pdf else { continue }
+                                if loaded[name] == nil {
+                                    loaded[name] = PDFDocument(url: dir.appendingPathComponent(name)).map { NotebookArchive.extractOutlineTitles(from: $0) } ?? [:]
+                                }
+                                if let title = loaded[name]?[p.pdfPage] { out.append((idx, title)) }
+                            }
+                            return out
+                        }.value
                     }
                 } else {
                 ScrollView {
@@ -76,7 +109,22 @@ import PDFKit
                                     HStack { Text("\(index + 1)"); Spacer(); Button { flush(); contextPage = page.id } label: { Image(systemName: "chevron.down").frame(width: 20, height: 14) }.accessibilityLabel("Optionen für Seite \(index + 1)")
                                         .goodnotesPopover(isPresented: Binding(get: { contextPage == page.id }, set: { if !$0 { contextPage = nil } }), arrowEdge: .leading) { PageContextPopover { action in contextPage = nil; pageAction(action, index) } }
                                     }.font(.system(size: 11)).frame(width: min(135, 175 * page.size.width / page.size.height)).frame(width: 135)
-                                }.frame(width: 135)
+                                }
+                                .frame(width: 135)
+                                .opacity(draggedPageID == page.id ? 0.55 : 1)
+                                .onDrag {
+                                    draggedPageID = page.id
+                                    return NSItemProvider(object: page.id as NSString)
+                                }
+                                .onDrop(of: [.text], delegate: PageReorderDropDelegate(
+                                    targetPageID: page.id,
+                                    targetIndex: index,
+                                    draggedPageID: $draggedPageID,
+                                    onMove: { sourceID, destIndex in
+                                        flush()
+                                        onReorderPage?(sourceID, destIndex)
+                                    }
+                                ))
                             }
                         }
                         Button(action: addPage) { RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4])).frame(width: 130, height: 175).overlay { Image(systemName: "plus").font(.system(size: 25, weight: .light)).foregroundStyle(Theme.accent) } }.accessibilityLabel("Seite hinzufügen")
@@ -125,5 +173,26 @@ enum NotebookTextSearch {
             return results
         }
         return await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+    }
+}
+
+private struct PageReorderDropDelegate: DropDelegate {
+    let targetPageID: String
+    let targetIndex: Int
+    @Binding var draggedPageID: String?
+    let onMove: (String, Int) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggedPageID, dragged != targetPageID else { return }
+        onMove(dragged, targetIndex)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedPageID = nil
+        return true
     }
 }

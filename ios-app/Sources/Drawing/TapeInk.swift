@@ -55,14 +55,14 @@ enum TapeInk {
 
 /// "Bestimmte Objekte löschen": clears one kind of content from the current page.
 enum ClearKind: String, CaseIterable, Identifiable {
-    case pens = "Stifte und Bleistifte", highlighters = "Textmarker", tape = "Klebeband", text = "Text und Notizzettel"
+    case pens = "Stifte und Bleistifte", highlighters = "Textmarker", tape = "Klebeband", shapes = "Formen", text = "Text und Notizzettel", images = "Bilder"
     var id: String { rawValue }
     func removes(_ stroke: PKStroke) -> Bool {
         switch self {
         case .tape: return TapeInk.isTape(stroke)
         case .highlighters: return stroke.ink.inkType == .marker
         case .pens: return stroke.ink.inkType != .marker && !TapeInk.isTape(stroke)
-        case .text: return false
+        case .shapes, .text, .images: return false
         }
     }
 }

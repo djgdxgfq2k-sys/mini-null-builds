@@ -42,6 +42,11 @@ import PhotosUI
     @State private var thumbnailRevision = 0
     @State private var librarySize = CGSize.zero
     @State private var navigationGeneration = 0
+    @StateObject private var librarySync = LibrarySyncService()
+    @State private var syncPopover = false
+    @State private var pendingPermanentDelete: LibraryItem?
+    @State private var confirmingEmptyTrash = false
+    @State private var confirmingDeleteSelected = false
     init(showFolderCreation: Bool = false, sidebarShown: Bool = true, menu: LibraryMenuKind? = nil, folderID: String? = nil) {
         _creatingFolder = State(initialValue: showFolderCreation)
         _sidebarShown = State(initialValue: sidebarShown)
@@ -130,6 +135,30 @@ import PhotosUI
         .alert("Umbenennen", isPresented: $renaming) {
             TextField("Name", text: $title); Button("Abbrechen", role: .cancel) {}
             Button("Sichern") { if var item = editItem, !title.trimmingCharacters(in: .whitespaces).isEmpty { item.title = title.trimmingCharacters(in: .whitespaces); store.update(item, deferred: true) } }
+        }
+        .confirmationDialog("Endgültig löschen?", isPresented: Binding(get: { pendingPermanentDelete != nil }, set: { if !$0 { pendingPermanentDelete = nil } }), titleVisibility: .visible, presenting: pendingPermanentDelete) { target in
+            Button("Endgültig löschen", role: .destructive) {
+                store.deletePermanently(target.id)
+                pendingPermanentDelete = nil
+            }
+            Button("Abbrechen", role: .cancel) { pendingPermanentDelete = nil }
+        } message: { target in
+            Text("„\(target.title)“ wird dauerhaft vom Gerät gelöscht. Dies kann nicht rückgängig gemacht werden.")
+        }
+        .confirmationDialog("Papierkorb leeren?", isPresented: $confirmingEmptyTrash, titleVisibility: .visible) {
+            Button("Papierkorb leeren", role: .destructive) { store.emptyTrash() }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Alle Dokumente und Ordner im Papierkorb werden endgültig vom Gerät gelöscht und der Speicherplatz wird freigegeben.")
+        }
+        .confirmationDialog("Auswahl endgültig löschen?", isPresented: $confirmingDeleteSelected, titleVisibility: .visible) {
+            Button("Endgültig löschen", role: .destructive) {
+                for id in selectedIDs { store.deletePermanently(id) }
+                selectedIDs.removeAll(); selecting = false
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("\(selectedIDs.count) ausgewählte Elemente werden dauerhaft vom Gerät gelöscht.")
         }
     }
     private func menuOverlay(_ anchors: [LibraryMenuKind: Anchor<CGRect>]) -> some View {
@@ -224,6 +253,13 @@ import PhotosUI
             Button { activeMenu = activeMenu == .filter ? nil : .filter } label: { HStack(spacing: 13) { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 21)); Text(filter).font(.system(size: 15)) }.frame(height: 36).contentShape(Rectangle()) }
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
             Spacer(minLength: 0)
+            if trash && !visible.isEmpty {
+                Button { confirmingEmptyTrash = true } label: {
+                    Label("Papierkorb leeren", systemImage: "trash.slash").font(.system(size: 14, weight: .medium))
+                        .padding(.horizontal, 12).frame(height: 36)
+                        .background(Color(hex: "#8E2E27"), in: Capsule())
+                }
+            }
             if !trash && librarySection == nil {
                 Button { newPopover.toggle() } label: { Label("Neu", systemImage: "plus").font(.system(size: 15)).frame(width: 88, height: 36).background(Theme.libraryAccent, in: Capsule()) }
                     .goodnotesPopover(isPresented: $newPopover, arrowEdge: .top) { newDocumentMenu }
@@ -231,8 +267,34 @@ import PhotosUI
             Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { Image(systemName: listLayout ? "list.bullet" : "square.grid.2x2").font(.system(size: 20)).frame(width: 26, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.layout: $0] }
             Rectangle().fill(Theme.border).frame(width: 0.5, height: 28)
-            Image(systemName: "icloud").font(.system(size: 21)).frame(width: 28).accessibilityLabel("Auf diesem Gerät gespeichert")
+            Button { syncPopover.toggle() } label: {
+                Group {
+                    if librarySync.isSyncing {
+                        ProgressView().controlSize(.small).tint(.white)
+                    } else {
+                        Image(systemName: syncIconName).font(.system(size: 21)).foregroundStyle(syncIconColor)
+                    }
+                }.frame(width: 28, height: 36)
+            }.accessibilityLabel("Mit Server synchronisieren")
+                .goodnotesPopover(isPresented: $syncPopover, arrowEdge: .top) {
+                    LibrarySyncPopover(sync: librarySync, store: store) { thumbnailRevision += 1 }
+                }
         }.frame(height: 36)
+    }
+    private var syncIconName: String {
+        switch librarySync.state {
+        case .idle: return "icloud"
+        case .syncing: return "arrow.triangle.2.circlepath.icloud"
+        case .synced: return "checkmark.icloud"
+        case .failed: return "exclamationmark.icloud"
+        }
+    }
+    private var syncIconColor: Color {
+        switch librarySync.state {
+        case .synced: return Color(hex: "#6FC35D")
+        case .failed: return Color(hex: "#E04E47")
+        default: return .white
+        }
     }
     private var selectionToolbar: some View {
         HStack(spacing: 16) {
@@ -240,12 +302,17 @@ import PhotosUI
             Text("\(selectedIDs.count) ausgewählt").font(.system(size: 13)).foregroundStyle(Theme.secondary)
             Spacer()
             Button("Alle auswählen") { selectedIDs = Set(visible.map(\.id)) }
-            Button {
-                let selected = store.items.filter { selectedIDs.contains($0.id) }
-                let favorite = !selected.allSatisfy(\.favorite)
-                for var item in selected { item.favorite = favorite; store.update(item, deferred: true) }
-            } label: { Image(systemName: "star") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
-            Button { for id in selectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
+            if trash {
+                Button { for id in selectedIDs { store.restore(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "arrow.uturn.backward") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl wiederherstellen")
+                Button(role: .destructive) { confirmingDeleteSelected = true } label: { Image(systemName: "trash.slash").foregroundStyle(.red) }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl endgültig löschen")
+            } else {
+                Button {
+                    let selected = store.items.filter { selectedIDs.contains($0.id) }
+                    let favorite = !selected.allSatisfy(\.favorite)
+                    for var item in selected { item.favorite = favorite; store.update(item, deferred: true) }
+                } label: { Image(systemName: "star") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
+                Button { for id in selectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
+            }
         }.font(.system(size: 15)).foregroundStyle(Theme.accent)
     }
     private var sidebar: some View {
@@ -391,7 +458,11 @@ import PhotosUI
         Button { contextID = item.id } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 24, height: 32) }.accessibilityLabel("Optionen für \(item.title)")
             .goodnotesPopover(isPresented: Binding(get: { contextID == item.id }, set: { if !$0 { contextID = nil } }), arrowEdge: .top) {
                 VStack(spacing: 0) {
-                    if trash { menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil } }
+                    if trash {
+                        menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil }
+                        Divider().overlay(Theme.border)
+                        menuRow("Endgültig löschen", symbol: "trash.slash", destructive: true) { pendingPermanentDelete = item; contextID = nil }
+                    }
                     else {
                         if item.folder { menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }; menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }; Divider().overlay(Theme.border) }
                         menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id); contextID = nil }
@@ -407,7 +478,10 @@ import PhotosUI
         Button(action: action) { HStack { Text(label); Spacer(); Image(systemName: symbol) }.font(.system(size: 15)).foregroundStyle(destructive ? Color.red : .white).padding(.horizontal, 17).frame(height: 44).contentShape(Rectangle()) }.buttonStyle(.solidPlain)
     }
     @ViewBuilder private func contextActions(_ item: LibraryItem) -> some View {
-        if trash { Button("Wiederherstellen", systemImage: "arrow.uturn.backward") { store.restore(item.id) } }
+        if trash {
+            Button("Wiederherstellen", systemImage: "arrow.uturn.backward") { store.restore(item.id) }
+            Button("Endgültig löschen", systemImage: "trash.slash", role: .destructive) { pendingPermanentDelete = item }
+        }
         else {
             if item.folder { Button("Farbe anpassen", systemImage: "paintpalette") { edit(item, action: .color) }; Button("Symbol festlegen", systemImage: "star.square") { edit(item, action: .symbol) } }
             Button(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", systemImage: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id) }

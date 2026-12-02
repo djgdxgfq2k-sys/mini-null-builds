@@ -161,6 +161,54 @@ struct ArchiveManifest: Codable {
         guard var it = item(id) else { return }; it.trashed = nil
         if let parent = it.parent, isTrashed(parent) { it.parent = nil }; update(it)
     }
+    /// Permanently deletes an item (and all nested descendants if it is a folder) from the index and from disk.
+    func deletePermanently(_ id: String) {
+        guard writable, item(id) != nil else { return }
+        var toDelete = Set<String>([id])
+        var changed = true
+        while changed {
+            changed = false
+            for entry in items where !toDelete.contains(entry.id) {
+                if let parent = entry.parent, toDelete.contains(parent) {
+                    toDelete.insert(entry.id); changed = true
+                }
+            }
+        }
+        let previous = items
+        for removeID in toDelete { close(removeID) }
+        items.removeAll { toDelete.contains($0.id) }
+        do {
+            try save()
+            let fm = FileManager.default
+            for removeID in toDelete {
+                let dir = directory(removeID)
+                if fm.fileExists(atPath: dir.path) { try? fm.removeItem(at: dir) }
+            }
+        } catch {
+            items = previous
+            self.error = error.localizedDescription
+        }
+    }
+    /// Permanently deletes every trashed notebook and folder and frees all associated storage on disk.
+    func emptyTrash() {
+        guard writable else { return }
+        let trashedIDs = Set(items.filter { isTrashed($0.id) }.map(\.id))
+        guard !trashedIDs.isEmpty else { return }
+        let previous = items
+        for removeID in trashedIDs { close(removeID) }
+        items.removeAll { trashedIDs.contains($0.id) }
+        do {
+            try save()
+            let fm = FileManager.default
+            for removeID in trashedIDs {
+                let dir = directory(removeID)
+                if fm.fileExists(atPath: dir.path) { try? fm.removeItem(at: dir) }
+            }
+        } catch {
+            items = previous
+            self.error = error.localizedDescription
+        }
+    }
     func seed() throws {
         for (title, color) in zip(Theme.subjects, Theme.folders) {
             var it = LibraryItem(title: title, folder: true, color: color); it.created = it.modified; items.append(it)
@@ -170,6 +218,15 @@ struct ArchiveManifest: Codable {
         try save()
     }
     func acceptImported(_ item: LibraryItem) throws { items.append(item); do { try save() } catch { items.removeAll { $0.id == item.id }; throw error } }
+    func acceptSynced(_ item: LibraryItem) throws {
+        if let i = itemIndices[item.id] {
+            let old = items[i]; items[i] = item
+            do { try save() } catch { items[i] = old; throw error }
+        } else {
+            items.append(item)
+            do { try save() } catch { items.removeAll { $0.id == item.id }; throw error }
+        }
+    }
 }
 
 enum DrawingDisk {

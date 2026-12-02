@@ -1,7 +1,14 @@
 import Foundation
 import PDFKit
+import UIKit
 
 @MainActor enum PageEditing {
+    private static let pageClipboardType = "studio.nullmini.page-transfer"
+    private struct PageTransferPayload: Codable {
+        var sourceBookID: String
+        var pageID: String
+    }
+    private static let sidecarSuffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"]
     private static func locate(_ pageID: String, bookID: String, store: LibraryStore) throws -> (LibraryItem, Int) {
         guard let item = store.item(bookID), let index = item.pages.firstIndex(where: { $0.id == pageID }) else { throw NotebookError.invalid("Die Seite ist nicht mehr vorhanden.") }
         return (item, index)
@@ -25,12 +32,15 @@ import PDFKit
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count <= NotebookArchive.maxEntry, let pdf = PDFDocument(data: data), pdf.pageCount > 0 else { throw NotebookError.invalid("Die PDF-Datei ist ungültig oder zu groß.") }
         let filename = UUID().uuidString + ".pdf", destination = store.directory(bookID).appendingPathComponent(filename)
+        let outlineTitles = NotebookArchive.extractOutlineTitles(from: pdf)
         var pages: [NotebookPage] = []
         for number in 0..<pdf.pageCount {
             guard let page = pdf.page(at: number) else { throw NotebookError.invalid("Eine PDF-Seite konnte nicht geladen werden.") }
             let size = page.bounds(for: .cropBox).size
             guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.width <= 100000, size.height <= 100000 else { throw NotebookError.invalid("Ungültige PDF-Seitengröße.") }
-            pages.append(NotebookPage(width: size.width, height: size.height, pdf: filename, pdfPage: number, paper: "blank"))
+            var created = NotebookPage(width: size.width, height: size.height, pdf: filename, pdfPage: number, paper: "blank")
+            created.outlineTitle = outlineTitles[number]
+            pages.append(created)
         }
         let insertion = position == 2 ? item.pages.count : index + (position == 0 ? 0 : 1)
         do {
@@ -41,16 +51,151 @@ import PDFKit
     }
     @discardableResult static func duplicate(_ pageID: String, bookID: String, store: LibraryStore) throws -> Int {
         var (item, index) = try locate(pageID, bookID: bookID, store: store)
-        let source = item.pages[index]; var page = source; page.id = UUID().uuidString
-        let directory = store.directory(bookID); var created: [URL] = []
+        let source = item.pages[index]
+        let directory = store.directory(bookID)
+        let (page, created) = try clonePageFiles(source, from: directory, to: directory)
         do {
-            for suffix in [".drawing", ".texts.json"] {
-                let from = directory.appendingPathComponent(source.id + suffix), to = directory.appendingPathComponent(page.id + suffix)
-                if FileManager.default.fileExists(atPath: from.path) { try FileManager.default.copyItem(at: from, to: to); created.append(to) }
-            }
             item.pages.insert(page, at: index + 1); item.modified = Date(); try commit(item, store: store)
             return index + 1
         } catch { for file in created { try? FileManager.default.removeItem(at: file) }; throw error }
+    }
+
+    /// Clones a page and all of its sidecars/PDF/image assets into `targetDirectory`, returning the cloned metadata and created file URLs.
+    private static func clonePageFiles(_ source: NotebookPage, from sourceDirectory: URL, to targetDirectory: URL) throws -> (NotebookPage, [URL]) {
+        var page = source
+        page.id = UUID().uuidString
+        let fm = FileManager.default
+        try fm.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
+        var created: [URL] = []
+        do {
+            for suffix in sidecarSuffixes {
+                let from = sourceDirectory.appendingPathComponent(source.id + suffix)
+                let to = targetDirectory.appendingPathComponent(page.id + suffix)
+                if fm.fileExists(atPath: from.path) {
+                    try fm.copyItem(at: from, to: to)
+                    created.append(to)
+                }
+            }
+            if sourceDirectory.standardizedFileURL != targetDirectory.standardizedFileURL {
+                if let pdfName = source.pdf {
+                    let srcPDF = sourceDirectory.appendingPathComponent(pdfName)
+                    if fm.fileExists(atPath: srcPDF.path) {
+                        let copiedName = page.id + "-bg.pdf"
+                        let dstPDF = targetDirectory.appendingPathComponent(copiedName)
+                        try fm.copyItem(at: srcPDF, to: dstPDF)
+                        created.append(dstPDF)
+                        page.pdf = copiedName
+                    }
+                }
+                if let imgs = try? PageImageDisk.load(sourceDirectory, source.id), !imgs.isEmpty {
+                    for img in imgs {
+                        let srcAsset = sourceDirectory.appendingPathComponent(img.file)
+                        let dstAsset = targetDirectory.appendingPathComponent(img.file)
+                        if fm.fileExists(atPath: srcAsset.path), !fm.fileExists(atPath: dstAsset.path) {
+                            try fm.copyItem(at: srcAsset, to: dstAsset)
+                            created.append(dstAsset)
+                        }
+                    }
+                }
+                // Original Goodnotes archive stays in the source notebook; clear sourceNotes reference when moving across books.
+                page.sourceNotes = nil
+            }
+            return (page, created)
+        } catch {
+            for file in created { try? fm.removeItem(at: file) }
+            throw error
+        }
+    }
+
+    /// Moves a page from `sourceBookID` into `targetBookID` (preserving drawings, texts, sticky notes, images, shapes, and PDF backgrounds).
+    @discardableResult static func movePageAcrossNotebooks(_ pageID: String, from sourceBookID: String, to targetBookID: String, at destinationIndex: Int? = nil, store: LibraryStore) throws -> Int {
+        if sourceBookID == targetBookID {
+            return try move(pageID, to: destinationIndex ?? 0, bookID: sourceBookID, store: store)
+        }
+        var (sourceItem, sourceIndex) = try locate(pageID, bookID: sourceBookID, store: store)
+        guard var targetItem = store.item(targetBookID), !targetItem.folder, !store.isTrashed(targetBookID) else {
+            throw NotebookError.invalid("Ziel-Notizbuch nicht gefunden.")
+        }
+        let sourcePage = sourceItem.pages[sourceIndex]
+        let (copiedPage, created) = try clonePageFiles(sourcePage, from: store.directory(sourceBookID), to: store.directory(targetBookID))
+        let insertAt = min(max(0, destinationIndex ?? targetItem.pages.count), targetItem.pages.count)
+        do {
+            targetItem.pages.insert(copiedPage, at: insertAt)
+            targetItem.modified = Date()
+            try commit(targetItem, store: store)
+        } catch {
+            for file in created { try? FileManager.default.removeItem(at: file) }
+            throw error
+        }
+        sourceItem.pages.remove(at: sourceIndex)
+        if sourceItem.pages.isEmpty {
+            var replacement = NotebookPage(width: sourcePage.width, height: sourcePage.height, paper: sourcePage.paper, paperColor: sourcePage.paperColor)
+            replacement.rotation = sourcePage.rotation
+            sourceItem.pages.append(replacement)
+        }
+        sourceItem.modified = Date()
+        try commit(sourceItem, store: store)
+        return min(sourceIndex, sourceItem.pages.count - 1)
+    }
+
+    static func copyPageToClipboard(_ pageID: String, bookID: String) {
+        if let encoded = try? JSONEncoder().encode(PageTransferPayload(sourceBookID: bookID, pageID: pageID)) {
+            UIPasteboard.general.setData(encoded, forPasteboardType: pageClipboardType)
+        }
+    }
+
+    static func canPastePage(store: LibraryStore) -> Bool {
+        guard let data = UIPasteboard.general.data(forPasteboardType: pageClipboardType),
+              let payload = try? JSONDecoder().decode(PageTransferPayload.self, from: data),
+              let source = store.item(payload.sourceBookID) else { return false }
+        return source.pages.contains { $0.id == payload.pageID }
+    }
+
+    @discardableResult static func pastePageFromClipboard(relativeTo pageID: String, after: Bool, bookID: String, store: LibraryStore) throws -> Int {
+        guard let data = UIPasteboard.general.data(forPasteboardType: pageClipboardType),
+              let payload = try? JSONDecoder().decode(PageTransferPayload.self, from: data),
+              let sourceItem = store.item(payload.sourceBookID),
+              let sourcePage = sourceItem.pages.first(where: { $0.id == payload.pageID }) else {
+            throw NotebookError.invalid("Keine kopierte Seite in der Zwischenablage.")
+        }
+        var (targetItem, anchorIndex) = try locate(pageID, bookID: bookID, store: store)
+        let (copiedPage, created) = try clonePageFiles(sourcePage, from: store.directory(payload.sourceBookID), to: store.directory(bookID))
+        let insertAt = min(max(0, anchorIndex + (after ? 1 : 0)), targetItem.pages.count)
+        do {
+            targetItem.pages.insert(copiedPage, at: insertAt)
+            targetItem.modified = Date()
+            try commit(targetItem, store: store)
+            return insertAt
+        } catch {
+            for file in created { try? FileManager.default.removeItem(at: file) }
+            throw error
+        }
+    }
+
+    static func updateTemplate(_ pageID: String, paper: String, paperColor: String?, size: CGSize?, customTemplatePDF: URL?, bookID: String, store: LibraryStore) throws {
+        var (item, index) = try locate(pageID, bookID: bookID, store: store)
+        var page = item.pages[index]
+        page.paper = paper
+        page.paperColor = paperColor
+        if let size, size.width > 10, size.height > 10 {
+            page.width = Double(size.width)
+            page.height = Double(size.height)
+            page.rotation = 0
+        }
+        if let customTemplatePDF {
+            let data = try Data(contentsOf: customTemplatePDF)
+            let fileName = UUID().uuidString + ".pdf"
+            try data.write(to: store.directory(bookID).appendingPathComponent(fileName), options: .atomic)
+            page.pdf = fileName
+            page.pdfPage = 0
+        } else if page.pdf != nil && paper != "pdf" {
+            // Keep existing PDF if user only changed paperColor/size? Only replace PDF when switching away from PDF explicitly or applying a non-PDF pattern.
+            page.pdf = nil
+            page.pdfPage = 0
+        }
+        item.pages[index] = page
+        item.modified = Date()
+        try commit(item, store: store)
     }
     static func rotate(_ pageID: String, turns: Int = 1, bookID: String, store: LibraryStore) throws {
         var (item, index) = try locate(pageID, bookID: bookID, store: store)

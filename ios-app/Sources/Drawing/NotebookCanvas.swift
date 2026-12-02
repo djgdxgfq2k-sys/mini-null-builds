@@ -1,27 +1,42 @@
 import SwiftUI
 import PencilKit
+import UIKit
 
-/// One continuous zooming surface; every page keeps its own authoritative coordinator.
+/// One continuous zooming surface (vertical scroll or horizontal swipe/paging); every page keeps its own authoritative coordinator.
 @MainActor struct NotebookCanvas: UIViewRepresentable {
     let pages: [NotebookPage]
     let directory: URL
     let settings: ToolSettings
     let commands: CanvasCommands
     @Binding var pageIndex: Int
+    var zoomState: ZoomState? = nil
+    var onPullToAddPage: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> NotebookViewport {
         let view = NotebookViewport(directory: directory, commands: commands)
         view.onVisiblePage = { [weak view] index in DispatchQueue.main.async { guard view?.visiblePageIndex == index else { return }; if pageIndex != index { pageIndex = index } } }
+        view.onPullToAddPage = onPullToAddPage
+        view.onZoomOriginChanged = { origin in
+            guard let zoomState else { return }
+            DispatchQueue.main.async { zoomState.origin = origin }
+        }
         view.synchronize(pages: pages, settings: settings, selected: pageIndex)
+        view.updateZoomOverlay(visible: zoomState?.visible == true, rect: zoomState?.sourceRect ?? .zero)
         return view
     }
     func updateUIView(_ view: NotebookViewport, context: Context) {
+        view.onPullToAddPage = onPullToAddPage
+        view.onZoomOriginChanged = { origin in
+            guard let zoomState else { return }
+            DispatchQueue.main.async { zoomState.origin = origin }
+        }
         view.synchronize(pages: pages, settings: settings, selected: pageIndex)
+        view.updateZoomOverlay(visible: zoomState?.visible == true, rect: zoomState?.sourceRect ?? .zero)
     }
     static func dismantleUIView(_ view: NotebookViewport, coordinator: ()) { view.flush() }
 }
 
-@MainActor final class NotebookViewport: UIView, UIScrollViewDelegate {
+@MainActor final class NotebookViewport: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     private struct Entry {
         var page: NotebookPage
         let viewport: PageViewport
@@ -41,9 +56,20 @@ import PencilKit
     private var selectedID: String?
     private var lastSize = CGSize.zero
     private var fitted = false
+    private var fittedZoomScale: CGFloat = 1
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
+    private let pullIndicator = UILabel()
+    private var pullReady = false
+    private var zoomOverlayVisible = false
+    private var zoomOverlayRect = CGRect.zero
+    private let zoomTargetOverlay = ZoomTargetBoxOverlayView()
+    private var doubleTapZoom: UITapGestureRecognizer?
+    private var twoFingerUndo: UITapGestureRecognizer?
+    private var threeFingerRedo: UITapGestureRecognizer?
     var onVisiblePage: ((Int) -> Void)?
+    var onPullToAddPage: (() -> Void)?
+    var onZoomOriginChanged: ((CGPoint) -> Void)?
 
     init(directory: URL, commands: CanvasCommands) {
         self.directory = directory; self.commands = commands
@@ -54,6 +80,46 @@ import PencilKit
         scroll.panGestureRecognizer.minimumNumberOfTouches = 2
         scroll.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         scroll.alwaysBounceVertical = true; scroll.showsHorizontalScrollIndicator = false
+
+        pullIndicator.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        pullIndicator.textColor = .white
+        pullIndicator.backgroundColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.9)
+        pullIndicator.textAlignment = .center
+        pullIndicator.layer.cornerRadius = 15
+        pullIndicator.clipsToBounds = true
+        pullIndicator.alpha = 0
+        pullIndicator.isUserInteractionEnabled = false
+        addSubview(pullIndicator)
+
+        zoomTargetOverlay.isHidden = true
+        zoomTargetOverlay.onMoveOrigin = { [weak self] origin in
+            self?.zoomOverlayRect.origin = origin
+            self?.onZoomOriginChanged?(origin)
+        }
+
+        // Double-tap zoom / reset gesture (finger / trackpad, does not fire while drawing with finger).
+        let dt = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTapZoom(_:)))
+        dt.numberOfTapsRequired = 2; dt.numberOfTouchesRequired = 1
+        dt.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        dt.cancelsTouchesInView = false
+        dt.delegate = self
+        doubleTapZoom = dt
+        scroll.addGestureRecognizer(dt)
+
+        // Two-finger tap undo & three-finger tap redo across the whole notebook viewport.
+        let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerUndo(_:)))
+        undoTap.numberOfTouchesRequired = 2; undoTap.numberOfTapsRequired = 1
+        undoTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        undoTap.cancelsTouchesInView = false; undoTap.delaysTouchesBegan = false; undoTap.delaysTouchesEnded = false
+        let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerRedo(_:)))
+        redoTap.numberOfTouchesRequired = 3; redoTap.numberOfTapsRequired = 1
+        redoTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        redoTap.cancelsTouchesInView = false; redoTap.delaysTouchesBegan = false; redoTap.delaysTouchesEnded = false
+        undoTap.require(toFail: redoTap)
+        twoFingerUndo = undoTap; threeFingerRedo = redoTap
+        addGestureRecognizer(undoTap)
+        addGestureRecognizer(redoTap)
+
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { guard let self else { return }; self.flush() }
         }
@@ -61,17 +127,46 @@ import PencilKit
     deinit { if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) } }
     required init?(coder: NSCoder) { nil }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === doubleTapZoom || gestureRecognizer === twoFingerUndo || gestureRecognizer === threeFingerRedo
+    }
+
+    func updateZoomOverlay(visible: Bool, rect: CGRect) {
+        zoomOverlayVisible = visible
+        zoomOverlayRect = rect
+        attachZoomTargetOverlay()
+    }
+
+    private func attachZoomTargetOverlay() {
+        guard zoomOverlayVisible, let selectedID, let entry = entries[selectedID] else {
+            zoomTargetOverlay.isHidden = true
+            zoomTargetOverlay.removeFromSuperview()
+            return
+        }
+        let doc = entry.viewport.document
+        if zoomTargetOverlay.superview !== doc {
+            zoomTargetOverlay.removeFromSuperview()
+            zoomTargetOverlay.frame = doc.bounds
+            doc.addSubview(zoomTargetOverlay)
+        } else {
+            zoomTargetOverlay.frame = doc.bounds
+            doc.bringSubviewToFront(zoomTargetOverlay)
+        }
+        zoomTargetOverlay.update(rect: zoomOverlayRect, visible: true)
+    }
+
     func synchronize(pages: [NotebookPage], settings: ToolSettings, selected: Int) {
         guard pages != self.pages || settings != currentSettings || visiblePageIndex != selected else { return }
         changingLayout = true
         defer { changingLayout = false }
+        let flowChanged = settings.horizontalPaging != currentSettings.horizontalPaging
         currentSettings = settings
         let ids = Set(pages.map(\.id))
         for id in Array(entries.keys) where !ids.contains(id) {
             if let entry = entries.removeValue(forKey: id) { entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
         }
         for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
-        let layoutChanged = self.pages.count != pages.count || zip(self.pages, pages).contains { before, after in before.id != after.id || before.size != after.size }
+        let layoutChanged = flowChanged || self.pages.count != pages.count || zip(self.pages, pages).contains { before, after in before.id != after.id || before.size != after.size }
         if self.pages.map(\.id) != pages.map(\.id) { retainedRange = nil }
         self.pages = pages
         for page in pages {
@@ -89,6 +184,13 @@ import PencilKit
         let hand = settings.tool == .hand
         scroll.panGestureRecognizer.minimumNumberOfTouches = hand || settings.readOnly || (settings.pencilConnected && !settings.finger) ? 1 : 2
         scroll.panGestureRecognizer.allowedTouchTypes = ((hand || settings.readOnly) ? [UITouch.TouchType.direct, .indirectPointer, .pencil] : [UITouch.TouchType.direct, .indirectPointer]).map { NSNumber(value: $0.rawValue) }
+        scroll.alwaysBounceVertical = !settings.horizontalPaging
+        scroll.alwaysBounceHorizontal = settings.horizontalPaging
+        scroll.showsHorizontalScrollIndicator = settings.horizontalPaging
+        scroll.showsVerticalScrollIndicator = !settings.horizontalPaging
+        doubleTapZoom?.isEnabled = hand || settings.readOnly || (settings.pencilConnected && !settings.finger)
+        twoFingerUndo?.isEnabled = !settings.readOnly
+        threeFingerRedo?.isEnabled = !settings.readOnly
         if layoutChanged { layoutPages() }
         let index = min(max(selected, 0), max(0, pages.count - 1))
         let requestedID = pages.indices.contains(index) ? pages[index].id : nil
@@ -100,13 +202,11 @@ import PencilKit
         }
         for entry in entries.values { entry.coordinator.configure(settings) }
         if let selectedID { commands.target = entries[selectedID]?.coordinator }
+        attachZoomTargetOverlay()
     }
 
     private func ensureEntries(around index: Int, includeVisible: Bool) {
         guard !pages.isEmpty else { return }
-        // Pages are built a few pages ahead so scrolling never shows a page being drawn in.
-        // Opening a notebook used to synchronously decode seven pages before the first frame.
-        // One neighbor on either side is enough until layout identifies the actual visible range.
         let initialRadius = fitted ? 3 : 1
         var lower = max(0, index - initialRadius), upper = min(pages.count - 1, index + initialRadius)
         if includeVisible && fitted {
@@ -122,7 +222,6 @@ import PencilKit
         for id in Array(entries.keys) where !wanted.contains(id) {
             guard let entry = entries[id] else { continue }
             guard !entry.coordinator.usingTool else { retainedRange = nil; continue }
-            // Failed saves retain the live coordinator and its authoritative drawing.
             entry.viewport.endEditing(true)
             guard entry.coordinator.persist(force: false) else { retainedRange = nil; continue }
             entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview(); entries.removeValue(forKey: id)
@@ -150,48 +249,83 @@ import PencilKit
         lastSize = bounds.size
         changingLayout = true
         let initiallyFitted = fitted
-        if !fitted { scroll.zoomScale = max(0.1, min(4, min((bounds.width - 48) / first.size.width, (bounds.height - 80) / first.size.height))) }
-        fitted = true; centerHorizontally(); applyRenderZoom()
+        let fit = max(0.1, min(4, min((bounds.width - 48) / first.size.width, (bounds.height - 80) / first.size.height)))
+        fittedZoomScale = fit
+        if !fitted { scroll.zoomScale = fit }
+        fitted = true; centerContent(); applyRenderZoom()
         if !initiallyFitted, let selectedID { scrollToPage(selectedID) }
         changingLayout = false
         updateVisiblePage()
     }
     private func layoutPages() {
-        let width = pages.map { $0.size.width }.max() ?? 0
-        var y: CGFloat = 0
         pageFrames = [:]; orderedFrames = []
-        for page in pages {
-            let frame = CGRect(x: (width - page.size.width) / 2, y: y, width: page.size.width, height: page.size.height)
-            pageFrames[page.id] = frame
-            orderedFrames.append(frame)
-            placeholders[page.id]?.frame = frame
-            entries[page.id]?.viewport.content.frame = frame
-            y += page.size.height + 20
+        let totalSize: CGSize
+        if currentSettings.horizontalPaging {
+            let maxHeight = pages.map { $0.size.height }.max() ?? 0
+            var x: CGFloat = 0
+            for page in pages {
+                let frame = CGRect(x: x, y: (maxHeight - page.size.height) / 2, width: page.size.width, height: page.size.height)
+                pageFrames[page.id] = frame
+                orderedFrames.append(frame)
+                placeholders[page.id]?.frame = frame
+                entries[page.id]?.viewport.content.frame = frame
+                x += page.size.width + 24
+            }
+            totalSize = CGSize(width: max(0, x - 24), height: maxHeight)
+        } else {
+            let width = pages.map { $0.size.width }.max() ?? 0
+            var y: CGFloat = 0
+            for page in pages {
+                let frame = CGRect(x: (width - page.size.width) / 2, y: y, width: page.size.width, height: page.size.height)
+                pageFrames[page.id] = frame
+                orderedFrames.append(frame)
+                placeholders[page.id]?.frame = frame
+                entries[page.id]?.viewport.content.frame = frame
+                y += page.size.height + 20
+            }
+            totalSize = CGSize(width: width, height: max(0, y - 20))
         }
         let scale = scroll.zoomScale
-        stack.bounds = CGRect(x: 0, y: 0, width: width, height: max(0, y - 20))
-        stack.frame = CGRect(origin: .zero, size: CGSize(width: width * scale, height: max(0, y - 20) * scale))
+        stack.bounds = CGRect(origin: .zero, size: totalSize)
+        stack.frame = CGRect(origin: .zero, size: CGSize(width: totalSize.width * scale, height: totalSize.height * scale))
         scroll.contentSize = stack.frame.size
-        centerHorizontally()
+        centerContent()
     }
-    private func centerHorizontally() {
+    private func centerContent() {
         let side = max(24, (bounds.width - scroll.contentSize.width) / 2)
-        let inset = UIEdgeInsets(top: 60, left: side, bottom: 20, right: side)
+        let top = currentSettings.horizontalPaging ? max(60, (bounds.height - scroll.contentSize.height) / 2) : 60
+        let bottom = currentSettings.horizontalPaging ? max(24, (bounds.height - scroll.contentSize.height) / 2) : 20
+        let inset = UIEdgeInsets(top: top, left: side, bottom: bottom, right: side)
         if scroll.contentInset != inset { scroll.contentInset = inset }
     }
-    private func scrollToPage(_ id: String) {
+    private func scrollToPage(_ id: String, animated: Bool = false) {
         guard let frame = pageFrames[id] else { return }
-        scroll.setContentOffset(CGPoint(x: -scroll.contentInset.left, y: frame.minY * scroll.zoomScale - scroll.contentInset.top), animated: false)
+        if currentSettings.horizontalPaging {
+            let targetX = frame.midX * scroll.zoomScale - bounds.width / 2
+            let minX = -scroll.contentInset.left
+            let maxX = max(minX, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
+            scroll.setContentOffset(CGPoint(x: min(max(minX, targetX), maxX), y: -scroll.contentInset.top), animated: animated)
+        } else {
+            scroll.setContentOffset(CGPoint(x: -scroll.contentInset.left, y: frame.minY * scroll.zoomScale - scroll.contentInset.top), animated: animated)
+        }
     }
     private func select(_ id: String, notify: Bool) {
+        let changed = selectedID != id
         selectedID = id; commands.target = entries[id]?.coordinator
+        if changed { attachZoomTargetOverlay() }
         if notify, let index = pages.firstIndex(where: { $0.id == id }) { onVisiblePage?(index) }
     }
     private func updateVisiblePage() {
         guard !changingLayout, fitted else { return }
         let visible = stack.convert(scroll.bounds, from: scroll)
         let indices = visibleIndices(in: visible)
-        if let index = indices.max(by: { orderedFrames[$0].intersection(visible).height < orderedFrames[$1].intersection(visible).height }) {
+        let bestIndex: Int?
+        if currentSettings.horizontalPaging {
+            bestIndex = indices.max(by: { orderedFrames[$0].intersection(visible).width < orderedFrames[$1].intersection(visible).width })
+        } else {
+            bestIndex = indices.max(by: { orderedFrames[$0].intersection(visible).height < orderedFrames[$1].intersection(visible).height })
+        }
+        if let index = bestIndex {
             let best = pages[index]
             changingLayout = true
             ensureEntries(around: index, includeVisible: true)
@@ -201,33 +335,136 @@ import PencilKit
             if !scroll.isZooming { applyRenderZoom() }
         }
     }
-    /// Frames are sorted vertically. Scrolling touches only the visible range, even in
-    /// notebooks with thousands of pages, rather than scanning every page each frame.
+    /// Frames are sorted vertically (or horizontally in paging mode). Binary search keeps scrolling O(log N).
     private func visibleIndices(in rect: CGRect) -> Range<Int> {
         var low = 0, high = orderedFrames.count
-        while low < high {
-            let middle = (low + high) / 2
-            if orderedFrames[middle].maxY < rect.minY { low = middle + 1 } else { high = middle }
+        if currentSettings.horizontalPaging {
+            while low < high {
+                let middle = (low + high) / 2
+                if orderedFrames[middle].maxX < rect.minX { low = middle + 1 } else { high = middle }
+            }
+            var end = low
+            while end < orderedFrames.count, orderedFrames[end].minX <= rect.maxX { end += 1 }
+            return low..<end
+        } else {
+            while low < high {
+                let middle = (low + high) / 2
+                if orderedFrames[middle].maxY < rect.minY { low = middle + 1 } else { high = middle }
+            }
+            var end = low
+            while end < orderedFrames.count, orderedFrames[end].minY <= rect.maxY { end += 1 }
+            return low..<end
         }
-        var end = low
-        while end < orderedFrames.count, orderedFrames[end].minY <= rect.maxY { end += 1 }
-        return low..<end
     }
+
+    // MARK: Gestures (Double-tap zoom & 2-/3-finger undo/redo)
+
+    @objc private func handleDoubleTapZoom(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, !pages.isEmpty else { return }
+        if scroll.zoomScale > fittedZoomScale * 1.15 {
+            scroll.setZoomScale(fittedZoomScale, animated: true)
+        } else {
+            let targetScale = min(scroll.maximumZoomScale, max(fittedZoomScale * 2.2, 2.0))
+            let tapInStack = recognizer.location(in: stack)
+            let w = bounds.width / targetScale
+            let h = bounds.height / targetScale
+            let zoomRect = CGRect(x: tapInStack.x - w / 2, y: tapInStack.y - h / 2, width: w, height: h)
+            scroll.zoom(to: zoomRect, animated: true)
+        }
+    }
+
+    @objc private func handleTwoFingerUndo(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, !currentSettings.readOnly else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        commands.undo()
+    }
+
+    @objc private func handleThreeFingerRedo(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, !currentSettings.readOnly else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        commands.redo()
+    }
+
+    // MARK: Pull-to-add new page
+
+    private func updatePullToAdd() {
+        guard !currentSettings.readOnly, onPullToAddPage != nil, scroll.isDragging else {
+            if pullIndicator.alpha > 0 { UIView.animate(withDuration: 0.15) { self.pullIndicator.alpha = 0 } }
+            return
+        }
+        let overscroll: CGFloat
+        if currentSettings.horizontalPaging {
+            let maxOffsetX = max(-scroll.contentInset.left, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
+            overscroll = scroll.contentOffset.x - maxOffsetX
+        } else {
+            let maxOffsetY = max(-scroll.contentInset.top, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
+            overscroll = scroll.contentOffset.y - maxOffsetY
+        }
+        let threshold: CGFloat = 76
+        if overscroll > 14 {
+            let ready = overscroll >= threshold
+            if ready != pullReady {
+                pullReady = ready
+                if ready { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+            }
+            pullIndicator.text = ready ? "Loslassen für neue Seite" : "Ziehen für neue Seite"
+            pullIndicator.sizeToFit()
+            let pillW = pullIndicator.bounds.width + 28, pillH: CGFloat = 30
+            if currentSettings.horizontalPaging {
+                pullIndicator.frame = CGRect(x: bounds.width - pillW - 18, y: (bounds.height - pillH) / 2, width: pillW, height: pillH)
+            } else {
+                pullIndicator.frame = CGRect(x: (bounds.width - pillW) / 2, y: bounds.height - pillH - 28, width: pillW, height: pillH)
+            }
+            pullIndicator.alpha = min(1, (overscroll - 14) / 40)
+        } else {
+            pullReady = false
+            pullIndicator.alpha = 0
+        }
+    }
+
+    // MARK: UIScrollViewDelegate
+
     var livePageCount: Int { entries.count }
     var visiblePageIndex: Int? { pages.firstIndex(where: { $0.id == selectedID }) }
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
     func flush() { for entry in entries.values { entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerHorizontally(); updateVisiblePage() }
-    /// After a pinch, visible pages re-render at the new zoom; neighbors stay inexpensive.
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); updateVisiblePage() }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { applyRenderZoom() }
     private func applyRenderZoom() {
         let visible = stack.convert(scroll.bounds, from: scroll)
         for entry in entries.values where !entry.coordinator.usingTool {
-            // Prefetched pages keep their ink at base resolution. Allocating an 8192px
-            // PencilKit surface for every offscreen neighbor wastes hundreds of MB at deep zoom.
             entry.viewport.outerZoom = pageFrames[entry.page.id]?.intersects(visible) == true ? scroll.zoomScale : 1
         }
     }
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { HangMonitor.shared.lastScroll = CACurrentMediaTime(); updateVisiblePage() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        HangMonitor.shared.lastScroll = CACurrentMediaTime()
+        updateVisiblePage()
+        updatePullToAdd()
+    }
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard currentSettings.horizontalPaging, !orderedFrames.isEmpty, scroll.zoomScale <= fittedZoomScale * 1.1 else { return }
+        let proposedCenterX = (targetContentOffset.pointee.x + bounds.width / 2) / scroll.zoomScale
+        var bestIdx = 0
+        var bestDist = CGFloat.greatestFiniteMagnitude
+        for (i, frame) in orderedFrames.enumerated() {
+            let d = abs(frame.midX - proposedCenterX)
+            if d < bestDist { bestDist = d; bestIdx = i }
+        }
+        if abs(velocity.x) > 0.35, let current = visiblePageIndex {
+            bestIdx = velocity.x > 0 ? min(orderedFrames.count - 1, current + 1) : max(0, current - 1)
+        }
+        let targetX = orderedFrames[bestIdx].midX * scroll.zoomScale - bounds.width / 2
+        let minX = -scroll.contentInset.left
+        let maxX = max(minX, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
+        targetContentOffset.pointee.x = min(max(minX, targetX), maxX)
+    }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        let triggered = pullReady
+        pullReady = false
+        UIView.animate(withDuration: 0.15) { self.pullIndicator.alpha = 0 }
+        if triggered {
+            onPullToAddPage?()
+        }
+    }
 }

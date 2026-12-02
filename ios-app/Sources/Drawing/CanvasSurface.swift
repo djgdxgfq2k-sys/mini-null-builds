@@ -36,11 +36,53 @@ enum EditorTool: String, CaseIterable, Codable {
         }
     }
 }
+struct ToolStrokeStyle: Equatable, Codable {
+    var color: String
+    var width: CGFloat
+    var widthPresets: [CGFloat]
+}
 struct ToolSettings: Equatable, Codable {
-    var tool = EditorTool.pen
-    var color = "display-p3:#69A7F8"
-    var width: CGFloat = 1
-    var widthPresets: [CGFloat] = [1, 2, 4]
+    static let defaultToolStyles: [String: ToolStrokeStyle] = [
+        EditorTool.pen.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1, widthPresets: [1, 2, 4]),
+        EditorTool.pencil.rawValue: ToolStrokeStyle(color: "#000001", width: 1.5, widthPresets: [1, 2, 4]),
+        EditorTool.marker.rawValue: ToolStrokeStyle(color: "display-p3:#EFCB4A", width: 2, widthPresets: [1, 2, 4]),
+        EditorTool.shapes.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1.5, widthPresets: [1, 2, 4]),
+        EditorTool.geometry.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1.5, widthPresets: [1, 2, 4]),
+    ]
+    static func styleKey(for tool: EditorTool) -> String? {
+        switch tool {
+        case .pen, .pencil, .marker, .shapes, .geometry: return tool.rawValue
+        default: return nil
+        }
+    }
+    var tool = EditorTool.pen {
+        didSet {
+            guard tool != oldValue else { return }
+            if let oldKey = Self.styleKey(for: oldValue) {
+                toolStyles[oldKey] = ToolStrokeStyle(color: color, width: width, widthPresets: widthPresets)
+            }
+            if let newKey = Self.styleKey(for: tool),
+               let saved = toolStyles[newKey] ?? Self.defaultToolStyles[newKey] {
+                if color != saved.color { color = saved.color }
+                if width != saved.width { width = saved.width }
+                if widthPresets != saved.widthPresets { widthPresets = saved.widthPresets }
+            }
+        }
+    }
+    var color = "display-p3:#69A7F8" { didSet { syncCurrentToolStyle() } }
+    var width: CGFloat = 1 { didSet { syncCurrentToolStyle() } }
+    var widthPresets: [CGFloat] = [1, 2, 4] { didSet { syncCurrentToolStyle() } }
+    var toolStyles: [String: ToolStrokeStyle] = ToolSettings.defaultToolStyles
+    mutating func syncCurrentToolStyle() {
+        guard let key = Self.styleKey(for: tool) else { return }
+        let current = ToolStrokeStyle(color: color, width: width, widthPresets: widthPresets)
+        if toolStyles[key] != current { toolStyles[key] = current }
+    }
+    func color(for target: EditorTool) -> String {
+        if target == tool { return color }
+        if let key = Self.styleKey(for: target), let style = toolStyles[key] ?? Self.defaultToolStyles[key] { return style.color }
+        return color
+    }
     var strokePattern = StrokePattern.solid
     var geometricShape = GeometricShape.ellipse
     var fillOpacity = 1.0
@@ -86,33 +128,151 @@ struct ToolSettings: Equatable, Codable {
     var selectHandwriting = true
     var selectImages = true
     var selectText = true
+    /// Horizontal swipe/paging page flow when true, continuous vertical scroll when false.
+    var horizontalPaging = false
 }
 enum PenStyle: String, Codable, CaseIterable { case fountain = "Füllfederhalter", ballpoint = "Kugelschreiber", brush = "Pinselstift" }
 enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsradierer", standard = "Standardradierer", stroke = "Strichradierer" }
 
 @MainActor final class CanvasCommands: ObservableObject {
+    struct NotebookUndoStep {
+        let undo: () -> Void
+        let redo: () -> Void
+    }
+    private enum UndoSource {
+        case canvas(ObjectIdentifier)
+        case notebook(NotebookUndoStep)
+    }
+
     weak var target: CanvasSurface.Coordinator? { didSet { if oldValue !== target { refreshUndo() } } }
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
+    @Published private(set) var drawingRevision = 0
     var toggleKnight: (() -> Void)?
     var requestStudio: (() -> Void)?
     var reportError: (String) -> Void = { _ in }
     var didFinishErasing: (() -> Void)?
-    func undo() { guard let target else { return }; target.perform { [weak target, weak self] in target?.canvas?.undoManager?.undo(); self?.refreshUndo() } }
-    func redo() { guard let target else { return }; target.perform { [weak target, weak self] in target?.canvas?.undoManager?.redo(); self?.refreshUndo() } }
+    var onNavigateToPDFPage: ((Int) -> Void)?
+    var onDrawingChanged: (() -> Void)?
+
+    private var undoTimeline: [UndoSource] = []
+    private var redoTimeline: [UndoSource] = []
+    private var applyingTimeline = false
+
+    func recordNotebookUndo(undo: @escaping () -> Void, redo: @escaping () -> Void) {
+        undoTimeline.append(.notebook(NotebookUndoStep(undo: undo, redo: redo)))
+        redoTimeline.removeAll()
+        refreshUndo()
+    }
+
+    func recordCanvasUndo(for coordinator: CanvasSurface.Coordinator) {
+        guard !applyingTimeline else { return }
+        undoTimeline.append(.canvas(ObjectIdentifier(coordinator)))
+        redoTimeline.removeAll()
+        refreshUndo()
+    }
+
+    func notifyDrawingChanged() {
+        drawingRevision &+= 1
+        onDrawingChanged?()
+    }
+
+    func undo() {
+        while let latest = undoTimeline.last {
+            switch latest {
+            case .notebook(let step):
+                undoTimeline.removeLast()
+                applyingTimeline = true
+                step.undo()
+                applyingTimeline = false
+                redoTimeline.append(.notebook(step))
+                refreshUndo()
+                return
+            case .canvas(let id):
+                if let target, ObjectIdentifier(target) == id, target.canvas?.undoManager?.canUndo == true {
+                    undoTimeline.removeLast()
+                    target.perform { [weak target, weak self] in
+                        guard let self else { return }
+                        self.applyingTimeline = true
+                        target?.viewport?.commitActiveTextEdit()
+                        target?.canvas?.undoManager?.undo()
+                        self.applyingTimeline = false
+                        self.redoTimeline.append(.canvas(id))
+                        self.notifyDrawingChanged()
+                        self.refreshUndo()
+                    }
+                    return
+                }
+                undoTimeline.removeLast()
+            }
+        }
+        guard let target else { return }
+        target.perform { [weak target, weak self] in
+            target?.viewport?.commitActiveTextEdit()
+            target?.canvas?.undoManager?.undo()
+            self?.notifyDrawingChanged()
+            self?.refreshUndo()
+        }
+    }
+
+    func redo() {
+        while let latest = redoTimeline.last {
+            switch latest {
+            case .notebook(let step):
+                redoTimeline.removeLast()
+                applyingTimeline = true
+                step.redo()
+                applyingTimeline = false
+                undoTimeline.append(.notebook(step))
+                refreshUndo()
+                return
+            case .canvas(let id):
+                if let target, ObjectIdentifier(target) == id, target.canvas?.undoManager?.canRedo == true {
+                    redoTimeline.removeLast()
+                    target.perform { [weak target, weak self] in
+                        guard let self else { return }
+                        self.applyingTimeline = true
+                        target?.viewport?.commitActiveTextEdit()
+                        target?.canvas?.undoManager?.redo()
+                        self.applyingTimeline = false
+                        self.undoTimeline.append(.canvas(id))
+                        self.notifyDrawingChanged()
+                        self.refreshUndo()
+                    }
+                    return
+                }
+                redoTimeline.removeLast()
+            }
+        }
+        guard let target else { return }
+        target.perform { [weak target, weak self] in
+            target?.viewport?.commitActiveTextEdit()
+            target?.canvas?.undoManager?.redo()
+            self?.notifyDrawingChanged()
+            self?.refreshUndo()
+        }
+    }
+
+    func pasteSelection() { target?.viewport?.lasso.pasteFromClipboard() }
     func snapshot() -> PKDrawing { target?.drawing ?? PKDrawing() }
     func append(_ strokes: [PKStroke]) { target?.append(strokes) }
     func appendStreaming(_ strokes: [PKStroke], startsUndoGroup: Bool) { target?.appendStreaming(strokes, startsUndoGroup: startsUndoGroup) }
+    func erase(points: [CGPoint], diameter: CGFloat, style: EraserStyle, filters: EraserFilters) { target?.eraseFromZoom(points: points, diameter: diameter, style: style, filters: filters) }
     func flush() { target?.viewport?.endEditing(true); target?.viewport?.inkInput.finishPendingStroke(); target?.persist(force: false) }
     func addStickyNote() { target?.viewport?.addStickyNote() }
+    func insertImage(_ image: UIImage) { target?.viewport?.insertImage(image) }
     func clear(_ kind: ClearKind) { target?.clear(kind) }
+    func clearCurrentPage() { target?.clearAllOnPage() }
     private var undoRefreshPending = false
     func refreshUndo() {
         guard !undoRefreshPending else { return }; undoRefreshPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.undoRefreshPending = false
-            let undo = self.target?.canvas?.undoManager?.canUndo ?? false, redo = self.target?.canvas?.undoManager?.canRedo ?? false
+            let hasNotebookUndo = self.undoTimeline.contains { if case .notebook = $0 { return true }; return false }
+            let hasNotebookRedo = self.redoTimeline.contains { if case .notebook = $0 { return true }; return false }
+            let undo = hasNotebookUndo || (self.target?.canvas?.undoManager?.canUndo ?? false)
+            let redo = hasNotebookRedo || (self.target?.canvas?.undoManager?.canRedo ?? false)
             if self.canUndo != undo { self.canUndo = undo }; if self.canRedo != redo { self.canRedo = redo }
         }
     }
@@ -159,6 +319,9 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         private var queued: [() -> Void] = []
         private var inputGeneration = 0
         private var filteredEraseBefore: PKDrawing?
+        private var filteredEraseTextsBefore: [TextBox]?
+        private var filteredEraseShapesBefore: [PageShape]?
+        private var filteredEraseOriginalBefore: ErasedOriginalMask?
         private var filteredEraseChanged = false
         private var cancelledInput = false
         private var currentSettings: ToolSettings?
@@ -184,25 +347,67 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             viewport = view; canvas = view.canvas
             // Only initialization assigns persisted state; the delegate is installed afterwards.
             view.canvas.drawing = drawing
-            view.inkDetail.update(drawing)
+            syncVisualLayers(for: drawing, view: view)
             view.canvas.delegate = self
             view.canvas.isUserInteractionEnabled = writable
             commands?.target = self
             view.onError = { [weak self] in self?.commands?.reportError($0) }
             view.onRenderScale = { [weak self] in self?.applyTool() }
+            view.onUndoChanged = { [weak self] in
+                guard let self else { return }
+                self.commands?.recordCanvasUndo(for: self)
+                self.commands?.notifyDrawingChanged()
+                self.commands?.refreshUndo()
+            }
+            view.onGestureUndo = { [weak self] in self?.commands?.undo() }
+            view.onGestureRedo = { [weak self] in self?.commands?.redo() }
+            view.onNavigateToPDFPage = { [weak self] pdfPageIndex in self?.commands?.onNavigateToPDFPage?(pdfPageIndex) }
+            view.onHighlightPDFRects = { [weak self] rects in
+                guard let self, let canvas = self.canvas, self.writable else { return }
+                let color = UIColor(hex: self.currentSettings?.color(for: .marker) ?? "display-p3:#EFCB4A").withAlphaComponent(0.35)
+                let strokes: [PKStroke] = rects.compactMap { rect in
+                    guard rect.width > 1, rect.height > 1 else { return nil }
+                    let y = rect.midY
+                    let w = max(8, rect.height * 0.95)
+                    let pts = [
+                        PKStrokePoint(location: CGPoint(x: rect.minX, y: y), timeOffset: 0, size: CGSize(width: w, height: w), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+                        PKStrokePoint(location: CGPoint(x: rect.maxX, y: y), timeOffset: 0.05, size: CGSize(width: w, height: w), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+                    ]
+                    return PKStroke(ink: PKInk(.marker, color: color), path: PKStrokePath(controlPoints: pts, creationDate: Date()))
+                }
+                if !strokes.isEmpty {
+                    self.replaceByUserCommand(PKDrawing(strokes: self.drawing.strokes + strokes), canvas: canvas)
+                }
+            }
             if let error = view.textReadError { commands?.reportError(error) }
+            if let error = view.imageReadError { commands?.reportError(error) }
+            if let error = view.shapeReadError { commands?.reportError(error) }
             view.onShape = { [weak self] points, closed in
                 guard let self, let settings = self.currentSettings else { return }
                 self.append(GeometricInk.strokes(points: points, settings: settings, closed: closed))
+            }
+            view.onGeometricShape = { [weak self] kind, start, end, samples in
+                guard let self, let settings = self.currentSettings,
+                      let shape = PageShape.fromGeometric(kind: kind, start: start, end: end, samples: samples, settings: settings) else { return }
+                self.viewport?.addShape(shape, select: true)
             }
             view.onInteraction = { [weak self] active in
                 guard let self else { return }
                 if active {
                     self.inputGeneration += 1; self.usingTool = true; self.cancelledInput = false; self.commands?.target = self; self.onActivate?()
-                    if let settings = self.currentSettings, settings.tool == .eraser, FilteredEraser.needsOverlay(settings) { self.filteredEraseBefore = self.drawing; self.filteredEraseChanged = false }
+                    if let settings = self.currentSettings, settings.tool == .eraser, self.viewport?.usesEraseOverlay(settings) == true {
+                        self.filteredEraseBefore = self.drawing
+                        self.filteredEraseTextsBefore = self.viewport?.snapshotTexts()
+                        self.filteredEraseShapesBefore = self.viewport?.pageShapes
+                        self.filteredEraseOriginalBefore = self.viewport?.originalMask
+                        self.filteredEraseChanged = false
+                    }
                 } else { self.finishFilteredErase(); self.finishToolUse() }
             }
             view.inkInput.onInteraction = view.onInteraction
+            view.imageOverlay.onInteraction = view.onInteraction
+            view.shapeOverlay.onInteraction = view.onInteraction
+            view.textChrome.onInteraction = view.onInteraction
             view.lasso.onInteraction = view.onInteraction
             view.lasso.drawing = { [weak self] in self?.drawing ?? PKDrawing() }
             view.lasso.commit = { [weak self] next in
@@ -222,31 +427,44 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 }
                 self.replaceByUserCommand(PKDrawing(strokes: self.drawing.strokes + strokes), canvas: canvas)
             }
-            view.inkInput.snapShape = { [weak self] shape in
+            let snapHandler: (RecognizedShape) -> RecognizedShape = { [weak self] shape in
                 guard let self else { return shape }
                 if self.snapAnchorGeneration != self.drawingGeneration {
                     self.snapAnchors = self.drawing.strokes.flatMap { stroke -> [CGPoint] in
                         [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
-                    }
+                    } + (self.viewport?.pageShapes.flatMap(\.cgPoints) ?? [])
                     self.snapAnchorGeneration = self.drawingGeneration
                 }
                 return shape.snapped(to: self.snapAnchors)
             }
+            view.inkInput.snapShape = snapHandler
+            view.holdPreview.snapShape = snapHandler
             view.onErase = { [weak self] points in
                 guard let self, let settings = self.currentSettings, settings.tool == .eraser, !settings.readOnly else { return }
-                guard let canvas = self.canvas, self.writable,
-                      let next = FilteredEraser.erase(self.drawing, points: points, diameter: settings.eraserDiameter, style: settings.eraserStyle, filters: settings.eraserFilters) else { return }
-                if self.filteredEraseBefore != nil {
-                    // This input surface owns the gesture; native wet ink is disabled while it erases.
-                    self.filteredEraseChanged = true; self.drawing = next; canvas.drawing = next
-                } else { self.replaceByUserCommand(next, canvas: canvas) }
+                guard let canvas = self.canvas, self.writable else { return }
+                var anyChanged = false
+                if let next = FilteredEraser.erase(self.drawing, points: points, diameter: settings.eraserDiameter, style: settings.eraserStyle, filters: settings.eraserFilters) {
+                    anyChanged = true
+                    if self.filteredEraseBefore != nil {
+                        self.filteredEraseChanged = true; self.drawing = next; canvas.drawing = next; self.syncVisualLayers(for: next, view: self.viewport)
+                    } else { self.replaceByUserCommand(next, canvas: canvas) }
+                }
+                if let viewport = self.viewport, viewport.eraseNonInk(points: points, diameter: settings.eraserDiameter, filters: settings.eraserFilters, liveBatch: self.filteredEraseBefore != nil) {
+                    anyChanged = true
+                    if self.filteredEraseBefore != nil { self.filteredEraseChanged = true }
+                }
+                if anyChanged { self.commands?.notifyDrawingChanged() }
             }
             view.onEraseCancelled = { [weak self] in
                 guard let self else { return }
                 if let before = self.filteredEraseBefore, let canvas = self.canvas {
-                    self.drawing = before; canvas.drawing = before; self.persist()
+                    self.drawing = before; canvas.drawing = before; self.syncVisualLayers(for: before, view: self.viewport); self.persist()
                 }
-                self.filteredEraseBefore = nil; self.filteredEraseChanged = false; self.cancelledInput = true
+                if let textsBefore = self.filteredEraseTextsBefore { self.viewport?.replaceTextsDirectly(textsBefore) }
+                if let shapesBefore = self.filteredEraseShapesBefore { self.viewport?.replaceShapesDirectly(shapesBefore) }
+                if let origBefore = self.filteredEraseOriginalBefore { self.viewport?.replaceOriginalMaskDirectly(origBefore) }
+                self.filteredEraseBefore = nil; self.filteredEraseTextsBefore = nil; self.filteredEraseShapesBefore = nil; self.filteredEraseOriginalBefore = nil
+                self.filteredEraseChanged = false; self.cancelledInput = true
             }
             // Imported Goodnotes strokes load off the main thread so scrolling never waits on unzipping.
             if page.sourceNotes != nil {
@@ -257,11 +475,24 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     DispatchQueue.main.async { [weak view, weak self] in
                         guard let view, let self else { return }
                         switch result {
-                        case .success(let ink): view.original.ink = ink
+                        case .success(let ink):
+                            view.setRawOriginalInk(ink)
+                            if let settings = self.currentSettings { view.setTool(settings, writable: self.writable && !settings.readOnly) }
                         case .failure(let error): self.commands?.reportError("Originalebene nicht lesbar: \(error.localizedDescription)")
                         }
                     }
                 }
+            }
+        }
+        private func syncVisualLayers(for drawing: PKDrawing, view: PageViewport?) {
+            guard let view else { return }
+            let isPDF = view.paperView.pdf != nil
+            let markers = isPDF ? drawing.strokes.filter { $0.ink.inkType == .marker } : []
+            if isPDF && !markers.isEmpty {
+                let nonMarkers = PKDrawing(strokes: drawing.strokes.filter { $0.ink.inkType != .marker })
+                view.setPDFHighlights(markers, nonMarkerDrawing: nonMarkers)
+            } else {
+                view.setPDFHighlights([], nonMarkerDrawing: drawing)
             }
         }
         func configure(_ settings: ToolSettings) {
@@ -320,6 +551,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 PencilKitZoom.learn(from: first, toolWidth: base * PencilKitZoom.widthFactor(renderScale: viewport?.renderScale ?? 1), renderScale: viewport?.renderScale ?? 1)
                 if PencilKitZoom.needsReapply { PencilKitZoom.needsReapply = false; applyTool() }
             }
+            let liveHeldShape = viewport?.holdPreview.consumeSnappedShape()
+            var recognizedEditableShape: PageShape?
             var rebuilt: [PKStroke] = []
             for stroke in added {
                 let points = Array(stroke.path)
@@ -331,17 +564,22 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 let maxForce = forces.max() ?? 0
                 let flat = forces.allSatisfy { abs($0 - forces[0]) < 0.0001 }
                 var samples = points.enumerated().map { i, p in
-                    InkSample(point: p.location.applying(stroke.transform), time: finite(p.timeOffset, TimeInterval(i) / 120),
-                              force: flat ? 0.5 : min(1, max(0, maxForce > 1 ? forces[i] / 4.1667 : forces[i])),
+                    let normalizedForce: CGFloat
+                    switch settings.pressureMode {
+                    case .off: normalizedForce = 0.5
+                    case .available: normalizedForce = maxForce > 0.0001 ? min(1, max(0, maxForce > 1 ? forces[i] / 4.1667 : forces[i])) : 0.5
+                    case .automatic: normalizedForce = flat ? 0.5 : min(1, max(0, maxForce > 1 ? forces[i] / 4.1667 : forces[i]))
+                    }
+                    return InkSample(point: p.location.applying(stroke.transform), time: finite(p.timeOffset, TimeInterval(i) / 120),
+                              force: normalizedForce,
                               altitude: finite(p.altitude, .pi / 2) > 0 ? finite(p.altitude, .pi / 2) : .pi / 2, azimuth: finite(p.azimuth, 0))
                 }
                 samples = samples.filter { $0.point.x.isFinite && $0.point.y.isFinite }
                 guard !samples.isEmpty else { continue }
                 if samples.count == 1 { samples.append(samples[0]) }
-                // Draw-and-hold: the Pencil rested at the end of the stroke. PencilKit records no points while
-                // the Pencil stands still, so the rest is the gap between the last point and the lift.
-                var shape: RecognizedShape?
-                if (settings.drawAndHold || (settings.tool == .shapes && settings.holdForShapes)) || (settings.tool == .shapes && !settings.holdForShapes),
+                // Draw-and-hold: prefer the shape already previewed live while holding, otherwise check post-lift hold.
+                var shape: RecognizedShape? = liveHeldShape
+                if shape == nil, (settings.drawAndHold || (settings.tool == .shapes && settings.holdForShapes)) || (settings.tool == .shapes && !settings.holdForShapes),
                    let end = samples.last {
                     let rest = samples.reversed().prefix { hypot($0.point.x - end.point.x, $0.point.y - end.point.y) < 3 }
                     let still = lifted.timeIntervalSince(stroke.path.creationDate.addingTimeInterval(end.time))
@@ -350,24 +588,54 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                         shape = ShapeRecognition.recognize(samples.map(\.point)).map { settings.roundedShapes ? (viewport?.inkInput.snapShape?($0) ?? $0) : $0 }
                     }
                 }
+                if let shape, added.count == 1, settings.tool == .shapes || liveHeldShape != nil,
+                   let editable = PageShape.fromRecognized(shape, settings: settings) {
+                    recognizedEditableShape = editable
+                    continue
+                }
                 var made = InkBuilder.strokes(samples, settings: settings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
-                // Keep exactly the thickness that was on screen while writing: scale the rebuilt widths so
-                // their median matches the stroke PencilKit drew.
+                // Keep constant-width wet ink aligned with PencilKit's live width while preserving
+                // variable-width modulation (pressure, sharpness, speed, tilt) from InkBuilder.
                 func median(_ values: [CGFloat]) -> CGFloat { let v = values.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }
+                let constantWidth = (settings.tool == .pen && settings.penStyle == .ballpoint) || (settings.tool == .marker && !settings.tape)
                 let drawn = median(points.map { finite($0.size.width, 0) })
                 let built = median(made.flatMap { $0.path.map(\.size.width) })
-                if !(settings.tool == .marker && settings.tape), drawn > 0, built > 0, abs(drawn / built - 1) > 0.02 {
+                if constantWidth, drawn > 0, built > 0, abs(drawn / built - 1) > 0.02 {
                     let ratio = drawn / built
                     made = made.map { s in
                         let controls = s.path.map { p in PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: p.size.width * ratio, height: p.size.height * ratio), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude) }
                         return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: controls, creationDate: s.path.creationDate), transform: s.transform, mask: s.mask, randomSeed: s.randomSeed)
                     }
                 }
-                // Plain writing stays exactly as PencilKit drew it; only patterns, held shapes and tape rebuild.
-                if settings.strokePattern == .solid && shape == nil && !(settings.tool == .marker && settings.tape) && settings.tool != .shapes { made = [stroke.densified()] }
+                // Densify rebuilt engine strokes so curves stay smooth at deep zoom without discarding InkBuilder effects.
+                made = made.map { $0.densified() }
                 rebuilt += made
             }
-            let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy { $0.path.creationDate == $1.path.creationDate && $0.path.count == $1.path.count && $0.ink.inkType == $1.ink.inkType && $0.path.first?.size == $1.path.first?.size }
+            func strokesMatch(_ a: PKStroke, _ b: PKStroke) -> Bool {
+                guard a.path.creationDate == b.path.creationDate,
+                      a.path.count == b.path.count,
+                      a.ink.inkType == b.ink.inkType else { return false }
+                for (p, q) in zip(a.path, b.path) {
+                    let lp = p.location.applying(a.transform), lq = q.location.applying(b.transform)
+                    if hypot(lp.x - lq.x, lp.y - lq.y) > 0.05
+                        || abs(p.size.width - q.size.width) > 0.01
+                        || abs(p.size.height - q.size.height) > 0.01
+                        || abs(p.opacity - q.opacity) > 0.01 { return false }
+                }
+                return true
+            }
+            if let editable = recognizedEditableShape {
+                if canvas.undoManager?.canUndo == true {
+                    canvas.undoManager?.undo()
+                    if canvas.drawing.strokes.count < start.strokes.count, canvas.undoManager?.canRedo == true { canvas.undoManager?.redo() }
+                }
+                if canvas.drawing.strokes.count != start.strokes.count { canvas.drawing = start }
+                drawing = start
+                syncVisualLayers(for: start, view: viewport)
+                viewport?.addShape(editable, select: true)
+                return
+            }
+            let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy(strokesMatch)
             let ruler = MainActor.assumeIsolated { RulerState.shared.visible }
             if unchanged && !ruler { InkDiagnostics.log("kept as drawn"); return }
             InkDiagnostics.log("restyle added=\(added.count) nativeW=\(added.first.map { InkDiagnostics.widths($0) } ?? "-") nativeBox=\(added.first.map { InkDiagnostics.box($0.renderBounds) } ?? "-") pts=\(added.first?.path.count ?? 0) t=\(added.first.map { InkDiagnostics.times($0) } ?? "-") rebuilt=\(rebuilt.count) rebuiltW=\(rebuilt.first.map { InkDiagnostics.widths($0) } ?? "-") rebuiltBox=\(rebuilt.first.map { InkDiagnostics.box($0.renderBounds) } ?? "-") ink=\(rebuilt.first.map { "\($0.ink.inkType.rawValue) a=\($0.ink.color.cgColor.alpha)" } ?? "-") width=\(settings.width) tool=\(settings.tool.rawValue) style=\(settings.penStyle.rawValue) scale=\(viewport?.renderScale ?? 0) alpha=\(canvas.alpha) overlay=\(viewport?.inkDetail.isHidden == false)")
@@ -394,11 +662,13 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             // Sole authoritative drawing lives here. Never publish it through SwiftUI state.
             drawing = canvasView.drawing
-            viewport?.inkDetail.update(drawing)
+            syncVisualLayers(for: drawing, view: viewport)
             if !usingTool, pendingRestyle != nil { DispatchQueue.main.async { [weak self] in self?.restyleIfReady() } }
             // While a tool is in use PencilKit reports every small change; writing the whole page to disk
             // each time made erasing stutter. Save once the tool lifts, or shortly after a burst of changes.
             if filteredEraseBefore == nil, !usingTool { schedulePersist() }
+            if canvasView.undoManager?.canUndo == true { commands?.recordCanvasUndo(for: self) }
+            commands?.notifyDrawingChanged()
             commands?.refreshUndo()
         }
         private var pendingPersist: DispatchWorkItem?
@@ -464,8 +734,37 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             perform { [weak self] in
                 guard let self, self.writable, let canvas = self.canvas else { return }
                 if kind == .text { self.viewport?.removeAllText(); return }
+                if kind == .images { self.viewport?.removeAllImages(); return }
+                if kind == .shapes { self.viewport?.removeAllShapes(); return }
                 let next = PKDrawing(strokes: self.drawing.strokes.filter { !kind.removes($0) })
                 if next.strokes.count != self.drawing.strokes.count { self.replaceByUserCommand(next, canvas: canvas) }
+            }
+        }
+        func clearAllOnPage() {
+            perform { [weak self] in
+                guard let self, self.writable, let canvas = self.canvas else { return }
+                let undo = canvas.undoManager
+                undo?.beginUndoGrouping()
+                if !self.drawing.strokes.isEmpty { self.replaceByUserCommand(PKDrawing(), canvas: canvas) }
+                self.viewport?.clearAllNonInk()
+                undo?.endUndoGrouping()
+                self.commands?.recordCanvasUndo(for: self)
+                self.commands?.notifyDrawingChanged()
+                self.commands?.refreshUndo()
+            }
+        }
+        func eraseFromZoom(points: [CGPoint], diameter: CGFloat, style: EraserStyle, filters: EraserFilters) {
+            perform { [weak self] in
+                guard let self, self.writable, let canvas = self.canvas else { return }
+                let undo = canvas.undoManager
+                undo?.beginUndoGrouping()
+                if let next = FilteredEraser.erase(self.drawing, points: points, diameter: diameter, style: style, filters: filters) {
+                    self.replaceByUserCommand(next, canvas: canvas)
+                }
+                _ = self.viewport?.eraseNonInk(points: points, diameter: diameter, filters: filters, liveBatch: false)
+                undo?.endUndoGrouping()
+                self.commands?.notifyDrawingChanged()
+                self.commands?.refreshUndo()
             }
         }
         func append(_ strokes: [PKStroke]) {
@@ -481,14 +780,17 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 guard let self, let canvas = self.canvas, self.writable, !strokes.isEmpty else { return }
                 let next = PKDrawing(strokes: self.drawing.strokes + strokes)
                 if startsUndoGroup { self.replaceByUserCommand(next, canvas: canvas); return }
-                self.drawing = next; canvas.drawing = next; self.viewport?.inkDetail.update(next)
-                self.schedulePersist(); self.commands?.refreshUndo()
+                self.drawing = next; canvas.drawing = next; self.syncVisualLayers(for: next, view: self.viewport)
+                self.schedulePersist(); self.commands?.notifyDrawingChanged(); self.commands?.refreshUndo()
             }
         }
         private func replaceByUserCommand(_ next: PKDrawing, canvas: PKCanvasView) {
             let before = drawing
             registerUndo(before, canvas: canvas)
-            drawing = next; canvas.drawing = next; viewport?.inkDetail.update(next); schedulePersist(); commands?.refreshUndo()
+            drawing = next; canvas.drawing = next; syncVisualLayers(for: next, view: viewport); schedulePersist()
+            commands?.recordCanvasUndo(for: self)
+            commands?.notifyDrawingChanged()
+            commands?.refreshUndo()
         }
         private func registerUndo(_ before: PKDrawing, canvas: PKCanvasView) {
             canvas.undoManager?.registerUndo(withTarget: self) { target in
@@ -496,8 +798,28 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             }
         }
         private func finishFilteredErase() {
-            if filteredEraseChanged, let before = filteredEraseBefore, let canvas { registerUndo(before, canvas: canvas); schedulePersist() }
-            filteredEraseBefore = nil; filteredEraseChanged = false
+            if filteredEraseChanged, let canvas {
+                let undo = canvas.undoManager
+                undo?.beginUndoGrouping()
+                if let before = filteredEraseBefore, before.dataRepresentation() != drawing.dataRepresentation() {
+                    registerUndo(before, canvas: canvas)
+                }
+                if let textsBefore = filteredEraseTextsBefore, let textsAfter = viewport?.snapshotTexts(), textsBefore != textsAfter {
+                    viewport?.commitErasedTextsUndo(from: textsBefore, to: textsAfter)
+                }
+                if let shapesBefore = filteredEraseShapesBefore, let shapesAfter = viewport?.pageShapes, shapesBefore != shapesAfter {
+                    viewport?.commitErasedShapesUndo(from: shapesBefore, to: shapesAfter)
+                }
+                if let origBefore = filteredEraseOriginalBefore, let origAfter = viewport?.originalMask, origBefore != origAfter {
+                    viewport?.commitErasedOriginalUndo(from: origBefore, to: origAfter)
+                }
+                undo?.endUndoGrouping()
+                commands?.recordCanvasUndo(for: self)
+                commands?.notifyDrawingChanged()
+                schedulePersist()
+            }
+            filteredEraseBefore = nil; filteredEraseTextsBefore = nil; filteredEraseShapesBefore = nil; filteredEraseOriginalBefore = nil
+            filteredEraseChanged = false
         }
     }
 }
@@ -540,23 +862,41 @@ final class PaperView: UIView {
     var page: NotebookPage {
         didSet {
             guard page.paper != oldValue.paper || page.paperColor != oldValue.paperColor || page.nativeSize != oldValue.nativeSize || page.pdf != oldValue.pdf || page.pdfPage != oldValue.pdfPage else { return }
-            let page = page; detail.locked { tilePage = page }; setNeedsDisplay(); refreshBase()
+            if page.pdf != oldValue.pdf {
+                pdf = page.pdf.flatMap { Self.document(directory.appendingPathComponent($0)) }
+            }
+            let page = page; let currentPDF = pdf
+            detail.locked { tilePage = page; tilePDF = currentPDF }
+            setNeedsDisplay(); refreshBase()
         }
     }
+    private let directory: URL
     private var tilePage: NotebookPage
-    let pdf: PDFDocument?
+    private var tilePDF: PDFDocument?
+    private var tileHighlights = PKDrawing()
+    private(set) var pdf: PDFDocument?
     private lazy var detail = SharpDetailView { [weak self] c, bounds in
         guard let self else { return }
-        self.render(c, bounds: bounds, page: self.tilePage)
+        self.render(c, bounds: bounds, page: self.tilePage, pdf: self.tilePDF, highlights: self.tileHighlights)
     }
     init(page: NotebookPage, directory: URL) {
-        self.page = page; tilePage = page
-        pdf = page.pdf.flatMap { Self.document(directory.appendingPathComponent($0)) }
+        self.page = page; self.directory = directory; tilePage = page
+        let loadedPDF = page.pdf.flatMap { Self.document(directory.appendingPathComponent($0)) }
+        pdf = loadedPDF; tilePDF = loadedPDF
         super.init(frame: CGRect(origin: .zero, size: page.nativeSize)); backgroundColor = .white
         contentMode = .scaleToFill
         detail.frame = bounds; addSubview(detail)
         backgroundColor = UIColor(hex: page.paperColor ?? "#FFFFFF")
         refreshBase()
+    }
+    func updateHighlights(_ strokes: [PKStroke]) {
+        let next = PKDrawing(strokes: strokes)
+        let changed: Bool = detail.locked {
+            if tileHighlights.strokes.count == 0 && strokes.isEmpty { return false }
+            tileHighlights = next
+            return true
+        }
+        if changed { setNeedsDisplay(); refreshBase() }
     }
     override func setNeedsDisplay() { detail.setNeedsDisplay() }
     required init?(coder: NSCoder) { nil }
@@ -575,7 +915,7 @@ final class PaperView: UIView {
             let scale = min(1.5, 900 / max(size.width, size.height))
             let format = UIGraphicsImageRendererFormat(); format.scale = scale; format.opaque = true
             let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
-                self.detail.locked { self.render(context.cgContext, bounds: CGRect(origin: .zero, size: size), page: page) }
+                self.detail.locked { self.render(context.cgContext, bounds: CGRect(origin: .zero, size: size), page: page, pdf: self.tilePDF, highlights: self.tileHighlights) }
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.baseGeneration == generation else { return }
@@ -591,7 +931,7 @@ final class PaperView: UIView {
         guard let document = PDFDocument(url: url) else { return nil }
         documents.setObject(document, forKey: url as NSURL); return document
     }
-    private func render(_ c: CGContext, bounds: CGRect, page: NotebookPage) {
+    private func render(_ c: CGContext, bounds: CGRect, page: NotebookPage, pdf: PDFDocument?, highlights: PKDrawing) {
         let bucket = Int(hypot(c.ctm.a, c.ctm.b).rounded())
         InkDiagnostics.logOnce(scale: 1000 + bucket, "paper tile scale=\(hypot(c.ctm.a, c.ctm.b))")
         c.setFillColor(UIColor(hex: page.paperColor ?? "#FFFFFF").cgColor); c.fill(bounds)
@@ -607,6 +947,9 @@ final class PaperView: UIView {
             p.draw(with: .cropBox, to: c)
             c.restoreGState()
         } else { Self.paint(c, bounds: bounds, paper: page.paper) }
+        if !highlights.strokes.isEmpty {
+            VectorInkRenderer.draw(highlights, markersOnly: true, in: c)
+        }
     }
     nonisolated static func paint(_ c: CGContext, bounds: CGRect, paper: String) {
         guard paper != "blank" else { return }
@@ -626,16 +969,6 @@ final class PaperView: UIView {
     }
 }
 
-struct TextBox: Codable { var text: String; var x: Double; var y: Double; var width: Double; var height: Double
-    /// Sticky notes are text boxes with a paper colour and a fixed square size.
-    var color: String? = nil
-    /// Imported Goodnotes text keeps its size; boxes made here use the default.
-    var fontSize: Double? = nil
-    static let stickyInset = UIEdgeInsets(top: 14, left: 10, bottom: 14, right: 10)
-    static let stickyFont: CGFloat = 17
-}
-final class PageTextView: UITextView { var noteColor: String?; var fontSize: Double? }
-
 extension PKDrawing {
     /// Paper is always light. PencilKit adapts ink to the current appearance, which would turn black ink white in the dark app UI.
     func paperImage(from rect: CGRect, scale: CGFloat) -> UIImage {
@@ -654,11 +987,36 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     let scroll = UIScrollView()
     let content: UIView
     let document: UIView
+    let paperView: PaperView
     let canvas = PageInkCanvas()
     let inkInput = InkInputView(frame: .zero)
     let original = OriginalInkView()
+    let imageUnderlay = PageImageLayerView()
+    let shapeLayer = PageShapeLayerView()
+    let pdfOverlay = PDFInteractionOverlayView()
     let interaction = UIView()
+    let imageOverlay: PageImageOverlayView
+    let shapeOverlay = PageShapeOverlayView()
+    let textChrome = PageTextChromeView(frame: .zero)
     let lasso = LassoSelectionView(frame: .zero)
+    lazy var holdPreview = HoldShapePreviewRecognizer(coordinateView: document)
+    private let holdPreviewLayer = CAShapeLayer()
+    private let pageID: String
+    private let directory: URL
+    private(set) var pageImages: [PageImage] = []
+    private var imagesWritable = true
+    private(set) var imageReadError: String?
+    private(set) var pageShapes: [PageShape] = []
+    private var shapesWritable = true
+    private(set) var shapeReadError: String?
+    private var rawOriginalInk = OriginalInk()
+    private(set) var originalMask = ErasedOriginalMask()
+    private var hasPDFHighlights = false
+    var onUndoChanged: (() -> Void)?
+    var onGestureUndo: (() -> Void)?
+    var onGestureRedo: (() -> Void)?
+    var onNavigateToPDFPage: ((Int) -> Void)?
+    var onHighlightPDFRects: (([CGRect]) -> Void)?
     private let laser = CAShapeLayer()
     private var tool = EditorTool.pen
     private var shape = GeometricShape.ellipse
@@ -666,10 +1024,14 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     private var eraseInput: UILongPressGestureRecognizer?
     private lazy var inkTouches = InkTouchRecognizer(ink: inkInput)
     private var tapInput: UITapGestureRecognizer?
+    private var twoFingerUndo: UITapGestureRecognizer?
+    private var threeFingerRedo: UITapGestureRecognizer?
     private var points: [CGPoint] = []
     var laserTrail = true
     private var start = CGPoint.zero
     private var boxes: [PageTextView] = []
+    private var textEditBaseline: [TextBox]?
+    private var textGeometryBaseline: [TextBox]?
     private var textWritable = true
     private(set) var textReadError:String?
     var onError:((String)->Void)?
@@ -677,6 +1039,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     private var lastBounds = CGSize.zero
     private var pageMetadata: NotebookPage?
     var onShape: (([CGPoint], Bool) -> Void)?
+    var onGeometricShape: ((GeometricShape, CGPoint, CGPoint, [CGPoint]) -> Void)?
     var onInteraction: ((Bool) -> Void)?
     var onErase: (([CGPoint]) -> Void)?
     var onEraseCancelled: (() -> Void)?
@@ -684,12 +1047,19 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     init(page: NotebookPage, directory: URL) {
         content = UIView(frame: CGRect(origin: .zero, size: page.size))
         document = UIView(frame: CGRect(origin: .zero, size: page.nativeSize))
+        paperView = PaperView(page: page, directory: directory)
+        pageID = page.id
+        self.directory = directory
+        imageOverlay = PageImageOverlayView(directory: directory)
         textURL = directory.appendingPathComponent(page.id + ".texts.json")
+        originalMask = ErasedOriginalDisk.load(directory, page.id)
         super.init(frame: .zero); backgroundColor = UIColor(hex: "#1B1C1C")
         // Page surfaces stay light so PencilKit renders ink in its true colors inside the dark app chrome.
         document.overrideUserInterfaceStyle = .light
-        addSubview(scroll); scroll.addSubview(content); content.addSubview(document); document.addSubview(PaperView(page: page, directory: directory))
+        addSubview(scroll); scroll.addSubview(content); content.addSubview(document); document.addSubview(paperView)
         original.frame = document.bounds; original.backgroundColor = .clear; original.isUserInteractionEnabled = false; document.addSubview(original)
+        imageUnderlay.frame = document.bounds; document.addSubview(imageUnderlay)
+        shapeLayer.frame = document.bounds; document.addSubview(shapeLayer)
         canvas.backgroundColor = .clear; canvas.isOpaque = false
         canvas.maximumSupportedContentVersion = .latest
         canvas.overrideUserInterfaceStyle = .light
@@ -697,10 +1067,131 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         document.addSubview(canvas)
         inkDetail.frame = document.bounds; inkDetail.isHidden = true; document.addSubview(inkDetail)
         inkInput.frame = document.bounds; inkInput.managedUndo = canvas.undoManager; document.addSubview(inkInput)
+        pdfOverlay.frame = document.bounds; pdfOverlay.isHidden = true; document.addSubview(pdfOverlay)
+        pdfOverlay.pdfDocument = paperView.pdf
+        pdfOverlay.pdfPageIndex = page.pdfPage
+        pdfOverlay.onNavigateToPDFPage = { [weak self] idx in self?.onNavigateToPDFPage?(idx) }
+        pdfOverlay.onHighlightRects = { [weak self] rects in self?.onHighlightPDFRects?(rects) }
         interaction.frame = document.bounds; interaction.backgroundColor = .clear; interaction.isHidden = true; document.addSubview(interaction)
+        holdPreviewLayer.strokeColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.9).cgColor
+        holdPreviewLayer.fillColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.08).cgColor
+        holdPreviewLayer.lineWidth = 2
+        holdPreviewLayer.lineDashPattern = [5, 4]
+        holdPreviewLayer.lineCap = .round; holdPreviewLayer.lineJoin = .round
+        document.layer.addSublayer(holdPreviewLayer)
+        imageOverlay.frame = document.bounds; document.addSubview(imageOverlay)
+        shapeOverlay.frame = document.bounds; document.addSubview(shapeOverlay)
+        textChrome.frame = document.bounds; document.addSubview(textChrome)
         lasso.frame = document.bounds; lasso.isHidden = true; document.addSubview(lasso)
+        lasso.textsProvider = { [weak self] in self?.snapshotTexts() ?? [] }
+        lasso.commitTexts = { [weak self] next in
+            guard let self else { return }
+            let before = self.snapshotTexts()
+            if before != next { self.restoreTexts(next, undoFrom: before) }
+        }
+        lasso.imagesProvider = { [weak self] in self?.pageImages ?? [] }
+        lasso.commitImages = { [weak self] next in
+            guard let self else { return }
+            let before = self.pageImages
+            if before != next { self.applyImages(next, undoFrom: before) }
+        }
+        lasso.shapesProvider = { [weak self] in self?.pageShapes ?? [] }
+        lasso.commitShapes = { [weak self] next in
+            guard let self else { return }
+            let before = self.pageShapes
+            if before != next { self.applyShapes(next, undoFrom: before) }
+        }
+        lasso.beginUndoGroup = { [weak self] in self?.canvas.undoManager?.beginUndoGrouping() }
+        lasso.endUndoGroup = { [weak self] in self?.canvas.undoManager?.endUndoGrouping(); self?.onUndoChanged?() }
+        shapeOverlay.itemsProvider = { [weak self] in self?.pageShapes ?? [] }
+        shapeOverlay.onSelectionChange = { [weak self] selectedID in
+            guard let self else { return }
+            self.shapeLayer.sync(self.pageShapes, hiddenID: selectedID)
+        }
+        shapeOverlay.onCommit = { [weak self] before, after in
+            self?.applyShapes(after, undoFrom: before)
+        }
+        do {
+            pageShapes = try PageShapeDisk.load(directory, page.id)
+            shapeLayer.sync(pageShapes)
+        } catch {
+            shapesWritable = false
+            shapeReadError = "Formen konnten nicht geladen werden und werden nicht überschrieben: \(error.localizedDescription)"
+        }
+        holdPreview.onPreviewChanged = { [weak self] shape in
+            guard let self else { return }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            if let shape, shape.points.count >= 2 {
+                let path = CGMutablePath()
+                path.move(to: shape.points[0])
+                for pt in shape.points.dropFirst() { path.addLine(to: pt) }
+                if shape.closed { path.closeSubpath() }
+                self.holdPreviewLayer.path = path
+            } else {
+                self.holdPreviewLayer.path = nil
+            }
+            CATransaction.commit()
+        }
+        textChrome.paperColorProvider = { [weak self] in self?.pageMetadata?.paperColor }
+        textChrome.onBeginGeometryChange = { [weak self] in
+            guard let self else { return }
+            self.commitActiveTextEdit()
+            self.textGeometryBaseline = self.snapshotTexts()
+        }
+        textChrome.onEndGeometryChange = { [weak self] in
+            guard let self else { return }
+            let after = self.snapshotTexts()
+            if let before = self.textGeometryBaseline, before != after {
+                self.registerTextUndo(from: before, to: after)
+            }
+            self.textGeometryBaseline = nil
+            if self.textChrome.activeBox?.isFirstResponder == true { self.textEditBaseline = after }
+            self.saveTexts()
+        }
+        textChrome.onStyleMutated = { [weak self] in
+            guard let self else { return }
+            let after = self.snapshotTexts()
+            if let before = self.textGeometryBaseline, before != after {
+                self.registerTextUndo(from: before, to: after)
+            }
+            self.textGeometryBaseline = nil
+            if self.textChrome.activeBox?.isFirstResponder == true { self.textEditBaseline = after }
+            self.saveTexts()
+        }
+        textChrome.onDeleteActive = { [weak self] in
+            guard let self, let active = self.textChrome.activeBox else { return }
+            self.deleteTextBox(active)
+        }
+        imageOverlay.itemsProvider = { [weak self] in self?.pageImages ?? [] }
+        imageOverlay.onSelectionChange = { [weak self] selectedID in
+            guard let self else { return }
+            self.imageUnderlay.sync(self.pageImages, directory: self.directory, hiddenID: selectedID)
+        }
+        imageOverlay.onCommit = { [weak self] before, after in
+            self?.applyImages(after, undoFrom: before)
+        }
+        do {
+            pageImages = try PageImageDisk.load(directory, page.id)
+            imageUnderlay.sync(pageImages, directory: directory)
+        } catch {
+            imagesWritable = false
+            imageReadError = "Bilder konnten nicht geladen werden und werden nicht überschrieben: \(error.localizedDescription)"
+        }
         scroll.minimumZoomScale = 0.1; scroll.maximumZoomScale = PageViewport.maximumZoom; scroll.contentSize = content.bounds.size
         canvas.addGestureRecognizer(inkTouches)
+        canvas.addGestureRecognizer(holdPreview)
+        let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerUndo(_:)))
+        undoTap.numberOfTouchesRequired = 2; undoTap.numberOfTapsRequired = 1
+        undoTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        undoTap.cancelsTouchesInView = false; undoTap.delaysTouchesBegan = false; undoTap.delaysTouchesEnded = false
+        let redoTap = UITapGestureRecognizer(target: self, action: #selector(handleThreeFingerRedo(_:)))
+        redoTap.numberOfTouchesRequired = 3; redoTap.numberOfTapsRequired = 1
+        redoTap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        redoTap.cancelsTouchesInView = false; redoTap.delaysTouchesBegan = false; redoTap.delaysTouchesEnded = false
+        undoTap.require(toFail: redoTap)
+        twoFingerUndo = undoTap; threeFingerRedo = redoTap
+        document.addGestureRecognizer(undoTap)
+        document.addGestureRecognizer(redoTap)
         let eraseTouch = UILongPressGestureRecognizer(target: self, action: #selector(erase(_:)))
         // Starts on first contact, unlike a pan, so erasing reacts without a movement threshold.
         eraseTouch.minimumPressDuration = 0; eraseTouch.allowableMovement = .greatestFiniteMagnitude
@@ -726,10 +1217,13 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         document.transform = .identity; document.bounds = CGRect(origin: .zero, size: page.nativeSize)
         document.center = CGPoint(x: content.bounds.midX, y: content.bounds.midY)
         document.transform = CGAffineTransform(rotationAngle: CGFloat(page.quarterTurns) * .pi / 2)
-        original.frame = document.bounds; inkInput.frame = document.bounds; interaction.frame = document.bounds; lasso.frame = document.bounds
+        original.frame = document.bounds; imageUnderlay.frame = document.bounds; shapeLayer.frame = document.bounds; inkInput.frame = document.bounds; pdfOverlay.frame = document.bounds; interaction.frame = document.bounds; imageOverlay.frame = document.bounds; shapeOverlay.frame = document.bounds; textChrome.frame = document.bounds; lasso.frame = document.bounds
         inkDetail.frame = document.bounds
         layoutCanvas()
-        if let paper = document.subviews.first as? PaperView { paper.page = page; paper.frame = document.bounds }
+        paperView.page = page; paperView.frame = document.bounds
+        pdfOverlay.pdfDocument = paperView.pdf; pdfOverlay.pdfPageIndex = page.pdfPage
+        for box in boxes { box.applyStyle(paperColor: page.paperColor) }
+        textChrome.refresh()
         content.layer.shadowPath = UIBezierPath(rect: content.bounds).cgPath
         scroll.contentSize = CGSize(width: page.size.width * scroll.zoomScale, height: page.size.height * scroll.zoomScale)
     }
@@ -762,9 +1256,21 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     private var wantedScale: CGFloat = 1
     private var writing = false
     private func updateInkDetail() {
-        let sharpOverlay = wantedScale > renderScale + 0.01 && !writing
+        let sharpOverlay = (wantedScale > renderScale + 0.01 || hasPDFHighlights) && !writing
         inkDetail.isHidden = !sharpOverlay
         canvas.alpha = sharpOverlay ? 0.02 : 1
+    }
+    func setPDFHighlights(_ markers: [PKStroke], nonMarkerDrawing: PKDrawing) {
+        hasPDFHighlights = !markers.isEmpty
+        paperView.updateHighlights(markers)
+        inkDetail.update(nonMarkerDrawing)
+        updateInkDetail()
+    }
+    func usesEraseOverlay(_ settings: ToolSettings) -> Bool {
+        let hasNonInk = (settings.eraserFilters.text && !boxes.isEmpty)
+            || (settings.eraserFilters.shapes && !pageShapes.isEmpty)
+            || (settings.eraserFilters.original && (!original.ink.strokes.isEmpty || !original.ink.images.isEmpty))
+        return FilteredEraser.needsOverlay(settings, hasNonInkContent: hasNonInk)
     }
     func showLiveInk(_ live: Bool) {
         guard live != writing else { return }
@@ -795,10 +1301,11 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         if scroll.contentInset != inset { scroll.contentInset = inset }
     }
     func setTool(_ settings: ToolSettings, writable: Bool) {
+        let previousTool = self.tool
         let tool = settings.tool; self.tool = tool; shape = settings.geometricShape
         laserTrail = settings.laserTrail
-        // PencilKit has no Goodnotes-style standard eraser, so it and filtered erasing run on the overlay.
-        let overlay = [.geometry,.elements,.text,.laser].contains(tool) || (tool == .eraser && FilteredEraser.needsOverlay(settings))
+        // PencilKit has no Goodnotes-style standard eraser, so it, filtered erasing, and non-ink erasing run on the overlay.
+        let overlay = [.geometry,.elements,.text,.laser].contains(tool) || (tool == .eraser && usesEraseOverlay(settings))
         eraserDiameter = settings.eraserDiameter
         canvas.isUserInteractionEnabled = writable && !overlay && tool != .lasso && tool != .hand
         inkInput.configure(settings, writable: writable)
@@ -809,6 +1316,12 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         inkTouches.isEnabled = engine
         inkInput.isHidden = !engine
         canvas.drawingGestureRecognizer.isEnabled = !engine
+        let allowHold = writable && !settings.appleInk && !settings.tape && (
+            (settings.drawAndHold && [.pen, .pencil, .marker].contains(tool))
+            || (tool == .shapes && settings.holdForShapes)
+        )
+        holdPreview.isHoldEnabled = allowHold
+        if !allowHold { holdPreview.resetPreview() }
         interaction.isHidden = !overlay || !writable
         let touches = StylusInputPolicy.drawingTouches(finger: settings.finger, pencilConnected: settings.pencilConnected)
         panInput?.allowedTouchTypes = touches.map { NSNumber(value: $0.rawValue) }
@@ -816,14 +1329,37 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         eraseInput?.isEnabled = tool == .eraser
         let lassoActive = tool == .lasso && writable
         if !lassoActive && !lasso.isHidden { lasso.clearSelection(animated: false) }
-        lasso.isHidden = !lassoActive; lasso.rectangular = settings.rectangularLasso; lasso.setAllowedTouches(touches)
+        lasso.isHidden = !lassoActive; lasso.rectangular = settings.rectangularLasso; lasso.filter = LassoFilter(settings: settings); lasso.setAllowedTouches(touches)
+        imageOverlay.isUserInteractionEnabled = writable
+        imageOverlay.tapSelectEnabled = writable && (tool == .hand || tool == .elements)
+        if !writable || tool == .lasso || previousTool != tool { imageOverlay.clearSelection() }
+        shapeOverlay.isUserInteractionEnabled = writable
+        shapeOverlay.tapSelectEnabled = writable && (tool == .geometry || tool == .shapes || tool == .hand)
+        if !writable || tool == .lasso || (previousTool != tool && ![.geometry, .shapes, .hand].contains(tool)) { shapeOverlay.clearSelection() }
+        let pdfInteractive = paperView.pdf != nil && (tool == .hand || settings.readOnly)
+        pdfOverlay.isHidden = !pdfInteractive
+        pdfOverlay.isUserInteractionEnabled = pdfInteractive
+        if !pdfInteractive { pdfOverlay.clearSelection() }
+        twoFingerUndo?.isEnabled = writable && !settings.readOnly
+        threeFingerRedo?.isEnabled = writable && !settings.readOnly
         tapInput?.allowedTouchTypes = (tool == .eraser ? touches : [.direct, .pencil, .indirectPointer]).map { NSNumber(value: $0.rawValue) }
         laser.strokeColor = (tool == .laser ? UIColor.systemRed : UIColor(hex: settings.color)).cgColor
         laser.lineWidth = tool == .laser ? 3 : settings.width
         laser.fillColor = tool == .geometry && shape.isClosed && settings.fillShapes ? UIColor(hex: settings.color).withAlphaComponent(CGFloat(settings.fillOpacity)).cgColor : nil
         laser.shadowColor = UIColor.systemRed.cgColor; laser.shadowOpacity = tool == .laser ? 0.8 : 0; laser.shadowRadius = tool == .laser ? 4 : 0
         for box in boxes { box.isUserInteractionEnabled = tool == .text && writable }
-        if tool != .text || !writable { endEditing(true) }
+        textChrome.isUserInteractionEnabled = tool == .text && writable
+        if tool != .text || !writable { endEditing(true); textChrome.activeBox = nil }
+    }
+    @objc private func handleTwoFingerUndo(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onGestureUndo?()
+    }
+    @objc private func handleThreeFingerRedo(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onGestureRedo?()
     }
     @objc private func tap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: document)
@@ -834,7 +1370,33 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
             let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.6; laser.opacity = 0; laser.add(fade, forKey: "fade")
             return
         }
-        if tool == .text && textWritable { addText(TextBox(text: "", x: p.x, y: p.y, width: min(240,document.bounds.width-p.x), height: 90)); boxes.last?.becomeFirstResponder() }
+        if tool == .text && textWritable {
+            if let existing = boxes.last(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) {
+                textChrome.activeBox = existing
+                document.bringSubviewToFront(existing)
+                document.bringSubviewToFront(textChrome)
+                existing.becomeFirstResponder()
+                return
+            }
+            if textChrome.activeBox != nil {
+                endEditing(true)
+                textChrome.activeBox = nil
+                return
+            }
+            let before = snapshotTexts()
+            let boxWidth = max(120, min(240, document.bounds.width - p.x - 8))
+            let x = min(max(8, p.x), max(8, document.bounds.width - boxWidth - 8))
+            let y = min(max(8, p.y), max(8, document.bounds.height - 90))
+            addText(TextBox(text: "", x: x, y: y, width: boxWidth, height: 90))
+            saveTexts()
+            registerTextUndo(from: before, to: snapshotTexts())
+            if let created = boxes.last {
+                textChrome.activeBox = created
+                document.bringSubviewToFront(created)
+                document.bringSubviewToFront(textChrome)
+                created.becomeFirstResponder()
+            }
+        }
         if tool == .elements {
             let points = (0...10).map { i -> CGPoint in let a = CGFloat(i) * .pi / 5 - .pi / 2; let r: CGFloat = i % 2 == 0 ? 35 : 15; return CGPoint(x:p.x+cos(a)*r,y:p.y+sin(a)*r) }; onShape?(points, true)
         }
@@ -879,43 +1441,97 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         else { path.addLine(to:p) }
         laser.path = path.cgPath
         if recognizer.state == .ended {
-            if tool == .geometry { onShape?(shape.points(from: start, to: p, samples: points), shape.isClosed) }
+            if tool == .geometry {
+                if let onGeometricShape { onGeometricShape(shape, start, p, points) }
+                else { onShape?(shape.points(from: start, to: p, samples: points), shape.isClosed) }
+            }
             onInteraction?(false)
             let animation = CABasicAnimation(keyPath: "opacity"); animation.fromValue = 1; animation.toValue = 0; animation.duration = 0.6; laser.opacity = 0; laser.add(animation,forKey:"fade")
         }
         if recognizer.state == .cancelled || recognizer.state == .failed { laser.path = nil; onInteraction?(false) }
     }
     private func addText(_ box: TextBox) {
-        let view = PageTextView(frame:CGRect(x:box.x,y:box.y,width:max(40,box.width),height:box.height))
-        view.text = box.text; view.font = .systemFont(ofSize:20); view.textColor = UIColor(hex: "#1E1B1B"); view.backgroundColor = .clear; view.delegate = self
-        view.isScrollEnabled = false; view.isUserInteractionEnabled = tool == .text
-        view.fontSize = box.fontSize
-        if let size = box.fontSize { view.font = .systemFont(ofSize: CGFloat(size)) }
-        if let color = box.color {
-            view.noteColor = color; view.backgroundColor = UIColor(hex: color); view.font = .systemFont(ofSize: box.fontSize.map { CGFloat($0) } ?? TextBox.stickyFont)
-            view.textContainerInset = TextBox.stickyInset; view.layer.cornerRadius = 3
-            view.layer.borderColor = UIColor.black.withAlphaComponent(0.08).cgColor; view.layer.borderWidth = 0.5
-        }
-        boxes.append(view); document.addSubview(view)
+        let view = PageTextView(frame: CGRect(x: box.x, y: box.y, width: max(40, box.width), height: max(32, box.height)))
+        view.delegate = self
+        view.isScrollEnabled = false
+        view.isUserInteractionEnabled = tool == .text
+        view.configure(from: box, paperColor: pageMetadata?.paperColor)
+        boxes.append(view)
+        document.insertSubview(view, belowSubview: textChrome)
+    }
+    func snapshotTexts() -> [TextBox] { boxes.map { $0.snapshot() } }
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        guard let box = textView as? PageTextView else { return }
+        textEditBaseline = snapshotTexts()
+        textChrome.activeBox = box
+        document.bringSubviewToFront(box)
+        document.bringSubviewToFront(textChrome)
     }
     func textViewDidChange(_ textView: UITextView) {
         guard textWritable else { return }
-        if (textView as? PageTextView)?.noteColor == nil { textView.sizeToFit() }
+        if let box = textView as? PageTextView, box.noteColor == nil {
+            let currentWidth = max(60, box.frame.width)
+            let fitting = box.sizeThatFits(CGSize(width: currentWidth, height: .greatestFiniteMagnitude))
+            box.frame.size = CGSize(width: currentWidth, height: max(36, fitting.height))
+        }
+        textChrome.refresh()
         pendingTextSave?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveTexts() }
         pendingTextSave = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
     private var pendingTextSave: DispatchWorkItem?
-    func textViewDidEndEditing(_ textView: UITextView) { if textWritable { saveTexts() } }
+    func textViewDidEndEditing(_ textView: UITextView) {
+        commitActiveTextEdit()
+    }
+    func commitActiveTextEdit() {
+        guard textWritable else { return }
+        if let before = textEditBaseline {
+            textEditBaseline = nil
+            let after = snapshotTexts()
+            if before != after { registerTextUndo(from: before, to: after) }
+        }
+        saveTexts()
+    }
     private func saveTexts() {
         pendingTextSave?.cancel(); pendingTextSave = nil
-        let saved = boxes.map { TextBox(text:$0.text,x:$0.frame.minX,y:$0.frame.minY,width:$0.frame.width,height:$0.frame.height,color:$0.noteColor,fontSize:$0.fontSize) }
-        do { try JSONEncoder().encode(saved).write(to:textURL,options:.atomic) }
+        let saved = snapshotTexts()
+        do { try JSONEncoder().encode(saved).write(to: textURL, options: .atomic) }
         catch { onError?("Text konnte nicht gespeichert werden: \(error.localizedDescription)") }
+    }
+    private func registerTextUndo(from before: [TextBox], to after: [TextBox]) {
+        guard before != after else { return }
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.restoreTexts(before, undoFrom: after)
+        }
+        onUndoChanged?()
+    }
+    private func restoreTexts(_ snapshot: [TextBox], undoFrom previous: [TextBox]) {
+        guard textWritable else { return }
+        textEditBaseline = nil
+        endEditing(true)
+        textChrome.activeBox = nil
+        for view in boxes { view.removeFromSuperview() }
+        boxes.removeAll()
+        for box in snapshot { addText(box) }
+        document.bringSubviewToFront(textChrome)
+        saveTexts()
+        registerTextUndo(from: previous, to: snapshot)
+    }
+    func deleteTextBox(_ box: PageTextView) {
+        guard textWritable, let index = boxes.firstIndex(where: { $0 === box }) else { return }
+        let before = snapshotTexts()
+        textEditBaseline = nil
+        box.resignFirstResponder()
+        if textChrome.activeBox === box { textChrome.activeBox = nil }
+        boxes.remove(at: index)
+        box.removeFromSuperview()
+        saveTexts()
+        registerTextUndo(from: before, to: snapshotTexts())
     }
     /// Places a square sticky note in the middle of what is on screen and starts typing on it.
     func addStickyNote(color: String = "#FFE36E") {
         guard textWritable else { return }
+        let before = snapshotTexts()
         var center = CGPoint(x: document.bounds.midX, y: document.bounds.midY)
         if let window { center = document.convert(CGPoint(x: window.bounds.midX, y: window.bounds.midY), from: window) }
         let side = min(200, document.bounds.width * 0.45)
@@ -923,16 +1539,185 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         let y = min(max(0, center.y - side / 2), max(0, document.bounds.height - side))
         addText(TextBox(text: "", x: x, y: y, width: side, height: side, color: color))
         saveTexts()
+        registerTextUndo(from: before, to: snapshotTexts())
         guard let view = boxes.last else { return }
         view.isUserInteractionEnabled = true
+        textChrome.isUserInteractionEnabled = true
+        textChrome.activeBox = view
+        document.bringSubviewToFront(view)
+        document.bringSubviewToFront(textChrome)
         view.alpha = 0; view.transform = CGAffineTransform(scaleX: 0.6, y: 0.6)
         UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.78, initialSpringVelocity: 0) { view.alpha = 1; view.transform = .identity }
         view.becomeFirstResponder()
     }
     func removeAllText() {
         guard textWritable, !boxes.isEmpty else { return }
+        let before = snapshotTexts()
+        textEditBaseline = nil
+        endEditing(true)
+        textChrome.activeBox = nil
         let removed = boxes; boxes.removeAll(); saveTexts()
+        registerTextUndo(from: before, to: [])
         UIView.animate(withDuration: 0.2, animations: { removed.forEach { $0.alpha = 0 } }) { _ in removed.forEach { $0.removeFromSuperview() } }
+    }
+    /// Places an editable image in the visible area of the current page and selects it for move/resize/crop.
+    func insertImage(_ image: UIImage) {
+        guard imagesWritable else { return }
+        do {
+            let id = UUID().uuidString
+            let filename = try PageImageDisk.writeAsset(image, directory: directory, id: id)
+            let natural = PageImageDisk.loadAsset(filename, directory: directory)?.size ?? image.size
+            let aspect = natural.height > 0 ? natural.width / natural.height : 1
+            let maxW = min(document.bounds.width * 0.65, max(120, document.bounds.width - 40))
+            let maxH = min(document.bounds.height * 0.55, max(120, document.bounds.height - 40))
+            var w = maxW, h = w / max(0.05, aspect)
+            if h > maxH { h = maxH; w = h * max(0.05, aspect) }
+            var center = CGPoint(x: document.bounds.midX, y: document.bounds.midY)
+            if let window {
+                let converted = document.convert(CGPoint(x: window.bounds.midX, y: window.bounds.midY), from: window)
+                if document.bounds.insetBy(dx: -w, dy: -h).contains(converted) { center = converted }
+            }
+            let x = min(max(12, center.x - w / 2), max(12, document.bounds.width - w - 12))
+            let y = min(max(12, center.y - h / 2), max(12, document.bounds.height - h - 12))
+            let placed = PageImage(id: id, file: filename, x: Double(x), y: Double(y), width: Double(w), height: Double(h))
+            let before = pageImages
+            applyImages(before + [placed], undoFrom: before)
+            imageOverlay.select(placed.id)
+        } catch {
+            onError?("Bild konnte nicht eingefügt werden: \(error.localizedDescription)")
+        }
+    }
+    func removeAllImages() {
+        guard imagesWritable, !pageImages.isEmpty else { return }
+        let before = pageImages
+        imageOverlay.clearSelection()
+        applyImages([], undoFrom: before)
+    }
+    private func applyImages(_ next: [PageImage], undoFrom before: [PageImage]) {
+        guard imagesWritable else { return }
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.applyImages(before, undoFrom: next)
+        }
+        pageImages = next
+        imageUnderlay.sync(pageImages, directory: directory, hiddenID: imageOverlay.selectedID)
+        imageOverlay.refreshIfSelected()
+        do { try PageImageDisk.save(pageImages, directory: directory, pageID: pageID) }
+        catch { onError?("Bilder konnten nicht gespeichert werden: \(error.localizedDescription)") }
+        onUndoChanged?()
+    }
+    func addShape(_ shape: PageShape, select shouldSelect: Bool = true) {
+        guard shapesWritable else { return }
+        let before = pageShapes
+        applyShapes(before + [shape], undoFrom: before)
+        if shouldSelect { shapeOverlay.select(shape.id) }
+    }
+    func removeAllShapes() {
+        guard shapesWritable, !pageShapes.isEmpty else { return }
+        let before = pageShapes
+        shapeOverlay.clearSelection()
+        applyShapes([], undoFrom: before)
+    }
+    private func applyShapes(_ next: [PageShape], undoFrom before: [PageShape]) {
+        guard shapesWritable else { return }
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.applyShapes(before, undoFrom: next)
+        }
+        replaceShapesDirectly(next)
+        onUndoChanged?()
+    }
+    func replaceShapesDirectly(_ next: [PageShape]) {
+        pageShapes = next
+        shapeLayer.sync(pageShapes, hiddenID: shapeOverlay.selectedID)
+        shapeOverlay.refreshIfSelected()
+        do { try PageShapeDisk.save(pageShapes, directory: directory, pageID: pageID) }
+        catch { onError?("Formen konnten nicht gespeichert werden: \(error.localizedDescription)") }
+    }
+    func commitErasedShapesUndo(from before: [PageShape], to after: [PageShape]) {
+        guard before != after else { return }
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.applyShapes(before, undoFrom: after)
+        }
+        onUndoChanged?()
+    }
+    func replaceTextsDirectly(_ snapshot: [TextBox]) {
+        guard textWritable else { return }
+        textEditBaseline = nil
+        endEditing(true)
+        textChrome.activeBox = nil
+        for view in boxes { view.removeFromSuperview() }
+        boxes.removeAll()
+        for box in snapshot { addText(box) }
+        document.bringSubviewToFront(textChrome)
+        saveTexts()
+    }
+    func commitErasedTextsUndo(from before: [TextBox], to after: [TextBox]) {
+        registerTextUndo(from: before, to: after)
+    }
+    func setRawOriginalInk(_ ink: OriginalInk) {
+        rawOriginalInk = ink
+        original.ink = rawOriginalInk.applying(mask: originalMask)
+    }
+    func replaceOriginalMaskDirectly(_ next: ErasedOriginalMask) {
+        originalMask = next
+        original.ink = rawOriginalInk.applying(mask: originalMask)
+        try? ErasedOriginalDisk.save(originalMask, directory: directory, pageID: pageID)
+    }
+    private func applyOriginalMask(_ next: ErasedOriginalMask, undoFrom before: ErasedOriginalMask) {
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.applyOriginalMask(before, undoFrom: next)
+        }
+        replaceOriginalMaskDirectly(next)
+        onUndoChanged?()
+    }
+    func commitErasedOriginalUndo(from before: ErasedOriginalMask, to after: ErasedOriginalMask) {
+        guard before != after else { return }
+        canvas.undoManager?.registerUndo(withTarget: self) { target in
+            target.applyOriginalMask(before, undoFrom: after)
+        }
+        onUndoChanged?()
+    }
+    func eraseNonInk(points: [CGPoint], diameter: CGFloat, filters: EraserFilters, liveBatch: Bool) -> Bool {
+        var changed = false
+        if filters.text, textWritable, !boxes.isEmpty {
+            let before = snapshotTexts()
+            let remaining = before.filter { box in
+                let rect = CGRect(x: box.x, y: box.y, width: max(20, box.width), height: max(20, box.height))
+                return !FilteredEraser.hitsRect(rect, points: points, diameter: diameter)
+            }
+            if remaining.count != before.count {
+                changed = true
+                if liveBatch { replaceTextsDirectly(remaining) } else { restoreTexts(remaining, undoFrom: before) }
+            }
+        }
+        if filters.shapes, shapesWritable, !pageShapes.isEmpty {
+            let before = pageShapes
+            let remaining = before.filter { !FilteredEraser.hitsShape($0, points: points, diameter: diameter) }
+            if remaining.count != before.count {
+                changed = true
+                if liveBatch { replaceShapesDirectly(remaining) } else { applyShapes(remaining, undoFrom: before) }
+            }
+        }
+        if filters.original, (!rawOriginalInk.strokes.isEmpty || !rawOriginalInk.images.isEmpty) {
+            let before = originalMask
+            let after = FilteredEraser.hitOriginalElements(in: rawOriginalInk, existingMask: before, points: points, diameter: diameter)
+            if after != before {
+                changed = true
+                if liveBatch { replaceOriginalMaskDirectly(after) } else { applyOriginalMask(after, undoFrom: before) }
+            }
+        }
+        return changed
+    }
+    func clearAllNonInk() {
+        if !boxes.isEmpty { removeAllText() }
+        if !pageImages.isEmpty { removeAllImages() }
+        if !pageShapes.isEmpty { removeAllShapes() }
+        if !rawOriginalInk.strokes.isEmpty || !rawOriginalInk.images.isEmpty {
+            let fullMask = ErasedOriginalMask(
+                strokeIndices: Set(rawOriginalInk.strokes.indices),
+                imageIndices: Set(rawOriginalInk.images.indices)
+            )
+            if fullMask != originalMask { applyOriginalMask(fullMask, undoFrom: originalMask) }
+        }
     }
 }
 

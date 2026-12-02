@@ -58,6 +58,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            DEBUG_INFORMATION_FORMAT=dwarf-with-dsym \
+            STRIP_INSTALLED_PRODUCT=NO \
             build 2>&1 | tee xcodebuild.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || xc_status=${PIPESTATUS[0]}
           if [ "$xc_status" -ne 0 ]; then
             echo "xcodebuild failed with exit code $xc_status" >&2
@@ -78,6 +80,30 @@ jobs:
         with:
           name: NullMini-ipa
           path: NullMini.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: dSYM packen
+        run: |
+          DSYM_DIR="ios-app/build/Build/Products/Release-iphoneos/NullMini.app.dSYM"
+          if [ ! -d "$DSYM_DIR" ]; then
+            DSYM_DIR=$(find ios-app/build/Build/Products/Release-iphoneos -maxdepth 3 -name "NullMini.app.dSYM" -type d 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -z "$DSYM_DIR" ] || [ ! -d "$DSYM_DIR" ]; then
+            echo "ERROR: NullMini.app.dSYM not found under ios-app/build/Build/Products/Release-iphoneos/" >&2
+            ls -la ios-app/build/Build/Products/Release-iphoneos/ >&2 || true
+            exit 1
+          fi
+          ROOT_DIR="$(pwd)"
+          rm -f "$ROOT_DIR/NullMini.dSYM.zip"
+          (cd "$(dirname "$DSYM_DIR")" && zip -qry "$ROOT_DIR/NullMini.dSYM.zip" "$(basename "$DSYM_DIR")")
+          ls -lh NullMini.dSYM.zip
+
+      - name: dSYM hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: NullMini-dSYM
+          path: NullMini.dSYM.zip
           if-no-files-found: error
           retention-days: 3
 

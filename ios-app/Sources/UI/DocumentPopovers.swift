@@ -48,12 +48,14 @@ struct ExportPopover: View {
     let exportNative: () -> Void
     let exportOriginal: (() -> Void)?
     let printDocument: () -> Void
+    var exportRange: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Teilen und Exportieren").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
             Text("Export").font(.system(size: 13)).foregroundStyle(Theme.secondary)
             ReferenceActionGroup {
                 ReferenceActionRow("Diese Seite exportieren", asset: "files/file-download-01", action: exportPage)
+                if let exportRange { ReferenceActionRow("Seiten auswählen …", system: "doc.on.doc", action: exportRange) }
                 ReferenceActionRow("Alle exportieren", asset: "documentActionPopover/export-document", action: exportAll)
                 ReferenceActionRow("Drucken", system: "printer", action: printDocument)
             }
@@ -71,7 +73,7 @@ struct DocumentMorePopover: View {
     let bookmarked: Bool
     let bookmark: () -> Void
     let rename: () -> Void
-    let changeTemplate: (String) -> Void
+    var changeTemplate: (String) -> Void = { _ in }
     let readOnly: Binding<Bool>
     let finger: Binding<Bool>
     let report: () -> Void
@@ -84,6 +86,8 @@ struct DocumentMorePopover: View {
     var clearObjects: (ClearKind) -> Void = { _ in }
     var customizeToolbar: () -> Void = {}
     var study: (() -> Void)? = nil
+    var openTemplatePicker: (() -> Void)? = nil
+    var horizontalPaging: Binding<Bool>? = nil
     @State private var goingToPage = false
     @State private var pageInput = ""
     var body: some View {
@@ -105,7 +109,11 @@ struct DocumentMorePopover: View {
                         divider()
                         Button { pageAction(.outline) } label: { rowLabel("Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline") }
                         divider()
-                        Menu { Button("Leer") { changeTemplate("blank") }; Button("Kariert") { changeTemplate("grid") }; Button("Gepunktet") { changeTemplate("dotted") }; Button("Liniert schmal") { changeTemplate("lined") }; Button("Liniert breit") { changeTemplate("wide") } } label: { rowLabel("Vorlage wechseln", asset: "documentActionPopover/palette", catalog: OriginalAssets.icons) }
+                        if let openTemplatePicker {
+                            Button(action: openTemplatePicker) { rowLabel("Vorlage wechseln", asset: "documentActionPopover/palette", catalog: OriginalAssets.icons, chevron: true) }
+                        } else {
+                            Menu { Button("Leer") { changeTemplate("blank") }; Button("Kariert") { changeTemplate("grid") }; Button("Gepunktet") { changeTemplate("dotted") }; Button("Liniert schmal") { changeTemplate("lined") }; Button("Liniert breit") { changeTemplate("wide") } } label: { rowLabel("Vorlage wechseln", asset: "documentActionPopover/palette", catalog: OriginalAssets.icons) }
+                        }
                         divider()
                         Button { pageInput = "\(pageNumber)"; goingToPage = true } label: {
                             HStack(spacing: 12) { OriginalIcon(name: "arrows/arrow-square-right", catalog: OriginalAssets.icons, size: 24); Text("Gehe zu Seite"); Spacer(); Text("(1 – \(pageCount))").foregroundStyle(Theme.secondary).font(.system(size: 13)) }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52)
@@ -127,6 +135,9 @@ struct DocumentMorePopover: View {
                         ReferenceActionRow("Werkzeugleiste anpassen", asset: "general/settings-02", action: customizeToolbar)
                         Toggle("Nur lesen", isOn: readOnly).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
                         Toggle("Mit Finger zeichnen", isOn: finger).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                        if let horizontalPaging {
+                            Toggle("Horizontales Blättern", isOn: horizontalPaging).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                        }
                         ReferenceActionRow("Importbericht", asset: "general/info-circle", action: report)
                     }
                 }.padding(.horizontal, 17).padding(.top, 15).padding(.bottom, 17)

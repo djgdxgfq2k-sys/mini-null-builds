@@ -28,11 +28,12 @@ import SwiftUI
     @State private var editing = false
     @State private var customSheet = false
     // Sampled from the tagged Display P3 capture IMG_0873; personal colors are loaded separately.
-    private let presets = [
+    static let presetColors = [
         "#E04F47", "#E78B42", "#F0CC4A", "#6FC35E", "#67B6D0", "#69A8F8", "#B18BE4", "#DE72AC",
         "#8E2E27", "#904424", "#8A5E1D", "#316F29", "#2B657E", "#3A5AAA", "#69469D", "#8A3B6D",
         "#FFFFFF", "#E4E2DC", "#A7A6A1", "#5D5C59", "#1D1B1B", "#FBFBFB", "#E3E5E8", "#CCCBCD"
     ].map { "display-p3:" + $0 }
+    private var presets: [String] { Self.presetColors }
     private var presetsForTool: [String] {
         if settings.tool == .geometry { return ["#FFD9DC", "#FFE3CC", "#FFF1B6", "#DFF8D8", "#D3FCF5", "#E7F2FF", "#F3EAFF", "#FFE7F5"] + Array(presets.prefix(21)) }
         return presets

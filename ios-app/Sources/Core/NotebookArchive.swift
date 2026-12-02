@@ -57,6 +57,75 @@ enum NotebookArchive {
         do { try store.acceptImported(item); return item }
         catch { try? FileManager.default.removeItem(at:store.directory(item.id)); throw error }
     }
+    /// Imports a `.nullmini` archive from library sync, preserving its canonical `id` and converting
+    /// any portable `.strokes.json` vectors into native PencilKit drawings.
+    @MainActor static func importSynced(_ url: URL, id: String, parent: String?, into store: LibraryStore) async throws -> LibraryItem {
+        let root = store.root
+        let (item, staging) = try await Task.detached(priority: .userInitiated) {
+            try unpackSyncedNullMini(url, id: id, root: root, parent: parent)
+        }.value
+        let target = store.directory(id)
+        let fm = FileManager.default
+        let backup = root.appendingPathComponent(".sync-backup-\(UUID().uuidString)", isDirectory: true)
+        var movedExisting = false
+        do {
+            if fm.fileExists(atPath: target.path) {
+                try fm.moveItem(at: target, to: backup)
+                movedExisting = true
+            }
+            try fm.moveItem(at: staging, to: target)
+            try store.acceptSynced(item)
+            if movedExisting { try? fm.removeItem(at: backup) }
+            return item
+        } catch {
+            try? fm.removeItem(at: staging)
+            if movedExisting {
+                try? fm.removeItem(at: target)
+                try? fm.moveItem(at: backup, to: target)
+            }
+            throw error
+        }
+    }
+    private static func unpackSyncedNullMini(_ url: URL, id: String, root: URL, parent: String?) throws -> (LibraryItem, URL) {
+        let files = try entries(url)
+        guard let manifest = files["nullmini/manifest.json"] else { throw NotebookError.invalid("Kein gültiges NullMini-Sync-Archiv.") }
+        let decoded = try JSONDecoder().decode(ArchiveManifest.self, from: manifest)
+        guard decoded.version == 1 else { throw NotebookError.invalid("Neuere NullMini-Version benötigt.") }
+        var item = decoded.item
+        item.id = id
+        item.parent = parent
+        guard !item.pages.isEmpty, Set(item.pages.map(\.id)).count == item.pages.count else { throw NotebookError.invalid("Leere oder doppelte Seitenmetadaten.") }
+        let allPages = item.pages + (item.deletedPages ?? [])
+        guard Set(allPages.map(\.id)).count == allPages.count else { throw NotebookError.invalid("Doppelte Seitenmetadaten.") }
+        for p in allPages {
+            guard UUID(uuidString: p.id) != nil, p.width.isFinite, p.height.isFinite, p.width > 0, p.height > 0, p.width <= 100000, p.height <= 100000 else { throw NotebookError.invalid("Ungültige Seitenmetadaten.") }
+            if let name = p.pdf { guard name == URL(fileURLWithPath: name).lastPathComponent else { throw NotebookError.invalid("Ungültiger PDF-Pfad.") } }
+            guard (0...3).contains(p.rotation ?? 0) else { throw NotebookError.invalid("Ungültige Seitendrehung.") }
+        }
+        let staging = root.appendingPathComponent(".sync-stage-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+        var committed = false
+        defer { if !committed { try? FileManager.default.removeItem(at: staging) } }
+        for (name, data) in files where name.hasPrefix("nullmini/files/") {
+            let leaf = String(name.dropFirst("nullmini/files/".count))
+            guard !leaf.contains("/"), !leaf.isEmpty else { throw NotebookError.invalid("Ungültiger Dateipfad.") }
+            try data.write(to: staging.appendingPathComponent(leaf), options: .atomic)
+        }
+        // Convert portable v1 vector strokes (from legacy server notebooks) into editable PencilKit drawings.
+        for page in item.pages {
+            let drawingURL = DrawingDisk.url(staging, page.id)
+            let strokesURL = staging.appendingPathComponent(page.id + ".strokes.json")
+            if !FileManager.default.fileExists(atPath: drawingURL.path),
+               FileManager.default.fileExists(atPath: strokesURL.path),
+               let data = try? Data(contentsOf: strokesURL),
+               let drawing = try? PortableStrokes.decode(data),
+               !drawing.strokes.isEmpty {
+                try DrawingDisk.save(drawing, directory: staging, page: page.id)
+            }
+        }
+        committed = true
+        return (item, staging)
+    }
     private static func parseFile(_ url:URL,root:URL,parent:String?) throws -> LibraryItem {
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
         var item = LibraryItem(parent: parent, title: url.deletingPathExtension().lastPathComponent)
@@ -68,10 +137,13 @@ enum NotebookArchive {
         if url.pathExtension.lowercased() == "pdf" {
             guard let pdf = PDFDocument(url: url), pdf.pageCount > 0 else { throw NotebookError.invalid("PDF kann nicht gelesen werden.") }
             try Data(contentsOf: url).write(to: directory.appendingPathComponent("background.pdf"), options: .atomic)
+            let outlineTitles = extractOutlineTitles(from: pdf)
             for i in 0 ..< pdf.pageCount {
                 guard let p = pdf.page(at: i) else { continue }; let size = p.bounds(for: .cropBox).size
                 guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.width <= 100000, size.height <= 100000 else { throw NotebookError.invalid("PDF enthält ungültige Seitengrößen.") }
-                item.pages.append(NotebookPage(width: size.width, height: size.height, pdf: "background.pdf", pdfPage: i, paper: "blank"))
+                var page = NotebookPage(width: size.width, height: size.height, pdf: "background.pdf", pdfPage: i, paper: "blank")
+                page.outlineTitle = outlineTitles[i]
+                item.pages.append(page)
             }
         } else {
             let files = try entries(url)
@@ -193,16 +265,49 @@ enum NotebookArchive {
         // Exact byte-for-byte round trip, including ZIP metadata and unrecognized fields.
         try Data(contentsOf: directory.appendingPathComponent("original.goodnotes")).write(to: url, options: .atomic)
     }
-    @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL) throws {
+    /// Walks a PDF's embedded table of contents (`outlineRoot`) and maps each 0-based PDF page index to its first outline label.
+    static func extractOutlineTitles(from pdf: PDFDocument) -> [Int: String] {
+        guard let root = pdf.outlineRoot else { return [:] }
+        var titles: [Int: String] = [:]
+        func walk(_ node: PDFOutline, depth: Int) {
+            if depth > 0, let raw = node.label?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                let target = node.destination?.page ?? (node.action as? PDFActionGoTo)?.destination.page
+                if let target {
+                    let index = pdf.index(for: target)
+                    if index != NSNotFound, titles[index] == nil {
+                        let indent = depth > 1 ? String(repeating: "  ", count: min(3, depth - 1)) : ""
+                        titles[index] = indent + raw
+                    }
+                }
+            }
+            for i in 0..<node.numberOfChildren {
+                if let child = node.child(at: i) { walk(child, depth: depth + 1) }
+            }
+        }
+        walk(root, depth: 0)
+        return titles
+    }
+
+    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL) throws -> Int {
         guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
-        var inks: [String: OriginalInk] = [:]; var drawings: [String: PKDrawing] = [:]; var texts:[String:[TextBox]] = [:]
+        var inks: [String: OriginalInk] = [:]
+        var drawings: [String: PKDrawing] = [:]
+        var texts: [String: [TextBox]] = [:]
+        var pageImages: [String: [PageImage]] = [:]
+        var pageShapes: [String: [PageShape]] = [:]
+        var pdfCache: [String: PDFDocument] = [:]
+        var skippedUnsupported = 0
         for page in item.pages {
-            let ink = try originalInk(page: page, directory: directory)
-            guard ink.unsupported == 0 else { throw NotebookError.invalid("Diese Seite enthält noch nicht unterstützte Spezialstriche. Teile das unveränderte Original oder das vollständige NullMini-Notizbuch, damit keine Inhalte verloren gehen.") }
-            inks[page.id] = ink; drawings[page.id] = try DrawingDisk.load(directory, page.id)
+            let rawInk = (try? originalInk(page: page, directory: directory)) ?? OriginalInk()
+            let mask = ErasedOriginalDisk.load(directory, page.id)
+            skippedUnsupported += rawInk.unsupported
+            inks[page.id] = rawInk.applying(mask: mask)
+            drawings[page.id] = try DrawingDisk.load(directory, page.id)
+            if let loadedImages = try? PageImageDisk.load(directory, page.id), !loadedImages.isEmpty { pageImages[page.id] = loadedImages }
+            if let loadedShapes = try? PageShapeDisk.load(directory, page.id), !loadedShapes.isEmpty { pageShapes[page.id] = loadedShapes }
             let textURL = directory.appendingPathComponent(page.id + ".texts.json")
-            if FileManager.default.fileExists(atPath:textURL.path) { texts[page.id] = try JSONDecoder().decode([TextBox].self,from:Data(contentsOf:textURL)) }
+            if FileManager.default.fileExists(atPath: textURL.path) { texts[page.id] = try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL)) }
         }
         try renderer.writePDF(to: url) { context in
             for page in item.pages {
@@ -210,26 +315,167 @@ enum NotebookArchive {
                 context.beginPage(withBounds: CGRect(origin: .zero, size: page.size), pageInfo: [:])
                 let c = context.cgContext; c.saveGState(); page.applyRotation(to: c)
                 UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds)
-                if let name = page.pdf, let pdf = PDFDocument(url: directory.appendingPathComponent(name)), let p = pdf.page(at: page.pdfPage) {
-                    c.saveGState(); c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
-                    let originalBounds = p.bounds(for: .cropBox)
-                    if originalBounds.width > 0, originalBounds.height > 0 {
-                        c.scaleBy(x: bounds.width / originalBounds.width, y: bounds.height / originalBounds.height)
-                        c.translateBy(x: -originalBounds.minX, y: -originalBounds.minY); p.draw(with: .cropBox, to: c)
+                if let name = page.pdf {
+                    let doc = pdfCache[name] ?? PDFDocument(url: directory.appendingPathComponent(name))
+                    if let doc { pdfCache[name] = doc }
+                    if let p = doc?.page(at: page.pdfPage) {
+                        c.saveGState(); c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
+                        let originalBounds = p.bounds(for: .cropBox)
+                        if originalBounds.width > 0, originalBounds.height > 0 {
+                            c.scaleBy(x: bounds.width / originalBounds.width, y: bounds.height / originalBounds.height)
+                            c.translateBy(x: -originalBounds.minX, y: -originalBounds.minY); p.draw(with: .cropBox, to: c)
+                        }
+                        c.restoreGState()
                     }
-                    c.restoreGState()
                 } else { PaperView.paint(c, bounds: bounds, paper: page.paper) }
                 inks[page.id]?.draw(in: c)
-                // PencilKit public image API; source drawing stays vector data in .nullmini.
-                let imageScale = min(3,4096/max(bounds.width,bounds.height))
-                drawings[page.id]?.paperImage(from: bounds, scale: imageScale).draw(in: bounds)
+                if let imgs = pageImages[page.id] { PageImageDisk.draw(imgs, directory: directory, in: c) }
+                if let drawing = drawings[page.id], !drawing.strokes.isEmpty {
+                    // Vector ink export: markers blend with multiply so PDF text stays crisp, followed by non-marker strokes.
+                    VectorInkRenderer.draw(drawing, markersOnly: true, in: c)
+                    if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
+                    VectorInkRenderer.draw(drawing, markersOnly: false, in: c)
+                } else if let shapes = pageShapes[page.id] {
+                    PageShapeDisk.draw(shapes, in: c)
+                }
                 for box in texts[page.id] ?? [] {
-                if let color = box.color { UIColor(hex: color).setFill(); UIRectFill(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)) }
-                let inset = box.color == nil ? UIEdgeInsets(top: 8, left: 5, bottom: 0, right: 5) : TextBox.stickyInset
-                (box.text as NSString).draw(in: CGRect(x: box.x + inset.left, y: box.y + inset.top, width: max(1, box.width - inset.left - inset.right), height: box.height - inset.top), withAttributes: [.font: UIFont.systemFont(ofSize: box.fontSize.map { CGFloat($0) } ?? (box.color == nil ? 20 : TextBox.stickyFont)), .foregroundColor: UIColor(hex: "#1E1B1B")])
-            }
+                    box.draw(in: c, paperColor: page.paperColor)
+                }
                 c.restoreGState()
             }
         }
+        // Embed PDF outline / bookmarks for pages that have an outline title or bookmark.
+        if item.pages.contains(where: { $0.bookmarked || ($0.outlineTitle?.isEmpty == false) }),
+           let exportedDoc = PDFDocument(url: url) {
+            let root = PDFOutline()
+            for (index, page) in item.pages.enumerated() {
+                guard let pdfPage = exportedDoc.page(at: index) else { continue }
+                let label: String?
+                if let title = page.outlineTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                    label = title
+                } else if page.bookmarked {
+                    label = "Seite \(index + 1)"
+                } else {
+                    label = nil
+                }
+                guard let label else { continue }
+                let child = PDFOutline()
+                child.label = label
+                let top = pdfPage.bounds(for: .mediaBox).height
+                child.destination = PDFDestination(page: pdfPage, at: CGPoint(x: 0, y: top))
+                root.insertChild(child, at: root.numberOfChildren)
+            }
+            if root.numberOfChildren > 0 {
+                exportedDoc.outlineRoot = root
+                exportedDoc.write(to: url)
+            }
+        }
+        return skippedUnsupported
+    }
+}
+
+/// Renders `PKDrawing` strokes as crisp vector paths/ribbons into any `CGContext` (PDF export, multiply highlighter pass).
+enum VectorInkRenderer {
+    static func draw(_ drawing: PKDrawing, markersOnly: Bool? = nil, in context: CGContext) {
+        let filtered: [PKStroke]
+        if let markersOnly {
+            filtered = drawing.strokes.filter { ($0.ink.inkType == .marker) == markersOnly }
+        } else {
+            filtered = drawing.strokes
+        }
+        guard !filtered.isEmpty else { return }
+        for stroke in filtered {
+            draw(stroke, in: context)
+        }
+    }
+
+    static func draw(_ stroke: PKStroke, in context: CGContext) {
+        let samples = Array(stroke.path.interpolatedPoints(by: .distance(2.0)))
+        let points: [PKStrokePoint]
+        if samples.isEmpty {
+            points = Array(stroke.path)
+        } else {
+            points = samples
+        }
+        guard !points.isEmpty else { return }
+
+        context.saveGState()
+        context.concatenate(stroke.transform)
+        if let mask = stroke.mask {
+            context.addPath(mask.cgPath)
+            context.clip()
+        }
+
+        let isMarker = stroke.ink.inkType == .marker
+        if isMarker {
+            context.setBlendMode(.multiply)
+        }
+
+        let baseColor = stroke.ink.color.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        let widths = points.map { max(0.15, ($0.size.width + $0.size.height) * 0.5) }
+        let minW = widths.min() ?? 1
+        let maxW = widths.max() ?? 1
+        let opacities = points.map { min(1, max(0, $0.opacity)) }
+        let minO = opacities.min() ?? 1
+        let maxO = opacities.max() ?? 1
+        let isUniform = (maxW - minW) <= max(0.25, maxW * 0.08) && (maxO - minO) <= 0.08
+
+        if points.count == 1 {
+            let p = points[0]
+            let r = max(0.2, minW * 0.5)
+            let alpha = baseColor.cgColor.alpha * max(0.05, p.opacity)
+            context.setFillColor(baseColor.withAlphaComponent(alpha).cgColor)
+            context.fillEllipse(in: CGRect(x: p.location.x - r, y: p.location.y - r, width: r * 2, height: r * 2))
+            context.restoreGState()
+            return
+        }
+
+        if isUniform {
+            let avgWidth = (minW + maxW) * 0.5
+            let avgAlpha = baseColor.cgColor.alpha * ((minO + maxO) * 0.5)
+            context.setStrokeColor(baseColor.withAlphaComponent(avgAlpha).cgColor)
+            context.setLineWidth(avgWidth)
+            context.setLineCap(isMarker ? .square : .round)
+            context.setLineJoin(.round)
+            context.beginPath()
+            context.move(to: points[0].location)
+            for p in points.dropFirst() { context.addLine(to: p.location) }
+            context.strokePath()
+        } else {
+            // Tapered variable-width vector ribbon (fountain pen, brush, pressure-sensitive pencil).
+            var leftEdge: [CGPoint] = []
+            var rightEdge: [CGPoint] = []
+            leftEdge.reserveCapacity(points.count)
+            rightEdge.reserveCapacity(points.count)
+            for i in 0..<points.count {
+                let p = points[i].location
+                let prev = points[max(0, i - 1)].location
+                let next = points[min(points.count - 1, i + 1)].location
+                var dx = next.x - prev.x
+                var dy = next.y - prev.y
+                let len = hypot(dx, dy)
+                if len > 0.0001 { dx /= len; dy /= len } else { dx = 1; dy = 0 }
+                let nx = -dy, ny = dx
+                let r = widths[i] * 0.5
+                leftEdge.append(CGPoint(x: p.x + nx * r, y: p.y + ny * r))
+                rightEdge.append(CGPoint(x: p.x - nx * r, y: p.y - ny * r))
+            }
+            let avgAlpha = baseColor.cgColor.alpha * (opacities.reduce(0, +) / CGFloat(opacities.count))
+            context.setFillColor(baseColor.withAlphaComponent(avgAlpha).cgColor)
+            let ribbon = CGMutablePath()
+            ribbon.move(to: leftEdge[0])
+            for pt in leftEdge.dropFirst() { ribbon.addLine(to: pt) }
+            for pt in rightEdge.reversed() { ribbon.addLine(to: pt) }
+            ribbon.closeSubpath()
+            context.addPath(ribbon)
+            context.fillPath()
+            // Round start and end caps.
+            let r0 = widths[0] * 0.5
+            context.fillEllipse(in: CGRect(x: points[0].location.x - r0, y: points[0].location.y - r0, width: r0 * 2, height: r0 * 2))
+            let rLast = widths[widths.count - 1] * 0.5
+            let pLast = points[points.count - 1].location
+            context.fillEllipse(in: CGRect(x: pLast.x - rLast, y: pLast.y - rLast, width: rLast * 2, height: rLast * 2))
+        }
+        context.restoreGState()
     }
 }

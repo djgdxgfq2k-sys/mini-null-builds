@@ -37,7 +37,10 @@ struct EraserAdvancedOptions: View {
                 filter("Stift", asset: "fountain_pen", value: $settings.eraserFilters.pen); divider(52)
                 filter("Bleistift", asset: "pencil", value: $settings.eraserFilters.pencil); divider(52)
                 filter("Textmarker", asset: "highlighter", value: $settings.eraserFilters.marker); divider(52)
-                filter("Tape", asset: "tape", value: $settings.eraserFilters.tape); divider(0, trailing: 0)
+                filter("Tape", asset: "tape", value: $settings.eraserFilters.tape); divider(52)
+                systemFilter("Text & Notizzettel", symbol: "textformat", value: $settings.eraserFilters.text); divider(52)
+                systemFilter("Formen", symbol: "square.on.circle", value: $settings.eraserFilters.shapes); divider(52)
+                systemFilter("Importierte Ebene", symbol: "square.stack.3d.up", value: $settings.eraserFilters.original); divider(0, trailing: 0)
                 Button { settings.eraserFilters = EraserFilters() } label: { row("Alle auswählen").foregroundStyle(settings.eraserFilters.allEnabled ? Color(hex: "#9C9E9E") : .white) }.disabled(settings.eraserFilters.allEnabled)
             }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 32)).padding(.horizontal, 16)
             Text("Der Radierer ignoriert Eingaben aller hier\ndeaktivierten Werkzeuge.").font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).frame(height: 28, alignment: .top).padding(.horizontal, 32).padding(.top, 8.5)
@@ -47,10 +50,13 @@ struct EraserAdvancedOptions: View {
                 Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { row(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden") }
             }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 32)).padding(.horizontal, 16).padding(.top, 14)
             Spacer(minLength: 0)
-        }.font(.system(size: 15)).foregroundStyle(.white).tint(Color(referenceHex: "#51B27C")).buttonStyle(.solidPlain).frame(width: 393, height: 588).background(.black).presentationBackground(.black).presentationCompactAdaptation(.popover)
+        }.font(.system(size: 15)).foregroundStyle(.white).tint(Color(referenceHex: "#51B27C")).buttonStyle(.solidPlain).frame(width: 393, height: 680).background(.black).presentationBackground(.black).presentationCompactAdaptation(.popover)
     }
     private func filter(_ title: String, asset: String, value: Binding<Bool>) -> some View {
-        HStack(spacing: 12) { OriginalIcon(name: "newToolbar/writing_tools/tools/" + asset, size: 24); Toggle(title, isOn: value) }.padding(.horizontal, 16).frame(height: 52)
+        HStack(spacing: 12) { OriginalIcon(name: "newToolbar/writing_tools/tools/" + asset, size: 24); Toggle(title, isOn: value) }.padding(.horizontal, 16).frame(height: 48)
+    }
+    private func systemFilter(_ title: String, symbol: String, value: Binding<Bool>) -> some View {
+        HStack(spacing: 12) { Image(systemName: symbol).font(.system(size: 18)).frame(width: 24); Toggle(title, isOn: value) }.padding(.horizontal, 16).frame(height: 48)
     }
     private func row(_ title: String) -> some View { Text(title).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
     private func divider(_ leading: CGFloat, trailing: CGFloat = 16) -> some View { Rectangle().fill(Color(referenceHex: "#414343")).frame(height: 0.5).padding(.leading, leading).padding(.trailing, trailing) }

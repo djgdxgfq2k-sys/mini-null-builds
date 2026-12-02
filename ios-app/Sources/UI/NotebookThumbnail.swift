@@ -28,7 +28,7 @@ enum NotebookThumbnail {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         if let meta = try? encoder.encode(page) { mix(meta) }
         mix(directory.standardizedFileURL.path.utf8)
-        for name in [page.id + ".drawing", page.id + ".texts.json"] {
+        for name in [page.id + ".drawing", page.id + ".texts.json", page.id + ".images.json", page.id + ".shapes.json", page.id + ".erased-original.json"] {
             if let date = try? directory.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate { mix(String(date.timeIntervalSince1970).utf8) }
         }
         return "\(page.id)-\(Int(width))-\(String(hash, radix: 16))"
@@ -59,15 +59,20 @@ enum NotebookThumbnail {
         }, onCancel: { cancellation.cancel() })
     }
 
-    static func render(page: NotebookPage, directory: URL, width: CGFloat = 160) throws -> UIImage {
+    static func render(page: NotebookPage, directory: URL, width: CGFloat = 160, includeEditableInk: Bool = true) throws -> UIImage {
         let bounds = CGRect(origin: .zero, size: page.nativeSize)
-        let ink = try NotebookArchive.originalInk(page: page, directory: directory)
-        let drawing = try DrawingDisk.load(directory, page.id)
+        let rawInk = try NotebookArchive.originalInk(page: page, directory: directory)
+        let ink = rawInk.applying(mask: ErasedOriginalDisk.load(directory, page.id))
+        let pageImages = (try? PageImageDisk.load(directory, page.id)) ?? []
+        let pageShapes = (try? PageShapeDisk.load(directory, page.id)) ?? []
+        let drawing = includeEditableInk ? (try DrawingDisk.load(directory, page.id)) : PKDrawing()
         let textURL = directory.appendingPathComponent(page.id + ".texts.json")
         let texts = FileManager.default.fileExists(atPath: textURL.path) ? try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL)) : []
         let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = true
         let scale = width / page.size.width
-        let inkImage = drawing.strokes.isEmpty ? nil : drawing.paperImage(from: bounds, scale: min(2, 2 * scale))
+        let hasMarkers = drawing.strokes.contains { $0.ink.inkType == .marker }
+        let nonMarkerDrawing = hasMarkers ? PKDrawing(strokes: drawing.strokes.filter { $0.ink.inkType != .marker }) : drawing
+        let inkImage = nonMarkerDrawing.strokes.isEmpty ? nil : nonMarkerDrawing.paperImage(from: bounds, scale: min(2, 2 * scale))
         return UIGraphicsImageRenderer(size: CGSize(width: width, height: page.size.height * scale), format: format).image { context in
             let c = context.cgContext; c.scaleBy(x: scale, y: scale); page.applyRotation(to: c)
             UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds)
@@ -81,11 +86,12 @@ enum NotebookThumbnail {
                 c.restoreGState()
             } else { PaperView.paint(c, bounds: bounds, paper: page.paper) }
             ink.draw(in: c)
+            PageImageDisk.draw(pageImages, directory: directory, in: c)
+            if hasMarkers { VectorInkRenderer.draw(drawing, markersOnly: true, in: c) }
+            PageShapeDisk.draw(pageShapes, in: c)
             inkImage?.draw(in: bounds)
             for box in texts {
-                if let color = box.color { UIColor(hex: color).setFill(); UIRectFill(CGRect(x: box.x, y: box.y, width: box.width, height: box.height)) }
-                let inset = box.color == nil ? UIEdgeInsets(top: 8, left: 5, bottom: 0, right: 5) : TextBox.stickyInset
-                (box.text as NSString).draw(in: CGRect(x: box.x + inset.left, y: box.y + inset.top, width: max(1, box.width - inset.left - inset.right), height: box.height - inset.top), withAttributes: [.font: UIFont.systemFont(ofSize: box.fontSize.map { CGFloat($0) } ?? (box.color == nil ? 20 : TextBox.stickyFont)), .foregroundColor: UIColor(hex: "#1E1B1B")])
+                box.draw(in: c, paperColor: page.paperColor)
             }
         }
     }
