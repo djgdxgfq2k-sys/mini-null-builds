@@ -1,0 +1,110 @@
+# Intended for public repo: djgdxgfq2k-sys/mini-null-builds (.github/workflows/wda-build.yml)
+# Builds an unsigned WebDriverAgentRunner.ipa on macOS so Windows users can sign & install it
+# on a physical iPad with Sideloadly (free Apple ID, 7-day signing).
+name: Build WebDriverAgent IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      wda_tag:
+        description: "appium/WebDriverAgent git tag to build"
+        required: false
+        default: "v16.15.3"
+      bundle_id:
+        description: "Base bundle identifier (Sideloadly may append a team suffix)"
+        required: false
+        default: "com.facebook.WebDriverAgentRunner"
+
+jobs:
+  build-wda:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      WDA_TAG: ${{ inputs.wda_tag || 'v16.15.3' }}
+      WDA_BUNDLE_ID: ${{ inputs.bundle_id || 'com.facebook.WebDriverAgentRunner' }}
+
+    steps:
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Clone appium/WebDriverAgent
+        run: |
+          rm -rf WebDriverAgent
+          git clone --depth 1 --branch "$WDA_TAG" https://github.com/appium/WebDriverAgent.git WebDriverAgent
+          git -C WebDriverAgent rev-parse HEAD
+
+      - name: Build WebDriverAgentRunner unsigned for iphoneos
+        working-directory: WebDriverAgent
+        run: |
+          set -o pipefail
+          xc_status=0
+          xcodebuild \
+            -project WebDriverAgent.xcodeproj \
+            -scheme WebDriverAgentRunner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            PRODUCT_BUNDLE_IDENTIFIER="$WDA_BUNDLE_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build-for-testing 2>&1 | tee xcodebuild-wda.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || xc_status=${PIPESTATUS[0]}
+          if [ "$xc_status" -ne 0 ]; then
+            echo "xcodebuild failed with exit code $xc_status" >&2
+            tail -n 120 xcodebuild-wda.log >&2 || true
+            exit "$xc_status"
+          fi
+
+      - name: Package unsigned IPA for Sideloadly
+        working-directory: WebDriverAgent
+        run: |
+          PRODUCTS_DIR="build/Build/Products/Release-iphoneos"
+          RUNNER_APP="$PRODUCTS_DIR/WebDriverAgentRunner-Runner.app"
+
+          if [ ! -d "$RUNNER_APP" ]; then
+            echo "ERROR: $RUNNER_APP not found." >&2
+            ls -la "$PRODUCTS_DIR" >&2 || true
+            exit 1
+          fi
+
+          # Ensure WebDriverAgentLib.framework is embedded where the runner expects it
+          WDA_LIB="$PRODUCTS_DIR/WebDriverAgentLib.framework"
+          if [ -d "$WDA_LIB" ] && [ ! -d "$RUNNER_APP/Frameworks/WebDriverAgentLib.framework" ]; then
+            mkdir -p "$RUNNER_APP/Frameworks"
+            cp -R "$WDA_LIB" "$RUNNER_APP/Frameworks/"
+          fi
+
+          # Verify the xctest plugin exists inside the runner bundle
+          if [ ! -d "$RUNNER_APP/PlugIns/WebDriverAgentRunner.xctest" ]; then
+            echo "ERROR: PlugIns/WebDriverAgentRunner.xctest missing inside $RUNNER_APP" >&2
+            find "$RUNNER_APP" -maxdepth 3 >&2 || true
+            exit 1
+          fi
+
+          rm -rf Payload WebDriverAgentRunner.ipa
+          mkdir -p Payload
+          cp -R "$RUNNER_APP" Payload/
+
+          # Strip any partial/unsigned signature folders so Sideloadly re-signs cleanly
+          find Payload -name "_CodeSignature" -type d -exec rm -rf {} +
+
+          zip -qry WebDriverAgentRunner.ipa Payload
+          ls -lh WebDriverAgentRunner.ipa
+          unzip -l WebDriverAgentRunner.ipa | head -n 40
+
+      - name: Upload WDA-ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WDA-ipa
+          path: WebDriverAgent/WebDriverAgentRunner.ipa
+          if-no-files-found: error
+
+      - name: Upload xcodebuild log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wda-xcodebuild-log
+          path: WebDriverAgent/xcodebuild-wda.log
+          if-no-files-found: ignore
