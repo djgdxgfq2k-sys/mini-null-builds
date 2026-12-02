@@ -89,6 +89,8 @@ jobs:
 
           # Strip any partial/unsigned signature folders so Sideloadly re-signs cleanly
           find Payload -name "_CodeSignature" -type d -exec rm -rf {} +
+          # dSYM bundles inside the IPA break Sideloadly signing (macho sign/edit failed -40)
+          find Payload -name "*.dSYM" -type d -prune -exec rm -rf {} +
 
           zip -qry WebDriverAgentRunner.ipa Payload
           ls -lh WebDriverAgentRunner.ipa
