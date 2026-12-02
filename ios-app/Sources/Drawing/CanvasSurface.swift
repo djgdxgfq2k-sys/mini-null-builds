@@ -432,7 +432,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 if self.snapAnchorGeneration != self.drawingGeneration {
                     self.snapAnchors = self.drawing.strokes.flatMap { stroke -> [CGPoint] in
                         [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
-                    } + (self.viewport?.pageShapes.flatMap(\.cgPoints) ?? [])
+                    } + (self.viewport?.pageShapes.flatMap(\PageShape.cgPoints) ?? [])
                     self.snapAnchorGeneration = self.drawingGeneration
                 }
                 return shape.snapped(to: self.snapAnchors)
@@ -566,7 +566,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 var samples = points.enumerated().map { i, p in
                     let normalizedForce: CGFloat
                     switch settings.pressureMode {
-                    case .off: normalizedForce = 0.5
+                    case .unavailable: normalizedForce = 0.5
                     case .available: normalizedForce = maxForce > 0.0001 ? min(1, max(0, maxForce > 1 ? forces[i] / 4.1667 : forces[i])) : 0.5
                     case .automatic: normalizedForce = flat ? 0.5 : min(1, max(0, maxForce > 1 ? forces[i] / 4.1667 : forces[i]))
                     }
@@ -585,7 +585,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     let still = lifted.timeIntervalSince(stroke.path.creationDate.addingTimeInterval(end.time))
                     let held = still >= 0.45 || (rest.first?.time ?? 0) - (rest.last?.time ?? 0) >= 0.5
                     if held || (settings.tool == .shapes && !settings.holdForShapes) {
-                        shape = ShapeRecognition.recognize(samples.map(\.point)).map { settings.roundedShapes ? (viewport?.inkInput.snapShape?($0) ?? $0) : $0 }
+                        shape = ShapeRecognition.recognize(samples.map(\InkSample.point)).map { settings.roundedShapes ? (viewport?.inkInput.snapShape?($0) ?? $0) : $0 }
                     }
                 }
                 if let shape, added.count == 1, settings.tool == .shapes || liveHeldShape != nil,
@@ -599,7 +599,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 func median(_ values: [CGFloat]) -> CGFloat { let v = values.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }
                 let constantWidth = (settings.tool == .pen && settings.penStyle == .ballpoint) || (settings.tool == .marker && !settings.tape)
                 let drawn = median(points.map { finite($0.size.width, 0) })
-                let built = median(made.flatMap { $0.path.map(\.size.width) })
+                let built = median(made.flatMap { $0.path.map(\PKStrokePoint.size.width) })
                 if constantWidth, drawn > 0, built > 0, abs(drawn / built - 1) > 0.02 {
                     let ratio = drawn / built
                     made = made.map { s in

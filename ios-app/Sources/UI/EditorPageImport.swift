@@ -83,7 +83,7 @@ struct PageMediaRequest: Identifiable, Equatable {
     }
 }
 
-private struct PageTemplateChooser: View {
+@MainActor private struct PageTemplateChooser: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var customStore = CustomTemplateStore.shared
     let insert: (String, String) -> Void

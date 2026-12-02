@@ -64,6 +64,81 @@ import PDFKit
             .onDisappear { searchTask?.cancel(); commands.flush() }
     }
     private var mainBody: some View {
+        editorContent
+        .sheet(item: $panel) { p in sheet(p) }
+        .sheet(isPresented: $customizingToolbar) { ToolbarCustomizationView(settings: $settings) }
+        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { if let url = shareURL { try? FileManager.default.removeItem(at: url) }; shareURL = nil } })) {
+            if let shareURL {
+                ShareView(url: shareURL) {
+                    try? FileManager.default.removeItem(at: shareURL)
+                    self.shareURL = nil
+                }
+            }
+        }
+        .sheet(isPresented: $changingTemplate) {
+            if let current = page {
+                PageTemplateEditorSheet(currentPage: current) { paper, color, size, customPDF in
+                    applyPageTemplate(paper: paper, paperColor: color, size: size, customTemplatePDF: customPDF)
+                }
+            }
+        }
+        .sheet(isPresented: $exportRangeShown) {
+            if let item {
+                PDFExportRangeSheet(pages: item.pages, currentIndex: pageIndex) { selectedIndices in
+                    exportRangeShown = false
+                    export(.pdf, pageIndices: selectedIndices)
+                }
+            }
+        }
+        .alert("Notizbuch umbenennen", isPresented: $renaming) { TextField("Name", text: $newTitle); Button("Abbrechen", role: .cancel) {}; Button("Sichern") { if var item, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty { item.title = newTitle; store.update(item, deferred: true) } } }
+        .alert("Zur Gliederung hinzufügen", isPresented: $outlineEditing) {
+            TextField("Name", text: $outlineName)
+            Button("Abbrechen", role: .cancel) {}
+            Button("Sichern") {
+                guard let actionPageID else { return }
+                let title = outlineName
+                commands.afterInput { do { try PageEditing.setOutline(title, pageID: actionPageID, bookID: bookID, store: store) } catch { store.error = error.localizedDescription } }
+            }
+        }
+        .confirmationDialog(destructiveTitle, isPresented: destructiveShown, titleVisibility: .visible, presenting: destructivePageAction) { (action: PageMenuAction) in
+            destructiveButtons(action)
+        } message: { (_: PageMenuAction) in Text("Die vorherige Seite lässt sich über das Seitenmenü wiederherstellen.") }
+        .sheet(isPresented: $movingPage) { movePageSheet }
+    }
+    private var movePageSheet: some View {
+        NavigationStack {
+            let targetBooks = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
+            let selectedTargetBook = store.item(moveTargetBookID.isEmpty ? bookID : moveTargetBookID)
+            let maxPos = (selectedTargetBook?.id == bookID) ? max(0, (selectedTargetBook?.pages.count ?? 1) - 1) : (selectedTargetBook?.pages.count ?? 0)
+            Form {
+                Picker("Ziel-Notizbuch", selection: $moveTargetBookID) {
+                    ForEach(targetBooks) { book in
+                        Text(book.id == bookID ? "\(book.title) (Aktuell)" : book.title).tag(book.id)
+                    }
+                }
+                .onChange(of: moveTargetBookID) { _, nextID in
+                    if let book = store.item(nextID) {
+                        movePosition = nextID == bookID ? min(movePosition, max(0, book.pages.count - 1)) : book.pages.count
+                    }
+                }
+                Picker("Position", selection: $movePosition) {
+                    ForEach(0...maxPos, id: \.self) { index in
+                        Text(index == (selectedTargetBook?.pages.count ?? 0) ? "Am Ende (Seite \(index + 1))" : "Seite \(index + 1)").tag(index)
+                    }
+                }
+            }.goodnotesSheet().navigationTitle("Seite bewegen").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { movingPage = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Bewegen") {
+                            if let actionPageID { performPageAction(.move, pageID: actionPageID) }
+                            movingPage = false
+                        }
+                    }
+                }
+        }.presentationDetents([.medium])
+    }
+    private var editorContent: some View {
         VStack(spacing: 0) {
             tabs
             toolbar
@@ -140,77 +215,6 @@ import PDFKit
         .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new) }
         .onChange(of: settings.readOnly) { _, value in if value { pencilPalette = nil } }
         .onChange(of: settings) { _, value in ToolSettingsStore.save(value) }
-        .sheet(item: $panel) { p in sheet(p) }
-        .sheet(isPresented: $customizingToolbar) { ToolbarCustomizationView(settings: $settings) }
-        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { if let url = shareURL { try? FileManager.default.removeItem(at: url) }; shareURL = nil } })) {
-            if let shareURL {
-                ShareView(url: shareURL) {
-                    try? FileManager.default.removeItem(at: shareURL)
-                    self.shareURL = nil
-                }
-            }
-        }
-        .sheet(isPresented: $changingTemplate) {
-            if let current = page {
-                PageTemplateEditorSheet(currentPage: current) { paper, color, size, customPDF in
-                    applyPageTemplate(paper: paper, paperColor: color, size: size, customTemplatePDF: customPDF)
-                }
-            }
-        }
-        .sheet(isPresented: $exportRangeShown) {
-            if let item {
-                PDFExportRangeSheet(pages: item.pages, currentIndex: pageIndex) { selectedIndices in
-                    exportRangeShown = false
-                    export(.pdf, pageIndices: selectedIndices)
-                }
-            }
-        }
-        .alert("Notizbuch umbenennen", isPresented: $renaming) { TextField("Name", text: $newTitle); Button("Abbrechen", role: .cancel) {}; Button("Sichern") { if var item, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty { item.title = newTitle; store.update(item, deferred: true) } } }
-        .alert("Zur Gliederung hinzufügen", isPresented: $outlineEditing) {
-            TextField("Name", text: $outlineName)
-            Button("Abbrechen", role: .cancel) {}
-            Button("Sichern") {
-                guard let actionPageID else { return }
-                let title = outlineName
-                commands.afterInput { do { try PageEditing.setOutline(title, pageID: actionPageID, bookID: bookID, store: store) } catch { store.error = error.localizedDescription } }
-            }
-        }
-        .confirmationDialog(destructiveTitle, isPresented: destructiveShown, titleVisibility: .visible, presenting: destructivePageAction) { (action: PageMenuAction) in
-            destructiveButtons(action)
-        } message: { (_: PageMenuAction) in Text("Die vorherige Seite lässt sich über das Seitenmenü wiederherstellen.") }
-        .sheet(isPresented: $movingPage) {
-            NavigationStack {
-                let targetBooks = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
-                let selectedTargetBook = store.item(moveTargetBookID.isEmpty ? bookID : moveTargetBookID)
-                let maxPos = (selectedTargetBook?.id == bookID) ? max(0, (selectedTargetBook?.pages.count ?? 1) - 1) : (selectedTargetBook?.pages.count ?? 0)
-                Form {
-                    Picker("Ziel-Notizbuch", selection: $moveTargetBookID) {
-                        ForEach(targetBooks) { book in
-                            Text(book.id == bookID ? "\(book.title) (Aktuell)" : book.title).tag(book.id)
-                        }
-                    }
-                    .onChange(of: moveTargetBookID) { _, nextID in
-                        if let book = store.item(nextID) {
-                            movePosition = nextID == bookID ? min(movePosition, max(0, book.pages.count - 1)) : book.pages.count
-                        }
-                    }
-                    Picker("Position", selection: $movePosition) {
-                        ForEach(0...maxPos, id: \.self) { index in
-                            Text(index == (selectedTargetBook?.pages.count ?? 0) ? "Am Ende (Seite \(index + 1))" : "Seite \(index + 1)").tag(index)
-                        }
-                    }
-                }.goodnotesSheet().navigationTitle("Seite bewegen").navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { movingPage = false } }
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Bewegen") {
-                                if let actionPageID { performPageAction(.move, pageID: actionPageID) }
-                                movingPage = false
-                            }
-                        }
-                    }
-            }.presentationDetents([.medium])
-        }
     }
     private func handlePencilAction(_ action: UIPencilPreferredAction, point: CGPoint?) {
         guard !settings.readOnly, settings.pencilConnected else { return }

@@ -234,8 +234,8 @@ final class PageImageLayerView: UIView {
                 let v = UIImageView()
                 v.contentMode = .scaleToFill
                 v.clipsToBounds = true
-                addSubview(v)
-                views[item.id] = v
+                self.addSubview(v)
+                self.views[item.id] = v
                 return v
             }()
             if let source = PageImageDisk.loadAsset(item.file, directory: directory) {

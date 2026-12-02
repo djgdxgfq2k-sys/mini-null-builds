@@ -66,7 +66,41 @@ import PhotosUI
         return result
     }
     private var heading: String { if let librarySection { return librarySection }; return trash ? "Papierkorb" : (favorites ? "Favoriten" : (store.item(folder)?.title ?? "Dokumente")) }
+    private var permanentDeleteShown: Binding<Bool> {
+        Binding(get: { pendingPermanentDelete != nil }, set: { if !$0 { pendingPermanentDelete = nil } })
+    }
     var body: some View {
+        libraryBody
+            .alert("Umbenennen", isPresented: $renaming) {
+                TextField("Name", text: $title); Button("Abbrechen", role: .cancel) {}
+                Button("Sichern") { if var item = editItem, !title.trimmingCharacters(in: .whitespaces).isEmpty { item.title = title.trimmingCharacters(in: .whitespaces); store.update(item, deferred: true) } }
+            }
+            .confirmationDialog("Endgültig löschen?", isPresented: permanentDeleteShown, titleVisibility: .visible, presenting: pendingPermanentDelete) { (target: LibraryItem) in
+                Button("Endgültig löschen", role: .destructive) {
+                    store.deletePermanently(target.id)
+                    pendingPermanentDelete = nil
+                }
+                Button("Abbrechen", role: .cancel) { pendingPermanentDelete = nil }
+            } message: { (target: LibraryItem) in
+                Text("„\(target.title)“ wird dauerhaft vom Gerät gelöscht. Dies kann nicht rückgängig gemacht werden.")
+            }
+            .confirmationDialog("Papierkorb leeren?", isPresented: $confirmingEmptyTrash, titleVisibility: .visible) {
+                Button("Papierkorb leeren", role: .destructive) { store.emptyTrash() }
+                Button("Abbrechen", role: .cancel) {}
+            } message: {
+                Text("Alle Dokumente und Ordner im Papierkorb werden endgültig vom Gerät gelöscht und der Speicherplatz wird freigegeben.")
+            }
+            .confirmationDialog("Auswahl endgültig löschen?", isPresented: $confirmingDeleteSelected, titleVisibility: .visible) {
+                Button("Endgültig löschen", role: .destructive) {
+                    for id in selectedIDs { store.deletePermanently(id) }
+                    selectedIDs.removeAll(); selecting = false
+                }
+                Button("Abbrechen", role: .cancel) {}
+            } message: {
+                Text("\(selectedIDs.count) ausgewählte Elemente werden dauerhaft vom Gerät gelöscht.")
+            }
+    }
+    private var libraryBody: some View {
         ZStack {
             libraryContent.blur(radius: creatingFolder ? 30 : 0).allowsHitTesting(!creatingFolder).accessibilityHidden(creatingFolder)
             if creatingFolder {
@@ -132,34 +166,6 @@ import PhotosUI
         .fullScreenCover(isPresented: $takingPhoto) { DocumentCamera { images in takingPhoto = false; Task { await importImages(images, title: "Foto") } }.ignoresSafeArea() }
         .sheet(item: $editing) { action in editSheet(action) }
         .onChange(of: store.active) { _, active in if active == nil { thumbnailRevision += 1 } }
-        .alert("Umbenennen", isPresented: $renaming) {
-            TextField("Name", text: $title); Button("Abbrechen", role: .cancel) {}
-            Button("Sichern") { if var item = editItem, !title.trimmingCharacters(in: .whitespaces).isEmpty { item.title = title.trimmingCharacters(in: .whitespaces); store.update(item, deferred: true) } }
-        }
-        .confirmationDialog("Endgültig löschen?", isPresented: Binding(get: { pendingPermanentDelete != nil }, set: { if !$0 { pendingPermanentDelete = nil } }), titleVisibility: .visible, presenting: pendingPermanentDelete) { target in
-            Button("Endgültig löschen", role: .destructive) {
-                store.deletePermanently(target.id)
-                pendingPermanentDelete = nil
-            }
-            Button("Abbrechen", role: .cancel) { pendingPermanentDelete = nil }
-        } message: { target in
-            Text("„\(target.title)“ wird dauerhaft vom Gerät gelöscht. Dies kann nicht rückgängig gemacht werden.")
-        }
-        .confirmationDialog("Papierkorb leeren?", isPresented: $confirmingEmptyTrash, titleVisibility: .visible) {
-            Button("Papierkorb leeren", role: .destructive) { store.emptyTrash() }
-            Button("Abbrechen", role: .cancel) {}
-        } message: {
-            Text("Alle Dokumente und Ordner im Papierkorb werden endgültig vom Gerät gelöscht und der Speicherplatz wird freigegeben.")
-        }
-        .confirmationDialog("Auswahl endgültig löschen?", isPresented: $confirmingDeleteSelected, titleVisibility: .visible) {
-            Button("Endgültig löschen", role: .destructive) {
-                for id in selectedIDs { store.deletePermanently(id) }
-                selectedIDs.removeAll(); selecting = false
-            }
-            Button("Abbrechen", role: .cancel) {}
-        } message: {
-            Text("\(selectedIDs.count) ausgewählte Elemente werden dauerhaft vom Gerät gelöscht.")
-        }
     }
     private func menuOverlay(_ anchors: [LibraryMenuKind: Anchor<CGRect>]) -> some View {
         GeometryReader { geometry in
