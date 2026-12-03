@@ -143,7 +143,7 @@ struct PageShape: Identifiable, Codable, Equatable {
             closed: shape.closed,
             hasArrowhead: false,
             strokeColor: settings.color,
-            strokeWidth: Double(max(0.5, settings.tool == .marker ? max(12, settings.width * 6) : settings.width)),
+            strokeWidth: Double(max(0.5, settings.tool == .marker ? PenWidthModel.markerWidth(settings.width) : settings.width)),
             strokePattern: settings.strokePattern,
             fillColor: (shape.closed && settings.fillShapes) ? settings.color : nil,
             fillOpacity: (shape.closed && settings.fillShapes) ? settings.fillOpacity : 0
@@ -372,7 +372,20 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         guard !isHidden, isUserInteractionEnabled else { return nil }
         if !menuBackground.isHidden, menuBackground.alpha > 0.01,
            let hit = menuBackground.hitTest(convert(point, to: menuBackground), with: event) { return hit }
-        if selectedID != nil { return self }
+        if selectedID != nil {
+            // Only the selected shape and its handles own touches. Anything else falls through to the ink
+            // layers below and dismisses the selection, so a recognised shape never swallows the next strokes.
+            if let shape = activeShape {
+                let reach = 24 / screenScale
+                if shape.bounds.insetBy(dx: -reach, dy: -reach).contains(point) { return self }
+                if shape.editableVertexHandles.contains(where: { hypot($0.x - point.x, $0.y - point.y) <= reach }) { return self }
+            }
+            // Another shape under the finger: keep the touch so the tap handler switches the selection to it.
+            if tapSelectEnabled, let items = itemsProvider?(), items.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) { return self }
+            // Only a real touch dismisses the selection (Pencil hover and accessibility hit tests must not).
+            if event?.type == .touches { DispatchQueue.main.async { [weak self] in self?.clearSelection() } }
+            return nil
+        }
         if tapSelectEnabled, let items = itemsProvider?(), items.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) {
             return self
         }

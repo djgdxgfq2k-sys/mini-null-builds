@@ -262,7 +262,7 @@ final class ZoomInputView: UIView {
         }
         preview.path = path.cgPath
         preview.strokeColor = UIColor(hex: settings.color).withAlphaComponent(settings.tool == .marker ? 0.35 : 1).cgColor
-        preview.lineWidth = max(1, (settings.tool == .marker ? max(12, settings.width * 6) : settings.width) * scale)
+        preview.lineWidth = max(1, (settings.tool == .marker ? PenWidthModel.markerWidth(settings.width) : settings.width) * scale)
     }
     private func updateEraserCursor(at viewPoint: CGPoint?) {
         CATransaction.begin(); CATransaction.setDisableActions(true)

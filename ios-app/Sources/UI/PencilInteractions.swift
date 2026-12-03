@@ -97,9 +97,9 @@ enum PencilPalette: String, Identifiable {
                 ForEach(settings.widthPresets.indices, id: \.self) { index in
                     let width = settings.widthPresets[index]
                     Button { settings.width = width } label: {
-                        Capsule().fill(.white).frame(width: 17, height: min(18, width)).frame(width: 40, height: 40)
+                        Capsule().fill(.white).frame(width: 17, height: min(18, max(1.5, width))).frame(width: 40, height: 40)
                             .background(settings.width == width ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 11))
-                    }.accessibilityLabel("Stärke \(width)")
+                    }.accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
                 }
                 Button(action: showAttributes) { OriginalIcon(name: "newToolbar/tool_settings").frame(width: 40, height: 40) }.accessibilityLabel("Werkzeug-Optionen")
             }

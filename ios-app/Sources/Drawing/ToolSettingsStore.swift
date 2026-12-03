@@ -26,11 +26,17 @@ enum ToolSettingsStore {
             }
             sanitizedStyles[styleKey] = ToolStrokeStyle(color: style.color.isEmpty ? (sanitizedStyles[styleKey]?.color ?? "#000001") : style.color, width: clampedWidth, widthPresets: clampedPresets)
         }
+        for (styleKey, style) in sanitizedStyles { if let tool = EditorTool(rawValue: styleKey) { sanitizedStyles[styleKey] = PenWidthModel.migrated(style, tool: tool) } }
+        let live = PenWidthModel.migrated(ToolStrokeStyle(color: result.color, width: result.width, widthPresets: result.widthPresets), tool: result.tool)
+        result.widthPresets = live.widthPresets; result.width = live.width
         result.toolStyles = sanitizedStyles
         result.syncCurrentToolStyle()
         result.pressure = unit(result.pressure, fallback: 0.5); result.sharpness = unit(result.sharpness, fallback: 0.5)
         result.tipRoundness = unit(result.tipRoundness, fallback: 0.5)
         result.stabilization = unit(result.stabilization, fallback: 0.22); result.highlighterStabilization = unit(result.highlighterStabilization, fallback: 1)
+        // Older builds persisted 52 % as their default; Goodnotes writes with about 22 %.
+        if abs(result.stabilization - PenWidthModel.legacyStabilization) < 0.0005 { result.stabilization = PenWidthModel.defaultStabilization }
+        result.tapeWidth = result.tapeWidth.isFinite ? min(60, max(2, result.tapeWidth)) : PenWidthModel.tapePresets[1]
         result.fillOpacity = unit(result.fillOpacity, fallback: 1); result.eraserSize = min(2, max(0, result.eraserSize))
         result.readOnly = false
         return result

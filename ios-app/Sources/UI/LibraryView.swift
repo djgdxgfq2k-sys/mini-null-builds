@@ -47,6 +47,7 @@ import PhotosUI
     @State private var pendingPermanentDelete: LibraryItem?
     @State private var confirmingEmptyTrash = false
     @State private var confirmingDeleteSelected = false
+    @State private var exportRequest: ExportRequest?
     init(showFolderCreation: Bool = false, sidebarShown: Bool = true, menu: LibraryMenuKind? = nil, folderID: String? = nil) {
         _creatingFolder = State(initialValue: showFolderCreation)
         _sidebarShown = State(initialValue: sidebarShown)
@@ -71,6 +72,7 @@ import PhotosUI
     }
     var body: some View {
         libraryBody
+            .sheet(item: $exportRequest) { request in ExportFlowView(store: store, request: request) }
             .alert("Umbenennen", isPresented: $renaming) {
                 TextField("Name", text: $title); Button("Abbrechen", role: .cancel) {}
                 Button("Sichern") { if var item = editItem, !title.trimmingCharacters(in: .whitespaces).isEmpty { item.title = title.trimmingCharacters(in: .whitespaces); store.update(item, deferred: true) } }
@@ -317,6 +319,10 @@ import PhotosUI
                     let favorite = !selected.allSatisfy(\.favorite)
                     for var item in selected { item.favorite = favorite; store.update(item, deferred: true) }
                 } label: { Image(systemName: "star") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
+                Button {
+                    let ids = visible.map(\.id).filter { selectedIDs.contains($0) }
+                    exportRequest = ExportRequest(bookIDs: ids)
+                } label: { Image(systemName: "square.and.arrow.up") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl exportieren")
                 Button { for id in selectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
             }
         }.font(.system(size: 15)).foregroundStyle(Theme.accent)
@@ -474,6 +480,7 @@ import PhotosUI
                         menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id); contextID = nil }
                         menuRow("Umbenennen", symbol: "pencil") { editItem = item; title = item.title; contextID = nil; renaming = true }
                         menuRow("Bewegen", symbol: "folder") { edit(item, action: .move) }
+                        menuRow("Exportieren", symbol: "square.and.arrow.up") { exportRequest = ExportRequest(bookIDs: [item.id]); contextID = nil }
                         Divider().overlay(Theme.border)
                         menuRow("In Papierkorb", symbol: "trash", destructive: true) { store.trash(item.id); contextID = nil }
                     }
@@ -493,6 +500,7 @@ import PhotosUI
             Button(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", systemImage: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id) }
             Button("Umbenennen", systemImage: "pencil") { editItem = item; title = item.title; renaming = true }
             Button("Bewegen", systemImage: "folder") { edit(item, action: .move) }
+            Button("Exportieren", systemImage: "square.and.arrow.up") { exportRequest = ExportRequest(bookIDs: [item.id]) }
             Button("In Papierkorb", systemImage: "trash", role: .destructive) { store.trash(item.id) }
         }
     }

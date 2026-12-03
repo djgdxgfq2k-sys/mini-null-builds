@@ -17,7 +17,19 @@ enum TapeInk {
         if travelled < 6 {
             return [stroke(from: first, to: CGPoint(x: first.x + 0.01, y: first.y), color: UIColor(hex: settings.tapeColor).withAlphaComponent(probeAlpha), width: 0.5, date: creationDate)]
         }
-        return [stroke(from: first, to: last, color: UIColor(hex: settings.tapeColor).withAlphaComponent(coveredAlpha), width: width, date: creationDate)]
+        let stripWidth = settings.tapeWidth.isFinite ? max(minimumWidth, settings.tapeWidth) : width
+        let (from, to) = capsInside(from: first, to: last, width: stripWidth)
+        return [stroke(from: from, to: to, color: UIColor(hex: settings.tapeColor).withAlphaComponent(coveredAlpha), width: stripWidth, date: creationDate)]
+    }
+    /// The narrowest strip that still counts as tape (the tap probe is 0.5 pt wide).
+    static let minimumWidth: CGFloat = 8
+    /// The round caps of the strip would stick out half a width past both ends of the drag; pull the ends in so the
+    /// visible tape stops where the drag started and ended.
+    static func capsInside(from a: CGPoint, to b: CGPoint, width: CGFloat) -> (CGPoint, CGPoint) {
+        let length = hypot(b.x - a.x, b.y - a.y), inset = width / 2
+        guard length > width + 1 else { return (a, b) }
+        let ux = (b.x - a.x) / length, uy = (b.y - a.y) / length
+        return (CGPoint(x: a.x + ux * inset, y: a.y + uy * inset), CGPoint(x: b.x - ux * inset, y: b.y - uy * inset))
     }
     static func stroke(from a: CGPoint, to b: CGPoint, color: UIColor, width: CGFloat, date: Date) -> PKStroke {
         let length = hypot(b.x - a.x, b.y - a.y), steps = max(1, Int(length / 4))
@@ -30,7 +42,7 @@ enum TapeInk {
     private static func alpha(_ stroke: PKStroke) -> CGFloat { stroke.ink.color.cgColor.alpha }
     static func isProbe(_ stroke: PKStroke) -> Bool { stroke.ink.inkType == .monoline && alpha(stroke) < 0.001 && (stroke.path.first?.size.width ?? 1) < 1 }
     static func isTape(_ stroke: PKStroke) -> Bool {
-        guard stroke.ink.inkType == .monoline, (stroke.path.first?.size.width ?? 0) >= width - 0.5 else { return false }
+        guard stroke.ink.inkType == .monoline, (stroke.path.first?.size.width ?? 0) >= minimumWidth else { return false }
         let a = alpha(stroke)
         return abs(a - coveredAlpha) < 0.01 || abs(a - peeledAlpha) < 0.01
     }
@@ -43,7 +55,7 @@ enum TapeInk {
             let dx = b.x - a.x, dy = b.y - a.y, lengthSquared = max(0.0001, dx * dx + dy * dy)
             let t = min(1, max(0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared))
             let distance = hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t))
-            guard distance <= width / 2 + 4 else { continue }
+            guard distance <= (s.path.first?.size.width ?? width) / 2 + 4 else { continue }
             let covered = abs(alpha(s) - coveredAlpha) < 0.01
             let color = s.ink.color.withAlphaComponent(covered ? peeledAlpha : coveredAlpha)
             strokes[index] = PKStroke(ink: PKInk(.monoline, color: color), path: s.path, transform: s.transform, mask: s.mask)

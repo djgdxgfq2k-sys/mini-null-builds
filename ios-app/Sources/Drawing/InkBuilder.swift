@@ -55,9 +55,9 @@ enum InkBuilder {
         // A Pencil without a pressure sensor (USB-C Apple Pencil, passive styluses, fingers) reports one
         // constant force. Fountain and brush pens then swell and thin with writing speed instead, like a
         // real nib: slow strokes lay down more ink, quick flicks come out thin.
-        if [.pen, .shapes].contains(settings.tool), settings.penStyle != .ballpoint, Self.hasFlatPressure(smooth) {
-            Self.applySpeedPressure(&smooth)
-        }
+        let flatPressure = Self.hasFlatPressure(smooth)
+        let flatNib = [.pen, .shapes].contains(settings.tool) && settings.penStyle != .ballpoint && flatPressure
+        if flatNib { Self.applySpeedPressure(&smooth) }
         let type: PKInk.InkType
         switch settings.tool {
         case .marker: type = .marker
@@ -71,20 +71,28 @@ enum InkBuilder {
         for i in smooth.indices.dropFirst() { distances[i] = distances[i - 1] + hypot(smooth[i].point.x - smooth[i - 1].point.x, smooth[i].point.y - smooth[i - 1].point.y) }
         let total = distances.last ?? 0
         let points = smooth.enumerated().map { index, sample -> Point in
-            var width = settings.tool == .marker ? max(12, base * 6) : base
+            var width = settings.tool == .marker ? PenWidthModel.markerWidth(base) : base
             if settings.tool == .pencil {
                 // Graphite: pressure darkens the line and widens it a little; tilting the Pencil
                 // shades with the side of the lead, a much wider and lighter stroke.
                 let force = min(1, max(0, sample.force))
                 let tilt = min(1, max(0, 1 - sample.altitude / (.pi / 2) * 1.35))
-                width *= (0.8 + 0.4 * force) * (1 + tilt * 3)
-                let opacity = (0.35 + 0.65 * pow(force, 0.8)) * (1 - tilt * 0.45)
+                let pressureScale: CGFloat = 0.8 + 0.4 * force, tiltScale: CGFloat = 1 + tilt * 3
+                width = PenWidthModel.pencilWidth(width) * pressureScale * tiltScale
+                var opacity = (0.35 + 0.65 * pow(force, 0.8)) * (1 - tilt * 0.45)
+                // No pressure data: a semi transparent graphite line with grain instead of a flat opaque one.
+                if flatPressure { opacity = PenWidthModel.flatPencilOpacity(index: index) * (1 - tilt * 0.45) }
                 return Point(sample: sample, width: width, opacity: max(0.12, min(1, opacity)))
             }
             if [.pen, .shapes].contains(settings.tool) && settings.penStyle != .ballpoint {
                 let minimum: CGFloat = settings.penStyle == .brush && settings.tool != .pencil ? 0.3 : 0.15
                 let sensitivity = minimum + (1 - minimum) * CGFloat(settings.pressure)
-                width *= max(0.08, 1 + sensitivity * (min(1, max(0, sample.force)) * 2 - 1))
+                if flatNib {
+                    // No pressure sensor: a constant-pressure baseline so the line matches Goodnotes' width.
+                    width *= PenWidthModel.flatPressureFactor(style: settings.penStyle, force: sample.force)
+                } else {
+                    width *= max(0.08, 1 + sensitivity * (min(1, max(0, sample.force)) * 2 - 1))
+                }
                 if settings.reactToSpeed, index > 0 {
                     let before = smooth[index - 1], elapsed = max(0.001, sample.time - before.time)
                     let speed = hypot(sample.point.x - before.point.x, sample.point.y - before.point.y) / CGFloat(elapsed)
@@ -101,7 +109,7 @@ enum InkBuilder {
         }
         let color = UIColor(hex: settings.color)
         let ink = PKInk(type, color: settings.tool == .marker ? color.withAlphaComponent(0.35) : color)
-        let segments = patterned(points, pattern: settings.strokePattern, width: settings.tool == .marker ? max(12, base * 6) : base)
+        let segments = patterned(points, pattern: settings.strokePattern, width: settings.tool == .marker ? PenWidthModel.markerWidth(base) : base)
         let startTime = samples[0].time
         return segments.enumerated().map { index, segment in
             var controls = segment.map { point -> PKStrokePoint in

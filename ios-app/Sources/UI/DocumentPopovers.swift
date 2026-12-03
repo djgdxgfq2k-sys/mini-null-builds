@@ -49,6 +49,8 @@ struct ExportPopover: View {
     let exportOriginal: (() -> Void)?
     let printDocument: () -> Void
     var exportRange: (() -> Void)? = nil
+    /// When set, "Drucken" is split into "Diese Seite drucken" / "Alles drucken".
+    var printPage: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Teilen und Exportieren").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
@@ -57,11 +59,16 @@ struct ExportPopover: View {
                 ReferenceActionRow("Diese Seite exportieren", asset: "files/file-download-01", action: exportPage)
                 if let exportRange { ReferenceActionRow("Seiten auswählen …", system: "doc.on.doc", action: exportRange) }
                 ReferenceActionRow("Alle exportieren", asset: "documentActionPopover/export-document", action: exportAll)
-                ReferenceActionRow("Drucken", system: "printer", action: printDocument)
+                if let printPage {
+                    ReferenceActionRow("Diese Seite drucken", system: "printer", action: printPage)
+                    ReferenceActionRow("Alles drucken", system: "printer.filled.and.paper", action: printDocument)
+                } else {
+                    ReferenceActionRow("Drucken", system: "printer", action: printDocument)
+                }
             }
             Text("Notizbuch").font(.system(size: 13)).foregroundStyle(Theme.secondary)
             ReferenceActionGroup {
-                ReferenceActionRow("Mit allen Bearbeitungen", asset: "files/file-06", action: exportNative)
+                ReferenceActionRow("Als NullMini-Notizbuch teilen", asset: "files/file-06", action: exportNative)
                 if let exportOriginal { ReferenceActionRow("Unverändertes Goodnotes-Original", asset: "files/file-02", action: exportOriginal) }
             }
         }.padding(17).frame(width: 320).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)

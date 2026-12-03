@@ -35,6 +35,7 @@ struct TextBox: Codable, Equatable {
     var bold: Bool? = nil
     var italic: Bool? = nil
     var alignment: TextBoxAlignment? = nil
+    var underline: Bool? = nil
 
     static let stickyInset = UIEdgeInsets(top: 14, left: 10, bottom: 14, right: 10)
     static let stickyFont: CGFloat = 17
@@ -82,11 +83,12 @@ struct TextBox: Codable, Equatable {
         let inset = color == nil ? UIEdgeInsets(top: 8, left: 5, bottom: 0, right: 5) : Self.stickyInset
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = (alignment ?? .left).nsAlignment
-        let attrs: [NSAttributedString.Key: Any] = [
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: resolvedFont(),
             .foregroundColor: resolvedTextColor(paperColor: paperColor),
             .paragraphStyle: paragraph
         ]
+        if underline == true { attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         (text as NSString).draw(
             in: CGRect(x: x + inset.left, y: y + inset.top, width: max(1, width - inset.left - inset.right), height: max(1, height - inset.top)),
             withAttributes: attrs
@@ -101,6 +103,8 @@ final class PageTextView: UITextView {
     var fontFamily: String?
     var isBold = false
     var isItalic = false
+    var isUnderlined = false
+    private var appliedUnderline = false
     var boxAlignment: TextBoxAlignment = .left
 
     func applyStyle(paperColor: String?) {
@@ -108,6 +112,13 @@ final class PageTextView: UITextView {
         font = model.resolvedFont()
         textColor = model.resolvedTextColor(paperColor: paperColor)
         textAlignment = boxAlignment.nsAlignment
+        // Re-apply whenever underline is on: assigning `text` in configure(from:) drops the attribute again.
+        if appliedUnderline != isUnderlined || isUnderlined {
+            appliedUnderline = isUnderlined
+            let underline = isUnderlined ? NSUnderlineStyle.single.rawValue : 0
+            if textStorage.length > 0 { textStorage.addAttribute(.underlineStyle, value: underline, range: NSRange(location: 0, length: textStorage.length)) }
+            typingAttributes[.underlineStyle] = underline
+        }
         if let noteColor {
             backgroundColor = UIColor(hex: noteColor)
             textContainerInset = TextBox.stickyInset
@@ -131,6 +142,7 @@ final class PageTextView: UITextView {
         fontFamily = box.fontName
         isBold = box.bold == true
         isItalic = box.italic == true
+        isUnderlined = box.underline == true
         boxAlignment = box.alignment ?? .left
         applyStyle(paperColor: paperColor)
     }
@@ -148,7 +160,8 @@ final class PageTextView: UITextView {
             fontName: fontFamily,
             bold: isBold ? true : nil,
             italic: isItalic ? true : nil,
-            alignment: boxAlignment == .left ? nil : boxAlignment
+            alignment: boxAlignment == .left ? nil : boxAlignment,
+            underline: isUnderlined ? true : nil
         )
     }
 }
@@ -173,6 +186,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
 
     private var boldButton: UIButton?
     private var italicButton: UIButton?
+    private var underlineButton: UIButton?
     private var alignButton: UIButton?
     private var stickyColorButton: UIButton?
 
@@ -329,6 +343,12 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
         italicButton = iBtn
         menuStack.addArrangedSubview(iBtn)
 
+        let uBtn = iconButton("underline", "Unterstrichen") { [weak self] in
+            self?.mutateActive { $0.isUnderlined.toggle() }
+        }
+        underlineButton = uBtn
+        menuStack.addArrangedSubview(uBtn)
+
         let aBtn = iconButton("text.alignleft", "Ausrichtung") { [weak self] in
             self?.mutateActive { box in
                 let all = TextBoxAlignment.allCases
@@ -382,6 +402,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
         let inactive = UIColor(white: 0.24, alpha: 1)
         boldButton?.tintColor = box.isBold ? Self.accent : inactive
         italicButton?.tintColor = box.isItalic ? Self.accent : inactive
+        underlineButton?.tintColor = box.isUnderlined ? Self.accent : inactive
         alignButton?.setImage(UIImage(systemName: box.boxAlignment.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .regular)), for: .normal)
         stickyColorButton?.isHidden = box.noteColor == nil
     }

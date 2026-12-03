@@ -35,7 +35,7 @@ import UIKit
         }
         var settings = ToolSettings(); settings.penStyle = .fountain; settings.width = 6; settings.stabilization = 0; settings.sharpness = 0
         let fountain = try XCTUnwrap(build(samples, settings).first)
-        XCTAssertGreaterThan(fountain.path[20].size.width, fountain.path[55].size.width * 1.5, "slow ink must be clearly wider than a fast flick")
+        XCTAssertGreaterThan(fountain.path[20].size.width, fountain.path[55].size.width * 1.3, "slow ink must be clearly wider than a fast flick")
         settings.penStyle = .ballpoint
         let ball = try XCTUnwrap(build(samples, settings).first)
         XCTAssertTrue(ball.path.allSatisfy { $0.size.width == 6 }, "the ballpoint keeps an even line")

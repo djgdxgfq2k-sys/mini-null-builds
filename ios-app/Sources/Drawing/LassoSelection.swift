@@ -88,11 +88,13 @@ enum LassoSelection {
     static func rectangle(from a: CGPoint, to b: CGPoint) -> [CGPoint] {
         [a, CGPoint(x: b.x, y: a.y), b, CGPoint(x: a.x, y: b.y)]
     }
-    static func indices(in drawing: PKDrawing, polygon: [CGPoint], filter: LassoFilter = .all) -> IndexSet {
+    static func indices(in drawing: PKDrawing, polygon: [CGPoint], filter: LassoFilter = .all, rectangular: Bool = false) -> IndexSet {
         guard polygon.count > 2 else { return [] }
         let path = polygonPath(polygon), area = path.boundingBoxOfPath
         var result = IndexSet()
         for (index, stroke) in drawing.strokes.enumerated() where filter.includes(stroke) && stroke.renderBounds.intersects(area) {
+            // A rectangle that fully contains the stroke's box always selects it, however the ink was sampled.
+            if rectangular, area.insetBy(dx: -1, dy: -1).contains(stroke.renderBounds) { result.insert(index); continue }
             let points = samplePoints(stroke)
             guard !points.isEmpty else { continue }
             let inside = points.filter { path.contains($0, using: .winding) }.count
@@ -692,7 +694,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     }
     private func finishLoop(at p: CGPoint) {
         let poly = outline(to: p)
-        let foundStrokes = drawing.map { LassoSelection.indices(in: $0(), polygon: poly, filter: filter) } ?? []
+        let foundStrokes = drawing.map { LassoSelection.indices(in: $0(), polygon: poly, filter: filter, rectangular: rectangular) } ?? []
         let foundTexts = textsProvider.map { LassoSelection.textIndices(in: $0(), polygon: poly, filter: filter) } ?? []
         let foundImages = imagesProvider.map { LassoSelection.imageIndices(in: $0(), polygon: poly, filter: filter) } ?? []
         let foundShapes = shapesProvider.map { LassoSelection.shapeIndices(in: $0(), polygon: poly, filter: filter) } ?? []

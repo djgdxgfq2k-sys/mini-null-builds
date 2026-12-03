@@ -11,8 +11,11 @@ final class TapeInkTests: XCTestCase {
         let strip = try XCTUnwrap(strokes.first)
         XCTAssertEqual(strokes.count, 1)
         XCTAssertTrue(TapeInk.isTape(strip))
-        XCTAssertEqual(strip.path.first?.location.y ?? 0, 10, accuracy: 0.01)
-        XCTAssertEqual(strip.path.last?.location.x ?? 0, 110, accuracy: 0.01)
+        // The round caps would stick out half a width past the drag, so the strip ends are pulled in by that much.
+        let half = tapeSettings.tapeWidth / 2
+        XCTAssertEqual(strip.path.first?.location.x ?? 0, 10 + half, accuracy: 0.3)
+        XCTAssertEqual(strip.path.last?.location.x ?? 0, 110 - half, accuracy: 0.3)
+        XCTAssertEqual(strip.path.first?.size.width ?? 0, tapeSettings.tapeWidth, accuracy: 0.01)
         XCTAssertTrue(strip.path.allSatisfy { abs($0.location.y - (10 + ($0.location.x - 10) * 0.02)) < 0.05 }, "the strip is a straight line from start to end")
     }
 

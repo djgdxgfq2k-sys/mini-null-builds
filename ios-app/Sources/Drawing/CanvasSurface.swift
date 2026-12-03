@@ -43,11 +43,11 @@ struct ToolStrokeStyle: Equatable, Codable {
 }
 struct ToolSettings: Equatable, Codable {
     static let defaultToolStyles: [String: ToolStrokeStyle] = [
-        EditorTool.pen.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1, widthPresets: [1, 2, 4]),
-        EditorTool.pencil.rawValue: ToolStrokeStyle(color: "#000001", width: 1.5, widthPresets: [1, 2, 4]),
-        EditorTool.marker.rawValue: ToolStrokeStyle(color: "display-p3:#EFCB4A", width: 2, widthPresets: [1, 2, 4]),
-        EditorTool.shapes.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1.5, widthPresets: [1, 2, 4]),
-        EditorTool.geometry.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: 1.5, widthPresets: [1, 2, 4]),
+        EditorTool.pen.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
+        EditorTool.pencil.rawValue: ToolStrokeStyle(color: "#000001", width: PenWidthModel.pencilPresets[1], widthPresets: PenWidthModel.pencilPresets),
+        EditorTool.marker.rawValue: ToolStrokeStyle(color: "display-p3:#EFCB4A", width: PenWidthModel.markerPresets[1], widthPresets: PenWidthModel.markerPresets),
+        EditorTool.shapes.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
+        EditorTool.geometry.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
     ]
     static func styleKey(for tool: EditorTool) -> String? {
         switch tool {
@@ -70,8 +70,8 @@ struct ToolSettings: Equatable, Codable {
         }
     }
     var color = "display-p3:#69A7F8" { didSet { syncCurrentToolStyle() } }
-    var width: CGFloat = 1 { didSet { syncCurrentToolStyle() } }
-    var widthPresets: [CGFloat] = [1, 2, 4] { didSet { syncCurrentToolStyle() } }
+    var width: CGFloat = PenWidthModel.penPresets[1] { didSet { syncCurrentToolStyle() } }
+    var widthPresets: [CGFloat] = PenWidthModel.penPresets { didSet { syncCurrentToolStyle() } }
     var toolStyles: [String: ToolStrokeStyle] = ToolSettings.defaultToolStyles
     mutating func syncCurrentToolStyle() {
         guard let key = Self.styleKey(for: tool) else { return }
@@ -93,7 +93,7 @@ struct ToolSettings: Equatable, Codable {
     var toolbarTools: Set<EditorTool> = [.lasso, .pen, .eraser, .geometry, .laser]
     /// Toolbar buttons the user switched off: "text", "elements", "image", "sticky", "audio", "accessories".
     var hiddenToolbarItems: Set<String> = []
-    var stabilization = 0.22
+    var stabilization = PenWidthModel.defaultStabilization
     var highlighterStabilization = 1.0
     var reduceLatency = true
     var holdForShapes = true
@@ -115,7 +115,7 @@ struct ToolSettings: Equatable, Codable {
     var eraserDiameter: CGFloat { [8, 16, 64][min(2, max(0, eraserSize))] }
     var pressure = 0.5
     var sharpness = 0.5
-    var tipRoundness = 0.5
+    var tipRoundness = 0.66
     var reactToSpeed = false
     var barrelRoll = false
     var highlighterOnly = false
@@ -123,6 +123,8 @@ struct ToolSettings: Equatable, Codable {
     /// The highlighter slot is shared with tape: with `tape` set it lays opaque strips instead of ink.
     var tape = false
     var tapeColor = "#E9B949"
+    /// Width of newly laid tape strips in points (Goodnotes presets 3.5 / 6.9 / 10.4 mm).
+    var tapeWidth: CGFloat = PenWidthModel.tapePresets[1]
     var fillShapes = false
     var roundedShapes = false
     var selectHandwriting = true
@@ -520,8 +522,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 // Precision erases exactly the circle at its set size, whatever the pressure.
                 canvas.tool = settings.eraserStyle == .precision ? PKEraserTool(.fixedWidthBitmap, width: settings.eraserDiameter * scale) : PKEraserTool(.vector)
             case .lasso: canvas.tool = PKLassoTool()
-            case .marker: canvas.tool = PKInkingTool(.marker, color: UIColor(hex: settings.color).withAlphaComponent(0.35), width: max(12, settings.width * 6) * scale)
-            case .pencil: canvas.tool = PKInkingTool(.pencil, color: UIColor(hex: settings.color), width: settings.width * scale)
+            case .marker: canvas.tool = PKInkingTool(.marker, color: UIColor(hex: settings.color).withAlphaComponent(0.35), width: PenWidthModel.markerWidth(settings.width) * scale)
+            case .pencil: canvas.tool = PKInkingTool(.pencil, color: UIColor(hex: settings.color), width: PenWidthModel.pencilWidth(settings.width) * scale)
             default:
                 let ink: PKInkingTool.InkType = settings.penStyle == .fountain ? .fountainPen : .pen
                 canvas.tool = PKInkingTool(ink, color: UIColor(hex: settings.color), width: settings.width * scale)
@@ -547,7 +549,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             guard now.strokes.count > start.strokes.count else { return }
             let added = Array(now.strokes.dropFirst(start.strokes.count))
             if let first = added.first {
-                let base = settings.tool == .marker ? max(12, settings.width * 6) : settings.width
+                let base = settings.tool == .marker ? PenWidthModel.markerWidth(settings.width) : (settings.tool == .pencil ? PenWidthModel.pencilWidth(settings.width) : settings.width)
                 PencilKitZoom.learn(from: first, toolWidth: base * PencilKitZoom.widthFactor(renderScale: viewport?.renderScale ?? 1), renderScale: viewport?.renderScale ?? 1)
                 if PencilKitZoom.needsReapply { PencilKitZoom.needsReapply = false; applyTool() }
             }
@@ -632,7 +634,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 if canvas.drawing.strokes.count != start.strokes.count { canvas.drawing = start }
                 drawing = start
                 syncVisualLayers(for: start, view: viewport)
-                viewport?.addShape(editable, select: true)
+                // Goodnotes leaves a snapped shape unselected so writing continues at once.
+                viewport?.addShape(editable, select: false)
                 return
             }
             let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy(strokesMatch)
@@ -1334,7 +1337,8 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         imageOverlay.tapSelectEnabled = writable && (tool == .hand || tool == .elements)
         if !writable || tool == .lasso || previousTool != tool { imageOverlay.clearSelection() }
         shapeOverlay.isUserInteractionEnabled = writable
-        shapeOverlay.tapSelectEnabled = writable && (tool == .geometry || tool == .shapes || tool == .hand)
+        // Draw Shape keeps writing everywhere, even over earlier shapes; shapes are edited with Formen, Hand or Lasso.
+        shapeOverlay.tapSelectEnabled = writable && (tool == .geometry || tool == .hand)
         if !writable || tool == .lasso || (previousTool != tool && ![.geometry, .shapes, .hand].contains(tool)) { shapeOverlay.clearSelection() }
         let pdfInteractive = paperView.pdf != nil && (tool == .hand || settings.readOnly)
         pdfOverlay.isHidden = !pdfInteractive
@@ -1349,7 +1353,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         laser.shadowColor = UIColor.systemRed.cgColor; laser.shadowOpacity = tool == .laser ? 0.8 : 0; laser.shadowRadius = tool == .laser ? 4 : 0
         for box in boxes { box.isUserInteractionEnabled = tool == .text && writable }
         textChrome.isUserInteractionEnabled = tool == .text && writable
-        if tool != .text || !writable { endEditing(true); textChrome.activeBox = nil }
+        if tool != .text || !writable { endEditing(true); textChrome.activeBox = nil; StickyPlacement.armed = false }
     }
     @objc private func handleTwoFingerUndo(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
@@ -1381,8 +1385,9 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
             if textChrome.activeBox != nil {
                 endEditing(true)
                 textChrome.activeBox = nil
-                return
+                if !StickyPlacement.armed { return }
             }
+            if StickyPlacement.armed { StickyPlacement.armed = false; addStickyNote(at: p); return }
             let before = snapshotTexts()
             let boxWidth = max(120, min(240, document.bounds.width - p.x - 8))
             let x = min(max(8, p.x), max(8, document.bounds.width - boxWidth - 8))
@@ -1529,11 +1534,12 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         registerTextUndo(from: before, to: snapshotTexts())
     }
     /// Places a square sticky note in the middle of what is on screen and starts typing on it.
-    func addStickyNote(color: String = "#FFE36E") {
+    func addStickyNote(color: String = "#FFE36E", at anchor: CGPoint? = nil) {
         guard textWritable else { return }
         let before = snapshotTexts()
         var center = CGPoint(x: document.bounds.midX, y: document.bounds.midY)
-        if let window { center = document.convert(CGPoint(x: window.bounds.midX, y: window.bounds.midY), from: window) }
+        if let anchor { center = anchor }
+        else if let window { center = document.convert(CGPoint(x: window.bounds.midX, y: window.bounds.midY), from: window) }
         let side = min(200, document.bounds.width * 0.45)
         let x = min(max(0, center.x - side / 2), max(0, document.bounds.width - side))
         let y = min(max(0, center.y - side / 2), max(0, document.bounds.height - side))

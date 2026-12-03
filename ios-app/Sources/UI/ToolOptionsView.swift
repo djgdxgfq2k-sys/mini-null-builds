@@ -5,6 +5,8 @@ import SwiftUI
     @Binding var settings: ToolSettings
     var initiallyScrolled = false
     var openMath: (() -> Void)? = nil
+    /// Tape options only: removes every tape strip from the page.
+    var removeAllTapes: (() -> Void)? = nil
     @State private var writingAids = false
     @StateObject private var quickStyles = PenQuickStyleStore()
     @State private var penSettings = false
@@ -27,16 +29,19 @@ import SwiftUI
                 .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
             Text(title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
                 .background(LinearGradient(stops: [.init(color: Theme.popover, location: 0), .init(color: Theme.popover, location: 0.7), .init(color: Theme.popover.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
-        }.frame(width: Self.panelSize(for: tool).width, height: Self.panelSize(for: tool).height)
+        }.frame(width: bodySize.width, height: bodySize.height)
             .foregroundStyle(.white).background(Theme.popover).tint(Theme.accent).buttonStyle(.solidPlain)
             .presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)
             .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings) }
     }
+    private var isTape: Bool { tool == .marker && settings.tape }
+    private var bodySize: CGSize { isTape ? CGSize(width: 393, height: 430) : Self.panelSize(for: tool) }
     @ViewBuilder private var panelContent: some View {
         switch tool {
         case .pen: penPanel
         case .eraser: eraserPanel
-        case .marker: markerPanel
+        case .marker:
+            if isTape { TapeOptionsPanel(settings: $settings, removeAll: removeAllTapes) } else { markerPanel }
         case .pencil: pencilPanel
         case .shapes: shapePanel
         case .lasso: lassoPanel
@@ -146,6 +151,7 @@ import SwiftUI
         }.padding(.horizontal, 16).padding(.top, 8)
     }
     private var title: String {
+        if isTape { return "Klebeband" }
         switch tool { case .pen: return settings.penStyle.rawValue; case .eraser: return "Radierertyp"; case .shapes: return "Draw Shape"; case .lasso: return "Lasso-Werkzeug"; default: return tool.label }
     }
     private func option(_ title: String, asset: String, selectedAsset: String? = nil, catalog: Bundle? = OriginalAssets.toolbar, size: CGFloat = 24, original: Bool = false, height: CGFloat, selected: Bool, action: @escaping () -> Void) -> some View {

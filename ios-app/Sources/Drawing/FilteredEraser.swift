@@ -95,13 +95,16 @@ enum FilteredEraser {
         var changed = false
         var result: [PKStroke] = []
         result.reserveCapacity(drawing.strokes.count)
-        for stroke in drawing.strokes {
+        for (strokeIndex, stroke) in drawing.strokes.enumerated() {
             guard filters.includes(stroke), stroke.renderBounds.intersects(reach) else { result.append(stroke); continue }
             switch style {
             case .stroke:
                 if touches(stroke, path: path, radius: radius) { changed = true } else { result.append(stroke) }
             case .standard:
-                guard let pieces = cut(stroke, path: path, radius: radius) else { result.append(stroke); continue }
+                // Goodnotes' segment eraser removes the stretch of the stroke up to the next crossing line.
+                guard touches(stroke, path: path, radius: radius) else { result.append(stroke); continue }
+                let crossers = drawing.strokes.enumerated().filter { $0.offset != strokeIndex && $0.element.renderBounds.intersects(stroke.renderBounds) }.map { worldPolyline($0.element) }
+                guard let pieces = cut(stroke, path: path, radius: radius, crossers: crossers) else { result.append(stroke); continue }
                 changed = true; result.append(contentsOf: pieces)
             case .precision:
                 guard let masked = mask(stroke, path: path, radius: radius) else { result.append(stroke); continue }
@@ -183,9 +186,12 @@ enum FilteredEraser {
     }
 
     /// Remaining pieces of a stroke after cutting out the touched samples, or nil when untouched.
-    static func cut(_ stroke: PKStroke, path: [CGPoint], radius: CGFloat) -> [PKStroke]? {
-        let (points, hit) = samples(stroke, path: path, radius: radius)
+    static func cut(_ stroke: PKStroke, path: [CGPoint], radius: CGFloat, crossers: [[CGPoint]]? = nil) -> [PKStroke]? {
+        let sampled = samples(stroke, path: path, radius: radius)
+        let points = sampled.points
+        var hit = sampled.hit
         guard hit.contains(true) else { return nil }
+        if let crossers { hit = segmentExtent(hit: hit, points: points, stroke: stroke, crossers: crossers, radius: radius) }
         var pieces: [PKStroke] = []
         var run: [PKStrokePoint] = []
         func flush() {
@@ -217,5 +223,63 @@ enum FilteredEraser {
         let remaining = base.subtracting(localSweep, using: .winding)
         guard !remaining.isEmpty else { return .some(nil) }
         return .some(PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: UIBezierPath(cgPath: remaining), randomSeed: stroke.randomSeed))
+    }
+
+    // MARK: Segment extent (standard eraser)
+
+    /// The stroke as a page-space polyline, about 4 pt between points.
+    static func worldPolyline(_ stroke: PKStroke) -> [CGPoint] {
+        stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
+    }
+    private static func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+    static func segmentsCross(_ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint, _ p4: CGPoint) -> Bool {
+        let d1 = cross(p3, p4, p1), d2 = cross(p3, p4, p2), d3 = cross(p1, p2, p3), d4 = cross(p1, p2, p4)
+        // Half-open sign test: a crossing exactly on a vertex is counted for one of the two segments only.
+        return (d1 > 0) != (d2 > 0) && (d3 > 0) != (d4 > 0)
+    }
+    /// Sample indices `i` where the segment `i - 1 -> i` crosses another stroke or the stroke itself.
+    static func crossingIndices(of world: [CGPoint], crossers: [[CGPoint]]) -> Set<Int> {
+        var result = Set<Int>()
+        guard world.count > 1 else { return result }
+        for other in crossers where other.count > 1 {
+            let box = other.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            for i in 1 ..< world.count {
+                let a = world[i - 1], b = world[i]
+                if max(a.x, b.x) < box.minX || min(a.x, b.x) > box.maxX || max(a.y, b.y) < box.minY || min(a.y, b.y) > box.maxY { continue }
+                for k in 1 ..< other.count where segmentsCross(a, b, other[k - 1], other[k]) { result.insert(i); break }
+            }
+        }
+        // Self crossings: segments more than about 18 pt of path apart (12 samples of 1.5 pt).
+        let gap = 12
+        if world.count > gap + 1 {
+            for i in 1 ..< world.count {
+                for k in stride(from: i + gap, to: world.count, by: 1) where segmentsCross(world[i - 1], world[i], world[k - 1], world[k]) {
+                    result.insert(i); result.insert(k)
+                }
+            }
+        }
+        return result
+    }
+    /// Grows each touched run to the neighbouring crossings. Without a crossing it grows by a limited reach on each
+    /// side (about 80-110 pt in total for a pen line, like Goodnotes), so a lone line is never wiped completely.
+    static func segmentExtent(hit: [Bool], points: [PKStrokePoint], stroke: PKStroke, crossers: [[CGPoint]], radius: CGFloat) -> [Bool] {
+        let world = points.map { $0.location.applying(stroke.transform) }
+        let boundaries = crossingIndices(of: world, crossers: crossers)
+        let widest = points.map { max($0.size.width, $0.size.height) }.max() ?? 1
+        let reach = max(8, Int((28 + 2 * widest + radius) / 1.5))
+        var erased = hit
+        var i = 0
+        while i < hit.count {
+            guard hit[i] else { i += 1; continue }
+            var j = i
+            while j + 1 < hit.count && hit[j + 1] { j += 1 }
+            var left = i, steps = 0
+            while left > 0 && !boundaries.contains(left) && steps < reach { left -= 1; steps += 1 }
+            var right = j; steps = 0
+            while right + 1 < hit.count && !boundaries.contains(right + 1) && steps < reach { right += 1; steps += 1 }
+            for k in left ... right { erased[k] = true }
+            i = right + 1
+        }
+        return erased
     }
 }

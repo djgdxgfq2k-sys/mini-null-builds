@@ -57,6 +57,8 @@ import UIKit
     private var lastSize = CGSize.zero
     private var fitted = false
     private var fittedZoomScale: CGFloat = 1
+    /// True once the user zoomed away from the fitted width; the fit then stops following size changes.
+    private var userZoomed = false
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
     private let pullIndicator = UILabel()
@@ -192,6 +194,7 @@ import UIKit
         twoFingerUndo?.isEnabled = !settings.readOnly
         threeFingerRedo?.isEnabled = !settings.readOnly
         if layoutChanged { layoutPages() }
+        if !fitted { setNeedsLayout() }
         let index = min(max(selected, 0), max(0, pages.count - 1))
         let requestedID = pages.indices.contains(index) ? pages[index].id : nil
         let jump = requestedID != selectedID
@@ -249,11 +252,19 @@ import UIKit
         lastSize = bounds.size
         changingLayout = true
         let initiallyFitted = fitted
-        let fit = max(0.1, min(4, min((bounds.width - 48) / first.size.width, (bounds.height - 80) / first.size.height)))
+        // Open fitted to the page width (Goodnotes). The fit follows later size changes (the first layout can
+        // be smaller than the final one) until the user zooms by hand; it depends on the width only, so
+        // toolbars appearing or the keyboard never make the page jump.
+        let contentWidth = currentSettings.horizontalPaging ? first.size.width : (pages.map { $0.size.width }.max() ?? first.size.width)
+        let fit = DefaultZoom.fitWidth(boundsWidth: bounds.width, contentWidth: contentWidth)
+        let followFit = !initiallyFitted || !userZoomed
+        let fitChanged = !DefaultZoom.isAtFit(fittedZoomScale, fit: fit, tolerance: 0.001)
         fittedZoomScale = fit
-        if !fitted { scroll.zoomScale = fit }
+        scroll.minimumZoomScale = DefaultZoom.minimumZoom(fit: fit)
+        if followFit, !DefaultZoom.isAtFit(scroll.zoomScale, fit: fit, tolerance: 0.001) { scroll.zoomScale = fit }
+        else if scroll.zoomScale < scroll.minimumZoomScale { scroll.zoomScale = scroll.minimumZoomScale }
         fitted = true; centerContent(); applyRenderZoom()
-        if !initiallyFitted, let selectedID { scrollToPage(selectedID) }
+        if !initiallyFitted || (followFit && fitChanged), let selectedID { scrollToPage(selectedID) }
         changingLayout = false
         updateVisiblePage()
     }
@@ -430,7 +441,10 @@ import UIKit
     func flush() { for entry in entries.values { entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); updateVisiblePage() }
-    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { applyRenderZoom() }
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        userZoomed = !DefaultZoom.isAtFit(scale, fit: fittedZoomScale)
+        applyRenderZoom()
+    }
     private func applyRenderZoom() {
         let visible = stack.convert(scroll.bounds, from: scroll)
         for entry in entries.values where !entry.coordinator.usingTool {

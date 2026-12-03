@@ -28,7 +28,11 @@ struct RecognizedShape {
 }
 
 enum ShapeRecognition {
+    /// Recognises a line, curve, ellipse or polygon and tidies it (axis snap, circle, straight rectangle).
     static func recognize(_ input: [CGPoint]) -> RecognizedShape? {
+        recognizeRaw(input).map(ShapeCleanup.regularized)
+    }
+    static func recognizeRaw(_ input: [CGPoint]) -> RecognizedShape? {
         let valid = input.filter { $0.x.isFinite && $0.y.isFinite }
         let step = max(1, Int(ceil(Double(valid.count) / 512)))
         var points = stride(from: 0, to: valid.count, by: step).map { valid[$0] }
@@ -61,7 +65,8 @@ enum ShapeRecognition {
                 let x = (p.x - bounds.midX) / (bounds.width / 2), y = (p.y - bounds.midY) / (bounds.height / 2)
                 return sum + abs(hypot(x, y) - 1)
             } / CGFloat(points.count)
-            if radialError < 0.13 { return RecognizedShape(points: GeometricShape.ellipse.points(from: bounds.origin, to: CGPoint(x: bounds.maxX, y: bounds.maxY), samples: []), closed: true) }
+            // A square's perimeter averages 0.148 away from its inscribed ellipse, so stay clearly below that.
+            if radialError < 0.1 { return RecognizedShape(points: GeometricShape.ellipse.points(from: bounds.origin, to: CGPoint(x: bounds.maxX, y: bounds.maxY), samples: []), closed: true) }
         }
         var loop = points; if loop.last != first { loop.append(first) }
         var vertices = simplify(loop, tolerance: max(3, diagonal * 0.045))

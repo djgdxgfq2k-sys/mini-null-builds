@@ -288,7 +288,8 @@ enum NotebookArchive {
         return titles
     }
 
-    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL) throws -> Int {
+    /// `includeBackground: false` leaves out the paper colour and template; `includeAnnotations: false` leaves out ink, images, shapes and text (imported PDF pages stay).
+    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true) throws -> Int {
         guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
         var inks: [String: OriginalInk] = [:]
@@ -299,6 +300,7 @@ enum NotebookArchive {
         var pdfCache: [String: PDFDocument] = [:]
         var skippedUnsupported = 0
         for page in item.pages {
+            if !includeAnnotations { break }
             let rawInk = (try? originalInk(page: page, directory: directory)) ?? OriginalInk()
             let mask = ErasedOriginalDisk.load(directory, page.id)
             skippedUnsupported += rawInk.unsupported
@@ -314,7 +316,7 @@ enum NotebookArchive {
                 let bounds = CGRect(origin: .zero, size: page.nativeSize)
                 context.beginPage(withBounds: CGRect(origin: .zero, size: page.size), pageInfo: [:])
                 let c = context.cgContext; c.saveGState(); page.applyRotation(to: c)
-                UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds)
+                if includeBackground { UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds) }
                 if let name = page.pdf {
                     let doc = pdfCache[name] ?? PDFDocument(url: directory.appendingPathComponent(name))
                     if let doc { pdfCache[name] = doc }
@@ -327,7 +329,7 @@ enum NotebookArchive {
                         }
                         c.restoreGState()
                     }
-                } else { PaperView.paint(c, bounds: bounds, paper: page.paper) }
+                } else if includeBackground { PaperView.paint(c, bounds: bounds, paper: page.paper) }
                 inks[page.id]?.draw(in: c)
                 if let imgs = pageImages[page.id] { PageImageDisk.draw(imgs, directory: directory, in: c) }
                 if let drawing = drawings[page.id], !drawing.strokes.isEmpty {
