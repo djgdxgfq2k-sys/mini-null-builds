@@ -62,7 +62,8 @@ import PDFKit
             .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID) }
             .onChange(of: item?.pages.count) { _, count in pageIndex = min(pageIndex, max(0, (count ?? 1) - 1)) }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searchResults = [] }
-            .onDisappear { searchTask?.cancel(); commands.flush() }
+            .onAppear { OrphanSweep.editorAppeared() }
+            .onDisappear { searchTask?.cancel(); commands.flush(); OrphanSweep.editorDisappeared() }
     }
     private var mainBody: some View {
         editorContent
@@ -202,7 +203,7 @@ import PDFKit
             if store.openRecorder { store.openRecorder = false; DispatchQueue.main.async { panel = .audio } }
             // Errors can arrive while SwiftUI tears the editor down; publish them on the next run loop turn.
             commands.reportError = { message in DispatchQueue.main.async { store.error = message } }
-            commands.didFinishErasing = { if settings.eraserAutoDeselect && settings.tool == .eraser { settings.tool = pencilHistory.lastNonEraser } }
+            commands.didFinishErasing = { if let next = EraserAutoDeselect.next(autoDeselect: settings.eraserAutoDeselect, current: settings.tool, history: pencilHistory) { settings.tool = next } }
             commands.onNavigateToPDFPage = { pdfPageIdx in
                 guard let currentPDF = page?.pdf, let pages = item?.pages,
                       let targetIdx = pages.firstIndex(where: { $0.pdf == currentPDF && $0.pdfPage == pdfPageIdx }) else { return }
@@ -375,7 +376,7 @@ import PDFKit
                     Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.5) }.accessibilityLabel("Wiederholen")
                 }.foregroundStyle(.white).frame(width: 89, height: 45).floatingPill().padding(.leading, 7.5)
                 if settings.tool == .text && !settings.readOnly {
-                    ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() }.frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
+                    ViewThatFits(in: .horizontal) { TextFormatBar(); ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() } }.frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
                         .position(x: max(geometry.size.width / 2, 265), y: 22.5)
                         .transition(.opacity)
                 }

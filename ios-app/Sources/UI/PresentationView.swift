@@ -14,7 +14,10 @@ import SwiftUI
         ZStack {
             Color.black.ignoresSafeArea()
             if pages.indices.contains(index) {
-                NotebookPreview(page: pages[index], directory: directory, width: 1000).padding(12)
+                GeometryReader { geometry in
+                    NotebookPreview(page: pages[index], directory: directory, width: min(1600, max(600, geometry.size.width - 24)), sharedCache: false).padding(12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
             HStack(spacing: 0) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { move(-1) }

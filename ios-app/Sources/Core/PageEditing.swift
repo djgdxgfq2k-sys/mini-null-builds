@@ -238,13 +238,41 @@ import UIKit
         return index
     }
 
-    /// Permanently empties a notebook's deleted-pages history and removes newly unreferenced assets on disk.
+    /// Permanently empties a notebook's deleted-pages history and removes the files only those pages used.
+    /// Everything else (live pages' images and PDFs that an undo may still need) is left to the guarded launch sweep.
     @discardableResult static func purgeDeletedPages(bookID: String, store: LibraryStore) throws -> Int {
         guard var item = store.item(bookID) else { throw NotebookError.invalid("Notizbuch nicht gefunden.") }
+        let purged = item.deletedPages ?? []
         item.deletedPages = nil
         item.modified = Date()
         try commit(item, store: store)
-        return pruneOrphanedFiles(for: item, in: store.directory(bookID))
+        return removeFilesExclusive(to: purged, keeping: item, in: store.directory(bookID))
+    }
+
+    /// Deletes sidecars, images and PDFs of `purged` pages unless a page still in `item` references them.
+    nonisolated static func removeFilesExclusive(to purged: [NotebookPage], keeping item: LibraryItem, in directory: URL) -> Int {
+        let fm = FileManager.default
+        var keep = Set<String>()
+        var liveImagesReadable = true
+        for page in item.pages {
+            for suffix in managedSidecarSuffixes { keep.insert(page.id + suffix) }
+            if let pdf = page.pdf { keep.insert(pdf) }
+            do { for image in try PageImageDisk.load(directory, page.id) { keep.insert(image.file) } } catch { liveImagesReadable = false }
+        }
+        var candidates = Set<String>()
+        for page in purged {
+            for suffix in managedSidecarSuffixes { candidates.insert(page.id + suffix) }
+            if let pdf = page.pdf { candidates.insert(pdf) }
+            if liveImagesReadable, let images = try? PageImageDisk.load(directory, page.id) { for image in images { candidates.insert(image.file) } }
+        }
+        var removed = 0
+        for name in candidates.subtracting(keep) {
+            // Only plain file names inside the notebook directory, never a path.
+            guard !name.contains("/"), name != NotebookCover.fileName, name != "library.json" else { continue }
+            let url = directory.appendingPathComponent(name)
+            if fm.fileExists(atPath: url.path), (try? fm.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 
     /// Lists managed asset files inside `directory` that are not referenced by any active or restorable deleted page of `item`.
@@ -307,5 +335,95 @@ import UIKit
             }
         }
         return removed
+    }
+}
+
+/// Conservative, once-per-launch cleanup of unreferenced asset files.
+/// Guards: runs once per process on one coordinator, never while any editor exists, only files that the
+/// persisted library index does not reference and that are older than the grace period, moved to a recoverable trash.
+@MainActor enum OrphanSweep {
+    nonisolated static let gracePeriod: TimeInterval = 24 * 3600
+    nonisolated static let trashRetention: TimeInterval = 30 * 24 * 3600
+    nonisolated static let trashFolderName = ".orphan-trash"
+
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return !stopped }
+        func stop() { lock.lock(); stopped = true; lock.unlock() }
+    }
+
+    private(set) static var didRun = false
+    private(set) static var liveEditors = 0
+    private static var gate: Gate?
+
+    static func editorAppeared() { liveEditors += 1; gate?.stop() }
+    static func editorDisappeared() { liveEditors = max(0, liveEditors - 1) }
+
+    /// Whether a sweep may start now. Pure, so tests can pin it.
+    static func mayRun(didRun: Bool, openDocuments: Int, liveEditors: Int, activeDocument: Bool) -> Bool {
+        !didRun && openDocuments == 0 && liveEditors == 0 && !activeDocument
+    }
+
+    /// Called from every scene's onAppear; only the first call per process can do anything.
+    static func runOnce(store: LibraryStore) {
+        let allowed = mayRun(didRun: didRun, openDocuments: store.opened.count, liveEditors: liveEditors, activeDocument: store.active != nil)
+        guard !didRun else { return }
+        didRun = true
+        guard allowed else { return }
+        let g = Gate(); gate = g
+        let root = store.root
+        Task.detached(priority: .utility) {
+            _ = sweep(root: root, now: Date(), grace: gracePeriod, shouldContinue: { g.isOpen })
+        }
+    }
+
+    /// Sweeps every notebook of the persisted index in `root`. Fails closed (returns 0) if the index is unreadable.
+    @discardableResult nonisolated static func sweep(root: URL, now: Date, grace: TimeInterval, shouldContinue: () -> Bool) -> Int {
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("library.json")),
+              let items = try? JSONDecoder().decode([LibraryItem].self, from: data) else { return 0 }
+        let trashRoot = root.appendingPathComponent(trashFolderName, isDirectory: true)
+        var moved = 0
+        for item in items where !item.folder {
+            guard shouldContinue() else { return moved }
+            moved += sweep(item: item, directory: root.appendingPathComponent(item.id, isDirectory: true), trashRoot: trashRoot, now: now, grace: grace, shouldContinue: shouldContinue)
+        }
+        purgeExpiredTrash(trashRoot: trashRoot, now: now)
+        return moved
+    }
+
+    /// Moves orphans of one notebook older than `grace` into `trashRoot/<book id>/`.
+    nonisolated static func sweep(item: LibraryItem, directory: URL, trashRoot: URL, now: Date, grace: TimeInterval, shouldContinue: () -> Bool) -> Int {
+        let fm = FileManager.default
+        let target = trashRoot.appendingPathComponent(item.id, isDirectory: true)
+        var moved = 0
+        for file in PageEditing.orphanedFiles(for: item, in: directory) {
+            guard shouldContinue() else { break }
+            guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(modified) >= grace else { continue }
+            do {
+                try fm.createDirectory(at: target, withIntermediateDirectories: true)
+                var destination = target.appendingPathComponent(file.lastPathComponent)
+                if fm.fileExists(atPath: destination.path) { destination = target.appendingPathComponent(UUID().uuidString + "-" + file.lastPathComponent) }
+                try fm.moveItem(at: file, to: destination)
+                // The trash age counts from the move, not from the original edit.
+                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: destination.path)
+                moved += 1
+            } catch { continue }
+        }
+        return moved
+    }
+
+    nonisolated static func purgeExpiredTrash(trashRoot: URL, now: Date) {
+        let fm = FileManager.default
+        guard let books = try? fm.contentsOfDirectory(at: trashRoot, includingPropertiesForKeys: nil) else { return }
+        for book in books {
+            for file in (try? fm.contentsOfDirectory(at: book, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+                if let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, now.timeIntervalSince(date) > trashRetention {
+                    try? fm.removeItem(at: file)
+                }
+            }
+            if ((try? fm.contentsOfDirectory(atPath: book.path)) ?? []).isEmpty { try? fm.removeItem(at: book) }
+        }
     }
 }

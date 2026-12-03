@@ -677,12 +677,12 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
                     beginTransform(.rotate(center: CGPoint(x: box.midX, y: box.midY), startAngle: atan2(p.y - box.midY, p.x - box.midX), current: 0))
                     return
                 }
-                if cornerPoints(for: box).contains(where: { hypot($0.x - p.x, $0.y - p.y) <= hitRadius || hypot($0.x - down.x, $0.y - down.y) <= hitRadius }) {
+                if cornerPoints(for: box).contains(where: { hypot($0.x - down.x, $0.y - down.y) <= hitRadius }) {
                     let center = CGPoint(x: box.midX, y: box.midY)
                     beginTransform(.scale(center: center, startDistance: max(10, hypot(p.x - center.x, p.y - center.y)), current: 1))
                     return
                 }
-                if selectionContains(p) || selectionContains(down) {
+                if selectionContains(down) {
                     beginTransform(.move(origin: p))
                     return
                 }

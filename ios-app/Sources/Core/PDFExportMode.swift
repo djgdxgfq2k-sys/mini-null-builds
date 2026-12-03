@@ -36,12 +36,17 @@ enum PDFExportSupport {
         CGRect(x: rect.minX, y: pageHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
+    /// A single-point path (dot on an i, full stop) can have no interpolated points; keep its one point then.
+    static func strokeLocations(interpolated: [CGPoint], first: CGPoint?) -> [CGPoint] {
+        if !interpolated.isEmpty { return interpolated }
+        return first.map { [$0] } ?? []
+    }
+
     static func inkSpecs(for drawing: PKDrawing, pageHeight: CGFloat) -> [InkAnnotationSpec] {
         var specs: [InkAnnotationSpec] = []
         for stroke in drawing.strokes {
-            var pts = stroke.path.interpolatedPoints(by: .distance(3)).map { $0.location.applying(stroke.transform) }
-            // A single-point path (dot on an i, full stop) has no interpolated points; keep its one point.
-            if pts.isEmpty, let first = stroke.path.first { pts = [first.location.applying(stroke.transform)] }
+            let pts0 = strokeLocations(interpolated: stroke.path.interpolatedPoints(by: .distance(3)).map(\.location), first: stroke.path.first?.location)
+            var pts = pts0.map { $0.applying(stroke.transform) }
             guard pts.count > 0 else { continue }
             pts = pts.filter { $0.x.isFinite && $0.y.isFinite }
             guard pts.count > 0 else { continue }

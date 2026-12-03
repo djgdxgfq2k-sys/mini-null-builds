@@ -47,6 +47,10 @@ import UIKit
         history.record(from: .pen, to: .marker)
         history.record(from: .marker, to: .eraser)
         XCTAssertEqual(history.lastNonEraser, .marker)
+        XCTAssertEqual(EraserAutoDeselect.next(autoDeselect: true, current: .eraser, history: history), .marker)
+        XCTAssertNil(EraserAutoDeselect.next(autoDeselect: false, current: .eraser, history: history))
+        XCTAssertNil(EraserAutoDeselect.next(autoDeselect: true, current: .pen, history: history))
+        XCTAssertEqual(EraserAutoDeselect.next(autoDeselect: true, current: .eraser, history: PencilToolHistory()), .pen)
     }
     func testSizeStepsClampBetweenTenAndSeventyTwo() {
         var b = box()

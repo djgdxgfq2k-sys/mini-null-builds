@@ -19,6 +19,13 @@ struct PencilToolHistory {
     }
 }
 
+enum EraserAutoDeselect {
+    /// The tool to switch to after an erase gesture, or nil when the current tool should stay.
+    static func next(autoDeselect: Bool, current: EditorTool, history: PencilToolHistory) -> EditorTool? {
+        autoDeselect && current == .eraser ? history.lastNonEraser : nil
+    }
+}
+
 /// One interaction for the editor, including when a native eraser or lasso is active.
 /// The transparent view never takes canvas touches away from the input surface.
 @MainActor struct PencilGestureView: UIViewRepresentable {

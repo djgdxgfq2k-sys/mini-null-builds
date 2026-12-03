@@ -13,6 +13,8 @@ enum NotebookThumbnail {
         var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     }
     private static let memory: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 400; c.totalCostLimit = 64 * 1024 * 1024; return c }()
+    /// Presentation renders are large; they live in this tiny cache so they cannot evict library thumbnails or fill the disk cache.
+    private static let largeMemory: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 3; return c }()
     private static let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
     private static let pdfLock = NSLock()
     private static let folder: URL = {
@@ -36,13 +38,19 @@ enum NotebookThumbnail {
 
     static func cached(_ key: String) -> UIImage? { memory.object(forKey: key as NSString) }
 
-    static func image(page: NotebookPage, directory: URL, width: CGFloat = 160) async -> UIImage? {
+    static func image(page: NotebookPage, directory: URL, width: CGFloat = 160, shared: Bool = true) async -> UIImage? {
         let cancellation = Cancellation()
         return await withTaskCancellationHandler(operation: {
             await withCheckedContinuation { (continuation: CheckedContinuation<UIImage?, Never>) in
                 queue.addOperation {
                     guard !cancellation.isCancelled else { continuation.resume(returning: nil); return }
                     let key = key(page: page, directory: directory, width: width)
+                    if !shared {
+                        if let hit = largeMemory.object(forKey: key as NSString) { continuation.resume(returning: hit); return }
+                        let image = try? render(page: page, directory: directory, width: width)
+                        if let image { largeMemory.setObject(image, forKey: key as NSString) }
+                        continuation.resume(returning: image); return
+                    }
                     if let hit = memory.object(forKey: key as NSString) { continuation.resume(returning: hit); return }
                     let file = folder.appendingPathComponent(key + ".jpg")
                     if let data = try? Data(contentsOf: file), let stored = UIImage(data: data, scale: 2) {
@@ -105,6 +113,8 @@ enum NotebookThumbnail {
     var revision = 0
     /// Render width in points; presentation mode asks for much more than the 160 pt used by thumbnails.
     var width: CGFloat = 160
+    /// False keeps large renders (presentation) out of the shared thumbnail caches.
+    var sharedCache = true
     private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
     var body: some View {
@@ -115,7 +125,7 @@ enum NotebookThumbnail {
             .overlay { RoundedRectangle(cornerRadius: 3).stroke(.gray.opacity(0.5), lineWidth: 1) }
             .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {
                 if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { image = art }; return }
-                let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width)
+                let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width, shared: sharedCache)
                 if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { image = rendered } }
             }
     }

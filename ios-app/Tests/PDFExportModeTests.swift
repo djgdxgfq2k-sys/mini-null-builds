@@ -25,6 +25,13 @@ import PDFKit
         let big = PDFExportSupport.inkSpecs(for: PKDrawing(strokes: [scaled]), pageHeight: 600)[0].lineWidth
         XCTAssertEqual(big, base * 2, accuracy: 0.01)
     }
+    func testSinglePointFallbackKeepsFirstPointWhenInterpolationIsEmpty() {
+        XCTAssertEqual(PDFExportSupport.strokeLocations(interpolated: [], first: CGPoint(x: 5, y: 6)), [CGPoint(x: 5, y: 6)])
+        XCTAssertEqual(PDFExportSupport.strokeLocations(interpolated: [CGPoint(x: 1, y: 1), CGPoint(x: 2, y: 2)], first: CGPoint(x: 9, y: 9)).count, 2)
+        XCTAssertTrue(PDFExportSupport.strokeLocations(interpolated: [], first: nil).isEmpty)
+        let spec = InkAnnotationSpec(bounds: CGRect(x: 0, y: 0, width: 10, height: 10), points: [CGPoint(x: 5, y: 5)], color: .black, lineWidth: 3)
+        XCTAssertTrue(PDFExportSupport.annotation(from: spec).shouldPrint)
+    }
     func testPresentationIndexClamps() {
         XCTAssertEqual(PDFExportSupport.presentationIndex(current: 0, delta: -1, count: 3), 0)
         XCTAssertEqual(PDFExportSupport.presentationIndex(current: 2, delta: 1, count: 3), 2)
@@ -48,6 +55,7 @@ import PDFKit
         XCTAssertTrue(e.annotations.contains { $0.type == "Ink" })
         let inks = e.annotations.filter { $0.type == "Ink" }
         XCTAssertTrue(inks.allSatisfy { $0.shouldPrint })
+        XCTAssertEqual(inks[0].border?.lineWidth ?? 0, 6, accuracy: 0.5)
         XCTAssertTrue(inks.contains { $0.bounds.insetBy(dx: -2, dy: -2).contains(CGPoint(x: 40, y: 540)) && $0.bounds.insetBy(dx: -2, dy: -2).contains(CGPoint(x: 120, y: 540)) })
         XCTAssertFalse(f.annotations.contains { $0.type == "Ink" })
         XCTAssertTrue((e.string ?? "").contains("Durchsuchbar"))

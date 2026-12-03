@@ -108,12 +108,12 @@ import PhotosUI
             }
             .confirmationDialog("Auswahl endgültig löschen?", isPresented: $confirmingDeleteSelected, titleVisibility: .visible) {
                 Button("Endgültig löschen", role: .destructive) {
-                    for id in selectedIDs { store.deletePermanently(id) }
+                    for id in visibleSelectedIDs { store.deletePermanently(id) }
                     selectedIDs.removeAll(); selecting = false
                 }
                 Button("Abbrechen", role: .cancel) {}
             } message: {
-                Text("\(selectedIDs.count) ausgewählte Elemente werden dauerhaft vom Gerät gelöscht.")
+                Text("\(visibleSelectedIDs.count) ausgewählte Elemente werden dauerhaft vom Gerät gelöscht.")
             }
     }
     private var libraryBody: some View {
@@ -331,18 +331,18 @@ import PhotosUI
     private var selectionToolbar: some View {
         HStack(spacing: 16) {
             Button("Abbrechen") { selecting = false; selectedIDs.removeAll() }
-            Text("\(selectedIDs.count) ausgewählt").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+            Text("\(visibleSelectedIDs.count) ausgewählt").font(.system(size: 13)).foregroundStyle(Theme.secondary)
             Spacer()
             Button("Alle auswählen") { selectedIDs = Set(visible.map(\.id)) }
             if trash {
-                Button { for id in selectedIDs { store.restore(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "arrow.uturn.backward") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl wiederherstellen")
-                Button(role: .destructive) { confirmingDeleteSelected = true } label: { Image(systemName: "trash.slash").foregroundStyle(.red) }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl endgültig löschen")
+                Button { for id in visibleSelectedIDs { store.restore(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "arrow.uturn.backward") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl wiederherstellen")
+                Button(role: .destructive) { confirmingDeleteSelected = true } label: { Image(systemName: "trash.slash").foregroundStyle(.red) }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl endgültig löschen")
             } else {
                 Button {
-                    let selected = store.items.filter { selectedIDs.contains($0.id) }
+                    let selected = store.items.filter { visibleSelectedIDs.contains($0.id) }
                     let favorite = !selected.allSatisfy(\.favorite)
                     for var item in selected { item.favorite = favorite; store.update(item, deferred: true) }
-                } label: { Image(systemName: "star") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
+                } label: { Image(systemName: "star") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
                 Button {
                     let ids = selectedNotebookIDs
                     guard !ids.isEmpty else { return }
@@ -354,12 +354,12 @@ import PhotosUI
                 Button {
                     editItem = nil
                     editing = .batchMove
-                } label: { Image(systemName: "folder") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl bewegen")
+                } label: { Image(systemName: "folder") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl bewegen")
                 Button {
-                    let ids = visible.map(\.id).filter { selectedIDs.contains($0) }
+                    let ids = visible.map(\.id).filter { visibleSelectedIDs.contains($0) }
                     exportRequest = ExportRequest(bookIDs: ids)
-                } label: { Image(systemName: "square.and.arrow.up") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl exportieren")
-                Button { for id in selectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
+                } label: { Image(systemName: "square.and.arrow.up") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl exportieren")
+                Button { for id in visibleSelectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
             }
         }.font(.system(size: 15)).foregroundStyle(Theme.accent)
     }
