@@ -85,6 +85,21 @@ enum LassoSelection {
         path.move(to: first); path.addLines(between: points); path.closeSubpath()
         return path
     }
+    /// Writes `image` as a PNG file into a fresh temporary folder so the share sheet offers a real file name.
+    static func writePNG(_ image: UIImage, name: String = "Auswahl.png") -> URL? {
+        guard let data = image.pngData() else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lasso-share-" + UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch { return nil }
+    }
+    /// Where the touch went down: the recognised pan location minus the distance it travelled before it began.
+    static func touchDown(location: CGPoint, translation: CGPoint) -> CGPoint {
+        CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+    }
     static func rectangle(from a: CGPoint, to b: CGPoint) -> [CGPoint] {
         [a, CGPoint(x: b.x, y: a.y), b, CGPoint(x: a.x, y: b.y)]
     }
@@ -233,6 +248,8 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     var onInteraction: ((Bool) -> Void)?
     var rectangular = false
     var filter = LassoFilter()
+    /// Folder of the notebook; needed to render selected images for "Teilen" and "Als Bild kopieren".
+    var assetDirectory: URL?
 
     private(set) var selection = IndexSet()
     private(set) var selectedTexts = IndexSet()
@@ -359,6 +376,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         menu.addArrangedSubview(button("scissors", "Ausschneiden") { [weak self] in self?.cut() })
         menu.addArrangedSubview(button("doc.on.doc", "Kopieren") { [weak self] in self?.copySelection() })
         menu.addArrangedSubview(button("plus.square.on.square", "Duplizieren") { [weak self] in self?.duplicate() })
+        menu.addArrangedSubview(button("square.and.arrow.up", "Teilen") { [weak self] in self?.shareSelection() })
         menu.addArrangedSubview(button("trash", "Löschen", tint: UIColor(red: 0.89, green: 0.27, blue: 0.27, alpha: 1)) { [weak self] in self?.delete() })
         let more = button("ellipsis.circle", "Mehr") {}
         more.menu = UIMenu(children: [
@@ -647,11 +665,13 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         case .began:
             hidePastePill(animated: false)
             onInteraction?(true)
+            // A pan only begins after the finger has moved a few points; the loop must start where it touched down.
+            let down = LassoSelection.touchDown(location: p, translation: recognizer.translation(in: self))
             let hitRadius = max(20 / screenScale, 12)
             let box = selectionBounds()
             if hasSelection, !box.isNull {
                 let rotCenter = rotateHandleCenter(for: box)
-                if hypot(rotCenter.x - p.x, rotCenter.y - p.y) <= hitRadius {
+                if hypot(rotCenter.x - p.x, rotCenter.y - p.y) <= hitRadius || hypot(rotCenter.x - down.x, rotCenter.y - down.y) <= hitRadius {
                     beginTransform(.rotate(center: CGPoint(x: box.midX, y: box.midY), startAngle: atan2(p.y - box.midY, p.x - box.midX), current: 0))
                     return
                 }
@@ -666,7 +686,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
                 }
             }
             if hasSelection { clearSelection(animated: false) }
-            start = p; points = [p]; loop.removeAllAnimations(); loop.opacity = 1; updateLoop(to: p)
+            start = down; points = [down, p]; loop.removeAllAnimations(); loop.opacity = 1; updateLoop(to: p)
         case .changed:
             switch mode {
             case .none: points.append(p); updateLoop(to: p)
@@ -934,13 +954,17 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         }
         hideMenu()
     }
-    private func copyAsImage() {
+    /// Renders everything that is selected (images, shapes, ink, text) into one transparent image.
+    private func renderSelectionImage() -> UIImage? {
         let rect = rawSelectionBounds()
-        guard hasSelection, !rect.isNull, rect.width > 0, rect.height > 0 else { return }
+        guard hasSelection, !rect.isNull, rect.width > 0, rect.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = false
-        let img = UIGraphicsImageRenderer(size: rect.size, format: format).image { ctx in
+        return UIGraphicsImageRenderer(size: rect.size, format: format).image { ctx in
             let c = ctx.cgContext
             c.translateBy(x: -rect.minX, y: -rect.minY)
+            if let images = imagesProvider?(), !selectedImages.isEmpty, let directory = assetDirectory {
+                PageImageDisk.draw(selectedImages.compactMap { images.indices.contains($0) ? images[$0] : nil }, directory: directory, in: c)
+            }
             if let shapes = shapesProvider?(), !selectedShapes.isEmpty {
                 for i in selectedShapes where shapes.indices.contains(i) { shapes[i].draw(in: c) }
             }
@@ -951,7 +975,24 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
                 for i in selectedTexts where texts.indices.contains(i) { texts[i].draw(in: c, paperColor: nil) }
             }
         }
+    }
+    private func copyAsImage() {
+        guard let img = renderSelectionImage() else { return }
         UIPasteboard.general.image = img
+        hideMenu()
+    }
+    /// "Teilen": the selection as a PNG file in the system share sheet.
+    private func shareSelection() {
+        guard let img = renderSelectionImage(), let url = LassoSelection.writePNG(img) else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = self
+            let anchor = selectionBounds()
+            popover.sourceRect = anchor.isNull ? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1) : anchor
+        }
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        top?.present(sheet, animated: true)
         hideMenu()
     }
     private func recolor(_ hex: String) {

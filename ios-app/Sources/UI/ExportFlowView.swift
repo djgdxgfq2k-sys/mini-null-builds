@@ -26,6 +26,7 @@ import UIKit
     @State private var includeBackground = true
     @State private var includeAnnotations = true
     @State private var zipImages = false
+    @State private var pdfMode: PDFExportMode = .flattened
     @State private var pickingPages = false
     @State private var busy = false
     @State private var errorText: String?
@@ -185,6 +186,12 @@ import UIKit
         Section {
             Toggle("Seitenhintergrund einschließen", isOn: $includeBackground).listRowBackground(Theme.pill)
             Toggle("Anmerkungen einschließen", isOn: $includeAnnotations).listRowBackground(Theme.pill)
+            if format == .pdf, includeAnnotations {
+                Picker("PDF-Datenformat", selection: $pdfMode) {
+                    ForEach(PDFExportMode.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented).listRowBackground(Theme.pill)
+                Text(pdfMode.detail).font(.system(size: 12)).foregroundStyle(Theme.secondary).listRowBackground(Theme.pill)
+            }
             if format == .image, notebooks.contains(where: { exportedPageCount($0) > 1 }) {
                 Toggle("Bild als Zip-Datei exportieren", isOn: $zipImages).listRowBackground(Theme.pill)
             }
@@ -206,7 +213,8 @@ import UIKit
                         pageIndices: isSingle ? chosenIndices(item) : nil,
                         includeBackground: includeBackground,
                         includeAnnotations: includeAnnotations,
-                        zipImages: zipImages
+                        zipImages: zipImages,
+                        pdfMode: pdfMode
                     )
                     urls += try ExportRenderer.render(item: item, directory: store.directory(item.id), options: options)
                 }

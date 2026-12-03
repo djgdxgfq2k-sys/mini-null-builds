@@ -262,8 +262,10 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
             moveHandleView.isHidden = true
             resizeHandleView.isHidden = true
             menuBackground.isHidden = true
+            TextFormatCenter.shared.deactivate(owner: self)
             return
         }
+        TextFormatCenter.shared.activate(owner: self, state: TextFormatState(box: box.snapshot()), perform: { [weak self] action in self?.applyFormat(action) })
         let scale = screenScale
         let rect = box.frame.insetBy(dx: -2 / scale, dy: -2 / scale)
         CATransaction.begin()
@@ -418,6 +420,20 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
         menuBackground.center = CGPoint(x: min(max(rect.midX, 20), max(20, bounds.width - 20)), y: y)
         menuBackground.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
         menuBackground.isHidden = false
+    }
+
+    /// Applies a change from the editor's text format bar to the active box (same path as the floating buttons).
+    func applyFormat(_ action: TextFormatAction) {
+        mutateActive { view in
+            let updated = TextFormatting.apply(action, to: view.snapshot())
+            view.fontFamily = updated.fontName
+            view.fontSize = updated.fontSize
+            view.isBold = updated.bold == true
+            view.isItalic = updated.italic == true
+            view.isUnderlined = updated.underline == true
+            view.customTextColor = updated.textColor
+            view.boxAlignment = updated.alignment ?? .left
+        }
     }
 
     private func mutateActive(_ change: (PageTextView) -> Void) {

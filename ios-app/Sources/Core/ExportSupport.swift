@@ -45,6 +45,8 @@ struct ExportOptions {
     var includeBackground = true
     var includeAnnotations = true
     var zipImages = false
+    /// PDF only: ink as annotations (editable) or burned into the page (flattened).
+    var pdfMode: PDFExportMode = .flattened
 }
 
 /// Asks the UI to open the export options sheet.
@@ -194,7 +196,7 @@ enum ExportFiles {
             return [url]
         case .pdf:
             let url = try ExportFiles.url(name: base, ext: "pdf")
-            try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations)
+            try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, mode: options.pdfMode)
             return [url]
         case .image:
             return try renderImages(subset: subset, indices: indices, directory: directory, base: base, options: options)

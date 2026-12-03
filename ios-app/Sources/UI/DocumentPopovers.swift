@@ -51,6 +51,8 @@ struct ExportPopover: View {
     var exportRange: (() -> Void)? = nil
     /// When set, "Drucken" is split into "Diese Seite drucken" / "Alles drucken".
     var printPage: (() -> Void)? = nil
+    /// No server-side collaboration exists: shares the notebook file (.nullmini) so others get their own copy.
+    var shareLink: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Teilen und Exportieren").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
@@ -69,6 +71,7 @@ struct ExportPopover: View {
             Text("Notizbuch").font(.system(size: 13)).foregroundStyle(Theme.secondary)
             ReferenceActionGroup {
                 ReferenceActionRow("Als NullMini-Notizbuch teilen", asset: "files/file-06", action: exportNative)
+                if let shareLink { ReferenceActionRow("Link/Kopie teilen (Notizbuch-Datei)", system: "link", action: shareLink) }
                 if let exportOriginal { ReferenceActionRow("Unverändertes Goodnotes-Original", asset: "files/file-02", action: exportOriginal) }
             }
         }.padding(17).frame(width: 320).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)
@@ -93,6 +96,7 @@ struct DocumentMorePopover: View {
     var clearObjects: (ClearKind) -> Void = { _ in }
     var customizeToolbar: () -> Void = {}
     var study: (() -> Void)? = nil
+    var present: (() -> Void)? = nil
     var openTemplatePicker: (() -> Void)? = nil
     var horizontalPaging: Binding<Bool>? = nil
     @State private var goingToPage = false
@@ -139,6 +143,7 @@ struct DocumentMorePopover: View {
                     ReferenceActionGroup {
                         ReferenceActionRow("Umbenennen", asset: "general/edit-01", action: rename)
                         if let study { ReferenceActionRow("Lernen", asset: "general/edit-01", action: study) }
+                        if let present { ReferenceActionRow("Präsentieren", system: "play.rectangle", action: present) }
                         ReferenceActionRow("Werkzeugleiste anpassen", asset: "general/settings-02", action: customizeToolbar)
                         Toggle("Nur lesen", isOn: readOnly).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
                         Toggle("Mit Finger zeichnen", isOn: finger).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)

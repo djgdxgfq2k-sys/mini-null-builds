@@ -42,6 +42,7 @@ import PDFKit
     @State private var moveTargetBookID = ""
     @State private var changingTemplate = false
     @State private var exportRequest: ExportRequest?
+    @State private var presenting = false
     @State private var destructivePageAction: PageMenuAction?
     @State private var pageMedia: PageMediaRequest?
     @State private var pencilHistory = PencilToolHistory()
@@ -150,6 +151,10 @@ import PDFKit
                         canPastePage: PageEditing.canPastePage(store: store),
                         pastePage: { pasteCopiedPage() },
                         restorePage: restorePage,
+                        purgeDeletedPages: {
+                            do { _ = try PageEditing.purgeDeletedPages(bookID: bookID, store: store) }
+                            catch { store.error = error.localizedDescription }
+                        },
                         showRecordings: { panel = .audio }
                     )
                     .frame(width: ReferenceLayout.pageSidebar)
@@ -186,6 +191,7 @@ import PDFKit
         .animation(.spring(response: 0.38, dampingFraction: 0.9), value: zoom.visible)
         .overlay(alignment: .bottom) { if studyTimer.visible { StudyTimerPill(timer: studyTimer).padding(.bottom, zoom.visible ? 316 : 28) } }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: studyTimer.visible)
+        .fullScreenCover(isPresented: $presenting) { if let item { PresentationView(pages: item.pages, directory: store.directory(bookID), index: pageIndex, close: { presenting = false }) } }
         .fullScreenCover(isPresented: $studying) { if let item { FlashcardStudyView(item: item, directory: store.directory(bookID)) } }
         .onAppear {
             if !initializedPage {
@@ -287,10 +293,10 @@ import PDFKit
                         Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel("Neue Seite")
                             .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                         Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel("Teilen")
-                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
+                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }, shareLink: { sharing = false; export(.native) }) }
                         Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel("Mehr")
                             .goodnotesPopover(isPresented: $moreDocument) {
-                                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
+                                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
                         Button { commands.toggleKnight?() } label: { BucketIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 20).frame(width: 44, height: 44) }.accessibilityLabel("Milcheimer")
                     }
@@ -368,6 +374,11 @@ import PDFKit
                     Button { commands.undo() } label: { OriginalIcon(name: "toolbar/tool_undo", size: 24).frame(width: 44, height: 45).opacity(commands.canUndo ? 1 : 0.5) }.accessibilityLabel("Widerrufen")
                     Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.5) }.accessibilityLabel("Wiederholen")
                 }.foregroundStyle(.white).frame(width: 89, height: 45).floatingPill().padding(.leading, 7.5)
+                if settings.tool == .text && !settings.readOnly {
+                    TextFormatBar().frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
+                        .position(x: max(geometry.size.width / 2, 265), y: 22.5)
+                        .transition(.opacity)
+                }
                 if ![.lasso, .laser, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
                     contextPill.frame(width: min(settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(660, 380 + CGFloat(contextColors.count) * 44)), max(260, geometry.size.width - 210)), height: 45)
                         .position(x: max(geometry.size.width / 2, 265), y: 22.5)

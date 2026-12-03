@@ -18,6 +18,8 @@ import PhotosUI
     @State private var favorites = false
     @State private var trash = false
     @State private var query = ""
+    @State private var contentMatchSnippets: [String: String] = [:]
+    @State private var contentSearchTask: Task<Void, Never>?
     @State private var searchShown = false
     @State private var importing = false
     @State private var importBusy = false
@@ -58,8 +60,18 @@ import PhotosUI
         sort.ordered(store.items.filter { item in
             if librarySection != nil { return false }
             let location = trash ? item.trashed == true : (!store.isTrashed(item.id) && (favorites ? item.favorite : (query.isEmpty ? item.parent == folder : true)))
-            return location && (query.isEmpty || item.title.localizedCaseInsensitiveContains(query)) && (filter == "Alle" || (filter == "Ordner" ? item.folder : !item.folder))
+            let matchesQuery: Bool
+            if query.isEmpty {
+                matchesQuery = true
+            } else {
+                let path = LibraryOperations.folderPathLabel(for: item.parent, lookup: { store.item($0) })
+                matchesQuery = LibraryOperations.matchesMetadata(item: item, query: query, folderPath: path) || contentMatchSnippets[item.id] != nil
+            }
+            return location && matchesQuery && (filter == "Alle" || (filter == "Ordner" ? item.folder : !item.folder))
         }, ascending: ascending)
+    }
+    private var selectedNotebookIDs: [String] {
+        visible.filter { selectedIDs.contains($0.id) && !$0.folder }.map(\.id)
     }
     private var breadcrumbs: [LibraryItem] {
         var result: [LibraryItem] = []; var cursor = folder; var seen = Set<String>()
@@ -207,10 +219,17 @@ import PhotosUI
                     }
                     libraryToolbar.padding(.horizontal, 20).padding(.top, folder == nil ? 0 : 22)
                     if searchShown {
-                        HStack { Image(systemName: "magnifyingglass"); TextField("Suchen", text: $query).textFieldStyle(.plain); Button { query = ""; searchShown = false } label: { Image(systemName: "xmark.circle.fill") } }
+                        HStack { Image(systemName: "magnifyingglass"); TextField("Titel, Ordner oder Inhalt suchen", text: $query).textFieldStyle(.plain); Button { query = ""; searchShown = false } label: { Image(systemName: "xmark.circle.fill") } }
                             .padding(10).background(Theme.pill, in: Capsule()).padding(.horizontal, 20).padding(.top, 15)
                     }
                     ZStack {
+                    if librarySection == "Marketplace" {
+                        LibraryTemplatesView(store: store, openWhiteboardCreator: { whiteboardCreation = true })
+                            .id(locationKey)
+                    } else if librarySection == "Geteilt" {
+                        LibrarySharedView(store: store, sync: librarySync, openSyncSettings: { syncPopover = true }, onSynced: { thumbnailRevision += 1 })
+                            .id(locationKey)
+                    } else {
                     ScrollView {
                         if listLayout {
                             LazyVStack(spacing: 0) { ForEach(visible) { item in itemRow(item); Divider().overlay(Theme.border) } }.padding(.horizontal, 20).padding(.top, 20)
@@ -224,10 +243,13 @@ import PhotosUI
                     .scrollBounceBehavior(.always)
                     .id(locationKey)
                     .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .move(edge: forward ? .leading : .trailing)).combined(with: .opacity))
+                    }
                     }.clipped()
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.foregroundStyle(.white).tint(Theme.accent).buttonStyle(.solidPlain)
                 .onChange(of: geo.size, initial: true) { _, size in librarySize = size }
+                .onChange(of: query) { _, next in scheduleContentSearch(for: next) }
+                .onDisappear { contentSearchTask?.cancel() }
         }.coordinateSpace(name: "library").background(Theme.library.ignoresSafeArea())
     }
     private var topChrome: some View {
@@ -319,6 +341,18 @@ import PhotosUI
                     let favorite = !selected.allSatisfy(\.favorite)
                     for var item in selected { item.favorite = favorite; store.update(item, deferred: true) }
                 } label: { Image(systemName: "star") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Favoriten ändern")
+                Button {
+                    let ids = selectedNotebookIDs
+                    guard !ids.isEmpty else { return }
+                    _ = store.duplicateNotebooks(ids)
+                    thumbnailRevision += 1
+                    selectedIDs.removeAll()
+                    selecting = false
+                } label: { Image(systemName: "doc.on.doc") }.disabled(selectedNotebookIDs.isEmpty).accessibilityLabel("Auswahl duplizieren")
+                Button {
+                    editItem = nil
+                    editing = .batchMove
+                } label: { Image(systemName: "folder") }.disabled(selectedIDs.isEmpty).accessibilityLabel("Auswahl bewegen")
                 Button {
                     let ids = visible.map(\.id).filter { selectedIDs.contains($0) }
                     exportRequest = ExportRequest(bookIDs: ids)
@@ -452,6 +486,9 @@ import PhotosUI
                     .padding(.trailing, item.folder ? 10 : 14).padding(.top, item.folder ? 39 : 5).accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
             HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 9)
+            if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
+                Text(snippet).font(.system(size: 10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
+            }
             Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 10)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1)
         }
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
@@ -459,7 +496,7 @@ import PhotosUI
     }
     private func itemRow(_ item: LibraryItem) -> some View {
         HStack(spacing: 16) {
-            Button { open(item) } label: { HStack(spacing: 16) { Image(systemName: item.folder ? (item.symbol ?? "folder.fill") : "book.closed.fill").font(.system(size: 26)).foregroundStyle(Color(hex: item.color)); VStack(alignment: .leading, spacing: 4) { Text(item.title).foregroundStyle(.white); Text(Theme.libraryDate.string(from: item.modified)).font(.caption).foregroundStyle(Theme.secondary) } }.frame(maxWidth: .infinity, alignment: .leading) }
+            Button { open(item) } label: { HStack(spacing: 16) { Image(systemName: item.folder ? (item.symbol ?? "folder.fill") : "book.closed.fill").font(.system(size: 26)).foregroundStyle(Color(hex: item.color)); VStack(alignment: .leading, spacing: 4) { Text(item.title).foregroundStyle(.white); if !query.isEmpty, let snippet = contentMatchSnippets[item.id] { Text(snippet).font(.caption).foregroundStyle(Theme.accent).lineLimit(1) }; Text(Theme.libraryDate.string(from: item.modified)).font(.caption).foregroundStyle(Theme.secondary) } }.frame(maxWidth: .infinity, alignment: .leading) }
             Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).foregroundStyle(selecting ? Theme.accent : Theme.secondary) }
             if !selecting { chevron(item) }
         }.padding(.vertical, 14)
@@ -479,6 +516,7 @@ import PhotosUI
                         if item.folder { menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }; menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }; Divider().overlay(Theme.border) }
                         menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id); contextID = nil }
                         menuRow("Umbenennen", symbol: "pencil") { editItem = item; title = item.title; contextID = nil; renaming = true }
+                        if !item.folder { menuRow("Duplizieren", symbol: "doc.on.doc") { _ = store.duplicate(item.id); thumbnailRevision += 1; contextID = nil } }
                         menuRow("Bewegen", symbol: "folder") { edit(item, action: .move) }
                         menuRow("Exportieren", symbol: "square.and.arrow.up") { exportRequest = ExportRequest(bookIDs: [item.id]); contextID = nil }
                         Divider().overlay(Theme.border)
@@ -499,6 +537,7 @@ import PhotosUI
             if item.folder { Button("Farbe anpassen", systemImage: "paintpalette") { edit(item, action: .color) }; Button("Symbol festlegen", systemImage: "star.square") { edit(item, action: .symbol) } }
             Button(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", systemImage: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id) }
             Button("Umbenennen", systemImage: "pencil") { editItem = item; title = item.title; renaming = true }
+            if !item.folder { Button("Duplizieren", systemImage: "doc.on.doc") { _ = store.duplicate(item.id); thumbnailRevision += 1 } }
             Button("Bewegen", systemImage: "folder") { edit(item, action: .move) }
             Button("Exportieren", systemImage: "square.and.arrow.up") { exportRequest = ExportRequest(bookIDs: [item.id]) }
             Button("In Papierkorb", systemImage: "trash", role: .destructive) { store.trash(item.id) }
@@ -523,10 +562,40 @@ import PhotosUI
     private func colorChoices(selected: String, action: @escaping (String) -> Void) -> some View {
         FolderColorGrid(selected: selected, action: action)
     }
+    private func scheduleContentSearch(for text: String) {
+        contentSearchTask?.cancel()
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { contentMatchSnippets = [:]; return }
+        let itemsSnapshot = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
+        let root = store.root
+        contentSearchTask = Task {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            let found = await LibraryOperations.searchNotebookContent(items: itemsSnapshot, root: root, query: trimmed)
+            if !Task.isCancelled { contentMatchSnippets = found }
+        }
+    }
     private func editSheet(_ action: LibraryEdit) -> some View {
         NavigationStack {
             Form {
-                if let item = editItem {
+                if action == .batchMove {
+                    let targets = LibraryOperations.validMoveDestinations(for: selectedIDs, in: store.items, isTrashed: { store.isTrashed($0) })
+                    Button("Dokumente", systemImage: "folder") {
+                        store.move(Array(selectedIDs), into: nil)
+                        selectedIDs.removeAll()
+                        selecting = false
+                        editing = nil
+                    }
+                    ForEach(targets) { target in
+                        let label = LibraryOperations.folderPathLabel(for: target.id, lookup: { store.item($0) })
+                        Button(label.isEmpty ? target.title : label, systemImage: "folder") {
+                            store.move(Array(selectedIDs), into: target.id)
+                            selectedIDs.removeAll()
+                            selecting = false
+                            editing = nil
+                        }
+                    }
+                } else if let item = editItem {
                     if action == .color { colorChoices(selected: item.color) { c in var updated = item; updated.color = c; store.update(updated, deferred: true); editing = nil } }
                     if action == .symbol {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 18) {
@@ -534,8 +603,12 @@ import PhotosUI
                         }
                     }
                     if action == .move {
+                        let targets = LibraryOperations.validMoveDestinations(for: [item.id], in: store.items, isTrashed: { store.isTrashed($0) })
                         Button("Dokumente", systemImage: "folder") { store.move(item.id, into: nil); editing = nil }
-                        ForEach(store.items.filter { $0.folder && $0.id != item.id && !store.isTrashed($0.id) }) { target in Button(target.title, systemImage: "folder") { store.move(item.id, into: target.id); editing = nil } }
+                        ForEach(targets) { target in
+                            let label = LibraryOperations.folderPathLabel(for: target.id, lookup: { store.item($0) })
+                            Button(label.isEmpty ? target.title : label, systemImage: "folder") { store.move(item.id, into: target.id); editing = nil }
+                        }
                     }
                 }
             }.goodnotesSheet().navigationTitle(action.rawValue).navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { editing = nil } } }
@@ -575,4 +648,4 @@ private struct LibraryEmptyState: View {
         }.frame(maxWidth: .infinity)
     }
 }
-private enum LibraryEdit: String, Identifiable { case color = "Farbe anpassen", symbol = "Symbol festlegen", move = "Bewegen"; var id: String { rawValue } }
+private enum LibraryEdit: String, Identifiable { case color = "Farbe anpassen", symbol = "Symbol festlegen", move = "Bewegen", batchMove = "Auswahl bewegen"; var id: String { rawValue } }

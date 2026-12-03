@@ -24,7 +24,7 @@ import UIKit
         coordinator.attach(viewport)
         viewport.canvas.becomeFirstResponder()
         let initial = coordinator.drawing
-        var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters.pen = false; settings.eraserFilters.pencil = false
+        var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters = EraserFilters(); settings.eraserFilters.pen = false; settings.eraserFilters.pencil = false
         coordinator.configure(settings)
         let undo = try XCTUnwrap(viewport.canvas.undoManager)
         undo.beginUndoGrouping()
@@ -67,7 +67,7 @@ import UIKit
         try DrawingDisk.save(PKDrawing(strokes: [stroke(.marker, y: 50, color: .green)]), directory: root, page: page.id)
         let coordinator = CanvasSurface.Coordinator(page: page, directory: root, commands: commands), view = PageViewport(page: page, directory: root)
         coordinator.attach(view)
-        var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters.pen = false; coordinator.configure(settings)
+        var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters = EraserFilters(); settings.eraserFilters.pen = false; coordinator.configure(settings)
         let original = coordinator.drawing.dataRepresentation()
         view.onInteraction?(true); view.onErase?([CGPoint(x: 90, y: 10), CGPoint(x: 90, y: 90)])
         XCTAssertTrue(coordinator.drawing.strokes.isEmpty)
@@ -103,7 +103,8 @@ import UIKit
         XCTAssertNil(FilteredEraser.erase(PKDrawing(strokes: [line]), points: [CGPoint(x: 90, y: 120)], diameter: 16, style: .standard, filters: EraserFilters()))
     }
     func testStandardAndFilteredErasingUseTheOverlay() {
-        var settings = ToolSettings(); settings.tool = .eraser
+        var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters = EraserFilters()
+        XCTAssertFalse(EraserFilters.goodnotesDefault.marker); XCTAssertTrue(EraserFilters.goodnotesDefault.pen); XCTAssertTrue(ToolSettings().eraserAutoDeselect); XCTAssertEqual(ToolSettings().eraserFilters, EraserFilters.goodnotesDefault)
         settings.eraserStyle = .stroke; XCTAssertFalse(FilteredEraser.needsOverlay(settings))
         settings.eraserStyle = .precision; XCTAssertFalse(FilteredEraser.needsOverlay(settings))
         settings.eraserStyle = .standard; XCTAssertTrue(FilteredEraser.needsOverlay(settings))

@@ -108,8 +108,9 @@ struct ToolSettings: Equatable, Codable {
     var penStyle = PenStyle.ballpoint
     var eraserStyle = EraserStyle.stroke
     var eraserSize = 0
-    var eraserFilters = EraserFilters()
-    var eraserAutoDeselect = false
+    /// Goodnotes defaults: highlighter not erased, eraser switches back to the previous pen after one stroke.
+    var eraserFilters = EraserFilters.goodnotesDefault
+    var eraserAutoDeselect = true
     /// Emergency fallback: write with Apple's plain PencilKit pens instead of the Goodnotes stroke engine.
     var appleInk = false
     var eraserDiameter: CGFloat { [8, 16, 64][min(2, max(0, eraserSize))] }
@@ -1085,7 +1086,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         imageOverlay.frame = document.bounds; document.addSubview(imageOverlay)
         shapeOverlay.frame = document.bounds; document.addSubview(shapeOverlay)
         textChrome.frame = document.bounds; document.addSubview(textChrome)
-        lasso.frame = document.bounds; lasso.isHidden = true; document.addSubview(lasso)
+        lasso.frame = document.bounds; lasso.isHidden = true; lasso.assetDirectory = directory; document.addSubview(lasso)
         lasso.textsProvider = { [weak self] in self?.snapshotTexts() ?? [] }
         lasso.commitTexts = { [weak self] next in
             guard let self else { return }
@@ -1392,7 +1393,9 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
             let boxWidth = max(120, min(240, document.bounds.width - p.x - 8))
             let x = min(max(8, p.x), max(8, document.bounds.width - boxWidth - 8))
             let y = min(max(8, p.y), max(8, document.bounds.height - 90))
-            addText(TextBox(text: "", x: x, y: y, width: boxWidth, height: 90))
+            var fresh = TextBox(text: "", x: x, y: y, width: boxWidth, height: 90)
+            TextFormatting.applyDefaults(TextFormatCenter.shared.defaults, to: &fresh)
+            addText(fresh)
             saveTexts()
             registerTextUndo(from: before, to: snapshotTexts())
             if let created = boxes.last {

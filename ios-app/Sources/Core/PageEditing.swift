@@ -9,6 +9,7 @@ import UIKit
         var pageID: String
     }
     private static let sidecarSuffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"]
+    nonisolated private static let managedSidecarSuffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json", ".strokes.json"]
     private static func locate(_ pageID: String, bookID: String, store: LibraryStore) throws -> (LibraryItem, Int) {
         guard let item = store.item(bookID), let index = item.pages.firstIndex(where: { $0.id == pageID }) else { throw NotebookError.invalid("Die Seite ist nicht mehr vorhanden.") }
         return (item, index)
@@ -135,6 +136,7 @@ import UIKit
         }
         sourceItem.modified = Date()
         try commit(sourceItem, store: store)
+        _ = pruneOrphanedFiles(for: sourceItem, in: store.directory(sourceBookID))
         return min(sourceIndex, sourceItem.pages.count - 1)
     }
 
@@ -196,6 +198,7 @@ import UIKit
         item.pages[index] = page
         item.modified = Date()
         try commit(item, store: store)
+        _ = pruneOrphanedFiles(for: item, in: store.directory(bookID))
     }
     static func rotate(_ pageID: String, turns: Int = 1, bookID: String, store: LibraryStore) throws {
         var (item, index) = try locate(pageID, bookID: bookID, store: store)
@@ -233,5 +236,70 @@ import UIKit
         let index = min(max(0, position), item.pages.count)
         item.pages.insert(page, at: index); item.deletedPages = history; item.modified = Date(); try commit(item, store: store)
         return index
+    }
+
+    /// Permanently empties a notebook's deleted-pages history and removes newly unreferenced assets on disk.
+    @discardableResult static func purgeDeletedPages(bookID: String, store: LibraryStore) throws -> Int {
+        guard var item = store.item(bookID) else { throw NotebookError.invalid("Notizbuch nicht gefunden.") }
+        item.deletedPages = nil
+        item.modified = Date()
+        try commit(item, store: store)
+        return pruneOrphanedFiles(for: item, in: store.directory(bookID))
+    }
+
+    /// Lists managed asset files inside `directory` that are not referenced by any active or restorable deleted page of `item`.
+    nonisolated static func orphanedFiles(for item: LibraryItem, in directory: URL) -> [URL] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else {
+            return []
+        }
+        let livePages = item.pages + (item.deletedPages ?? [])
+        var referenced = Set<String>([NotebookCover.fileName, "library.json"])
+        var needsOriginalArchive = false
+        for page in livePages {
+            for suffix in managedSidecarSuffixes {
+                referenced.insert(page.id + suffix)
+            }
+            if let pdf = page.pdf { referenced.insert(pdf) }
+            if page.sourceNotes != nil { needsOriginalArchive = true }
+            if let images = try? PageImageDisk.load(directory, page.id) {
+                for image in images { referenced.insert(image.file) }
+            }
+        }
+        if needsOriginalArchive {
+            referenced.insert("original.goodnotes")
+        }
+        var orphans: [URL] = []
+        for url in entries {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            let name = url.lastPathComponent
+            if referenced.contains(name) { continue }
+            if needsOriginalArchive && name.hasPrefix("attachment-") { continue }
+            let isManagedSidecar = managedSidecarSuffixes.contains { name.hasSuffix($0) }
+            let isManagedAsset = isManagedSidecar
+                || name.hasSuffix(".pdf")
+                || name.hasPrefix("img-")
+                || name == "original.goodnotes"
+                || name.hasPrefix("attachment-")
+            if isManagedAsset {
+                orphans.append(url)
+            }
+        }
+        return orphans
+    }
+
+    /// Removes all unreferenced managed asset files for `item` in `directory` and returns the count deleted.
+    @discardableResult nonisolated static func pruneOrphanedFiles(for item: LibraryItem, in directory: URL) -> Int {
+        let fm = FileManager.default
+        var removed = 0
+        for file in orphanedFiles(for: item, in: directory) {
+            do {
+                try fm.removeItem(at: file)
+                removed += 1
+            } catch {
+                continue
+            }
+        }
+        return removed
     }
 }

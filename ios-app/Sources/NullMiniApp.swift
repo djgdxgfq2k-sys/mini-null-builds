@@ -19,7 +19,15 @@ import UIKit
                     HangMonitor.shared.start()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .background { do { try store.save() } catch { store.error = error.localizedDescription } }
+                    if phase == .background {
+                        do { try store.save() } catch { store.error = error.localizedDescription }
+                        let snapshot = store.items, root = store.root
+                        Task.detached(priority: .utility) {
+                            for entry in snapshot where !entry.folder {
+                                _ = PageEditing.pruneOrphanedFiles(for: entry, in: root.appendingPathComponent(entry.id, isDirectory: true))
+                            }
+                        }
+                    }
                 }
         }
         // A second window shows one notebook on its own, e.g. next to another one in Split View.

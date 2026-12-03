@@ -136,6 +136,92 @@ struct ArchiveManifest: Codable {
         while let p = cursor { guard p != id, visited.insert(p).inserted else { return }; cursor = item(p)?.parent }
         it.parent = parent; update(it)
     }
+    /// Moves multiple items into `parent` in a single atomic index save, skipping cycles and self-moves.
+    func move(_ ids: [String], into parent: String?) {
+        guard writable, !ids.isEmpty else { return }
+        let previous = items
+        var changed = false
+        let now = Date()
+        for id in ids {
+            guard var it = item(id), id != parent else { continue }
+            guard LibraryOperations.canMove(id, into: parent, lookup: { self.item($0) }) else { continue }
+            guard it.parent != parent else { continue }
+            it.parent = parent
+            it.modified = now
+            if let idx = itemIndices[id] {
+                items[idx] = it
+                changed = true
+            }
+        }
+        guard changed else { return }
+        do { try save() } catch { items = previous; self.error = error.localizedDescription }
+    }
+    /// Duplicates a single non-trashed notebook (including drawings, texts, images, shapes, PDFs, and cover).
+    @discardableResult func duplicate(_ id: String) -> LibraryItem? {
+        duplicateNotebooks([id]).first
+    }
+    /// Duplicates one or more non-trashed notebooks in a single atomic index save, rolling back disk copies on error.
+    @discardableResult func duplicateNotebooks(_ ids: [String]) -> [LibraryItem] {
+        guard writable, !ids.isEmpty else { return [] }
+        let fm = FileManager.default
+        var createdItems: [LibraryItem] = []
+        var createdDirs: [URL] = []
+        var titlesByParent: [String?: Set<String>] = [:]
+        for existing in items where !existing.folder && !isTrashed(existing.id) {
+            titlesByParent[existing.parent, default: []].insert(existing.title)
+        }
+        do {
+            for id in ids {
+                guard let source = item(id), !source.folder, !isTrashed(id) else { continue }
+                var copy = source
+                copy.id = UUID().uuidString
+                let siblingTitles = titlesByParent[source.parent] ?? []
+                copy.title = LibraryOperations.copyTitle(for: source.title, existingTitles: siblingTitles)
+                titlesByParent[source.parent, default: []].insert(copy.title)
+                copy.favorite = false
+                copy.trashed = nil
+                copy.deletedPages = nil
+                let now = Date()
+                copy.created = now
+                copy.modified = now
+                let srcDir = directory(source.id)
+                let dstDir = directory(copy.id)
+                if fm.fileExists(atPath: srcDir.path) {
+                    try fm.copyItem(at: srcDir, to: dstDir)
+                } else {
+                    try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+                }
+                createdDirs.append(dstDir)
+                _ = PageEditing.pruneOrphanedFiles(for: copy, in: dstDir)
+                createdItems.append(copy)
+            }
+            guard !createdItems.isEmpty else { return [] }
+            let previous = items
+            items.append(contentsOf: createdItems)
+            do {
+                try save()
+                return createdItems
+            } catch {
+                items = previous
+                for dir in createdDirs { try? fm.removeItem(at: dir) }
+                self.error = error.localizedDescription
+                return []
+            }
+        } catch {
+            for dir in createdDirs { try? fm.removeItem(at: dir) }
+            self.error = error.localizedDescription
+            return []
+        }
+    }
+    /// Prunes unreferenced managed asset files across all non-folder notebooks.
+    @discardableResult func pruneAllOrphanedFiles() -> Int {
+        guard writable else { return 0 }
+        var removed = 0
+        for entry in items where !entry.folder {
+            removed += PageEditing.pruneOrphanedFiles(for: entry, in: directory(entry.id))
+        }
+        return removed
+    }
     func open(_ id: String) { guard let it = item(id), !it.folder, !isTrashed(id) else { return }; if !opened.contains(id) { opened.append(id) }; if active != id { active = id } }
     func close(_ id: String) { opened.removeAll { $0 == id }; if active == id { active = opened.last } }
     func addPage(_ id: String, paper: String = "lined") {
@@ -257,7 +343,7 @@ enum Theme {
     static let selectedRow = Color(referenceHex: "#343636")
     static let folders = [12, 10, 9, 14, 16, 11, 13, 4].map { ReferenceLayout.folderPalette[$0] }
     static let subjects = ["Bio", "Chemie", "Deutsch", "Englisch", "Geschichte", "Kunst", "Mathe", "Physik"]
-    static let inks = ["display-p3:#E04E47", "display-p3:#69A7F8", "display-p3:#6FC35D", "#FEFDFE", "#000001", "display-p3:#EFCB4A"]
+    static let inks = ["display-p3:#E04E47", "display-p3:#69A7F8", "display-p3:#6FC35D", "#FEFDFE", "#000001", "display-p3:#EFCB4A", "#305CB0"]
     static let libraryDate: DateFormatter = {
         let formatter = DateFormatter(); formatter.locale = Locale(identifier: "de_DE"); formatter.dateFormat = "dd.MM.yyyy, HH:mm"; return formatter
     }()

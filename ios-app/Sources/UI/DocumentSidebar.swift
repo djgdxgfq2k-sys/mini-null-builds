@@ -15,9 +15,11 @@ import UniformTypeIdentifiers
     var canPastePage: Bool = false
     var pastePage: (() -> Void)? = nil
     var restorePage: () -> Void = {}
+    var purgeDeletedPages: (() -> Void)? = nil
     var showRecordings: () -> Void = {}
     @State private var query = ""
     @State private var results: [(Int, String)] = []
+    @State private var searching = false
     @State private var bookmarksOnly = false
     @State private var selectedTab = 0
     @State private var searchScope = 0
@@ -36,6 +38,10 @@ import UniformTypeIdentifiers
                             Button("Kopierte Seite einfügen", systemImage: "doc.on.clipboard", action: pastePage)
                         }
                         Button("Zuletzt entfernte Seite wiederherstellen", action: restorePage).disabled(item.deletedPages?.isEmpty != false)
+                        if let purgeDeletedPages {
+                            let deletedCount = item.deletedPages?.count ?? 0
+                            Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive, action: purgeDeletedPages).disabled(deletedCount == 0)
+                        }
                     } label: { Image(systemName: "ellipsis").frame(width: 50, height: 44) }
                     Spacer()
                     Button(action: close) { Image(systemName: "xmark").font(.system(size: 19, weight: .light)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste schließen")
@@ -48,11 +54,14 @@ import UniformTypeIdentifiers
                     Spacer()
                     OriginalIcon(name: "files/file-search-02", catalog: OriginalAssets.icons, size: 108).foregroundStyle(Color(hex: "#A3B7DF"))
                     Text("Finde alles, was du brauchst").font(.system(size: 14, weight: .semibold)).padding(.top, 16)
-                    Text("Suche nach PDF-Text und Dokument-Inhalten.").font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(width: 230)
+                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(width: 230)
                     Spacer(); Spacer()
                 } else {
+                    if searching {
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Suche läuft …").font(.caption).foregroundStyle(Theme.secondary) }
+                    }
                     ScrollView { VStack(alignment: .leading, spacing: 12) { ForEach(Array(results.enumerated()), id: \.offset) { _, result in Button { flush(); pageIndex = result.0 } label: { VStack(alignment: .leading, spacing: 5) { Text("Seite \(result.0 + 1)").font(.caption); Text(result.1).font(.system(size: 13)).lineLimit(4) }.padding(12).background(Theme.pill, in: RoundedRectangle(cornerRadius: 10)) } } } }
-                    if results.isEmpty { Text("Keine Ergebnisse").foregroundStyle(Theme.secondary); Spacer() }
+                    if !searching && results.isEmpty { Text("Keine Ergebnisse").foregroundStyle(Theme.secondary); Spacer() }
                 }
             } else {
                 HStack(spacing: 0) {
@@ -134,8 +143,8 @@ import UniformTypeIdentifiers
             }
         }.padding(.horizontal, 17).foregroundStyle(.white).frame(maxHeight: .infinity).background(mode == .search ? Color(hex: "#140E0E") : Theme.pill)
             .overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 0.5) }
-            .onChange(of: query) { _, _ in searchTask?.cancel(); results = [] }
-            .onDisappear { searchTask?.cancel() }
+            .onChange(of: query) { _, _ in searchTask?.cancel(); searching = false; results = [] }
+            .onDisappear { searchTask?.cancel(); searching = false }
     }
     private func pageThumbnail(_ page: NotebookPage, active: Bool) -> some View {
         let scale = min(135 / page.size.width, 175 / page.size.height)
@@ -146,29 +155,127 @@ import UniformTypeIdentifiers
     private func search() {
         searchTask?.cancel()
         results = []
-        guard !query.isEmpty else { return }
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { searching = false; return }
+        searching = true
         let pages = item.pages, directory = directory, query = query, outlines = searchScope == 1
         searchTask = Task {
             let found = await NotebookTextSearch.search(pages: pages, directory: directory, query: query, outlines: outlines)
-            if !Task.isCancelled { results = found }
+            if !Task.isCancelled {
+                results = found
+                searching = false
+            }
         }
     }
 }
 
-/// PDFKit instances belong to this worker, never to the canvas's tile-rendering threads.
+/// PDFKit and Vision OCR instances belong to this worker, never to the canvas's tile-rendering threads.
 enum NotebookTextSearch {
-    static func search(pages: [NotebookPage], directory: URL, query: String, outlines: Bool = false) async -> [(Int, String)] {
+    private static let ocrLock = NSLock()
+    private static var ocrCache: [String: String] = [:]
+
+    static func textBoxContents(for pageID: String, in directory: URL) -> [String] {
+        let url = directory.appendingPathComponent(pageID + ".texts.json")
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let boxes = try? JSONDecoder().decode([TextBox].self, from: data) else {
+            return []
+        }
+        return boxes.map(\.text).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    static func matchPageText(
+        outline: String?,
+        pdfText: String?,
+        textBoxes: [String],
+        recognizedHandwriting: String?,
+        query: String,
+        outlinesOnly: Bool
+    ) -> String? {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return nil }
+        if outlinesOnly {
+            if let outline, outline.localizedCaseInsensitiveContains(needle) {
+                return LibraryOperations.excerpt(in: outline, matching: needle)
+            }
+            return nil
+        }
+        for boxText in textBoxes where boxText.localizedCaseInsensitiveContains(needle) {
+            return LibraryOperations.excerpt(in: boxText, matching: needle)
+        }
+        if let outline, outline.localizedCaseInsensitiveContains(needle) {
+            return LibraryOperations.excerpt(in: outline, matching: needle)
+        }
+        if let pdfText, pdfText.localizedCaseInsensitiveContains(needle) {
+            return LibraryOperations.excerpt(in: pdfText, matching: needle)
+        }
+        if let recognizedHandwriting, recognizedHandwriting.localizedCaseInsensitiveContains(needle) {
+            return LibraryOperations.excerpt(in: recognizedHandwriting, matching: needle)
+        }
+        return nil
+    }
+
+    private static func recognizeHandwritingCached(page: NotebookPage, directory: URL) -> String? {
+        let drawingURL = DrawingDisk.url(directory, page.id)
+        let hasDrawingFile = FileManager.default.fileExists(atPath: drawingURL.path)
+        guard hasDrawingFile || page.sourceNotes != nil else { return nil }
+        if hasDrawingFile, let drawing = try? DrawingDisk.load(directory, page.id), drawing.strokes.isEmpty, page.sourceNotes == nil {
+            return nil
+        }
+        let mtime = (try? drawingURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0
+        let cacheKey = "\(directory.standardizedFileURL.path)|\(page.id)|\(mtime)|\(page.sourceNotes ?? "")"
+        ocrLock.lock()
+        if let hit = ocrCache[cacheKey] {
+            ocrLock.unlock()
+            return hit.isEmpty ? nil : hit
+        }
+        ocrLock.unlock()
+        guard let image = try? NotebookThumbnail.render(page: page, directory: directory, width: 1200),
+              let cg = image.cgImage else { return nil }
+        let recognized = PageAssistant.recognizeText(cg).joined(separator: "\n")
+        ocrLock.lock()
+        if ocrCache.count > 200 { ocrCache.removeAll(keepingCapacity: true) }
+        ocrCache[cacheKey] = recognized
+        ocrLock.unlock()
+        return recognized.isEmpty ? nil : recognized
+    }
+
+    static func search(pages: [NotebookPage], directory: URL, query: String, outlines: Bool = false, includeHandwriting: Bool = true) async -> [(Int, String)] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
         let work = Task.detached(priority: .userInitiated) { () -> [(Int, String)] in
-            var documents: [String: PDFDocument] = [:], results: [(Int, String)] = []
+            var documents: [String: PDFDocument] = [:]
+            var pdfOutlines: [String: [Int: String]] = [:]
+            var results: [(Int, String)] = []
             for (index, page) in pages.enumerated() {
                 if Task.isCancelled { break }
-                let text: String?
-                if outlines { text = page.outlineTitle }
-                else if let name = page.pdf {
-                    if documents[name] == nil { documents[name] = PDFDocument(url: directory.appendingPathComponent(name)) }
-                    text = documents[name]?.page(at: page.pdfPage)?.string
-                } else { text = nil }
-                if let text, text.localizedCaseInsensitiveContains(query) { results.append((index, text)) }
+                if let name = page.pdf, documents[name] == nil {
+                    documents[name] = PDFDocument(url: directory.appendingPathComponent(name))
+                }
+                let outlineTitle: String? = {
+                    if let stored = page.outlineTitle, !stored.isEmpty { return stored }
+                    guard let name = page.pdf, let doc = documents[name] else { return nil }
+                    if pdfOutlines[name] == nil {
+                        pdfOutlines[name] = NotebookArchive.extractOutlineTitles(from: doc)
+                    }
+                    return pdfOutlines[name]?[page.pdfPage]
+                }()
+                if outlines {
+                    if let hit = matchPageText(outline: outlineTitle, pdfText: nil, textBoxes: [], recognizedHandwriting: nil, query: needle, outlinesOnly: true) {
+                        results.append((index, hit))
+                    }
+                    continue
+                }
+                let boxes = textBoxContents(for: page.id, in: directory)
+                let pdfText = page.pdf.flatMap { documents[$0]?.page(at: page.pdfPage)?.string }
+                if let directHit = matchPageText(outline: outlineTitle, pdfText: pdfText, textBoxes: boxes, recognizedHandwriting: nil, query: needle, outlinesOnly: false) {
+                    results.append((index, directHit))
+                    continue
+                }
+                if includeHandwriting, !Task.isCancelled,
+                   let handwritten = recognizeHandwritingCached(page: page, directory: directory),
+                   let ocrHit = matchPageText(outline: nil, pdfText: nil, textBoxes: [], recognizedHandwriting: handwritten, query: needle, outlinesOnly: false) {
+                    results.append((index, ocrHit))
+                }
             }
             return results
         }

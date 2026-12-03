@@ -289,7 +289,7 @@ enum NotebookArchive {
     }
 
     /// `includeBackground: false` leaves out the paper colour and template; `includeAnnotations: false` leaves out ink, images, shapes and text (imported PDF pages stay).
-    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true) throws -> Int {
+    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true, mode: PDFExportMode = .flattened) throws -> Int {
         guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
         var inks: [String: OriginalInk] = [:]
@@ -311,8 +311,9 @@ enum NotebookArchive {
             let textURL = directory.appendingPathComponent(page.id + ".texts.json")
             if FileManager.default.fileExists(atPath: textURL.path) { texts[page.id] = try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL)) }
         }
+        var inkAnnotations: [Int: [InkAnnotationSpec]] = [:]
         try renderer.writePDF(to: url) { context in
-            for page in item.pages {
+            for (pageNumber, page) in item.pages.enumerated() {
                 let bounds = CGRect(origin: .zero, size: page.nativeSize)
                 context.beginPage(withBounds: CGRect(origin: .zero, size: page.size), pageInfo: [:])
                 let c = context.cgContext; c.saveGState(); page.applyRotation(to: c)
@@ -334,9 +335,15 @@ enum NotebookArchive {
                 if let imgs = pageImages[page.id] { PageImageDisk.draw(imgs, directory: directory, in: c) }
                 if let drawing = drawings[page.id], !drawing.strokes.isEmpty {
                     // Vector ink export: markers blend with multiply so PDF text stays crisp, followed by non-marker strokes.
-                    VectorInkRenderer.draw(drawing, markersOnly: true, in: c)
-                    if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
-                    VectorInkRenderer.draw(drawing, markersOnly: false, in: c)
+                    if PDFExportSupport.usesAnnotations(mode: mode, quarterTurns: page.quarterTurns) {
+                        // "Bearbeitbar": strokes become PDF ink annotations (added after rendering); shapes stay in the page.
+                        if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
+                        inkAnnotations[pageNumber] = PDFExportSupport.inkSpecs(for: drawing, pageHeight: bounds.height)
+                    } else {
+                        VectorInkRenderer.draw(drawing, markersOnly: true, in: c)
+                        if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
+                        VectorInkRenderer.draw(drawing, markersOnly: false, in: c)
+                    }
                 } else if let shapes = pageShapes[page.id] {
                     PageShapeDisk.draw(shapes, in: c)
                 }
@@ -371,6 +378,14 @@ enum NotebookArchive {
                 exportedDoc.outlineRoot = root
                 exportedDoc.write(to: url)
             }
+        }
+        // Editable mode: attach strokes as PDF ink annotations (separate, removable layer).
+        if inkAnnotations.values.contains(where: { !$0.isEmpty }), let annotated = PDFDocument(url: url) {
+            for (index, specs) in inkAnnotations {
+                guard let pdfPage = annotated.page(at: index) else { continue }
+                for spec in specs { pdfPage.addAnnotation(PDFExportSupport.annotation(from: spec)) }
+            }
+            guard annotated.write(to: url) else { throw NotebookError.invalid("PDF-Anmerkungen konnten nicht gespeichert werden.") }
         }
         return skippedUnsupported
     }
