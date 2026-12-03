@@ -60,17 +60,21 @@ enum ShapeRecognition {
             guard sqrt(squaredError / CGFloat(points.count)) < diagonal * 0.06 else { return nil }
             return RecognizedShape(points: curve, closed: false)
         }
+        var radialError = CGFloat.infinity
         if bounds.width > 5 && bounds.height > 5 {
-            let radialError = points.reduce(CGFloat(0)) { sum, p in
+            radialError = points.reduce(CGFloat(0)) { sum, p in
                 let x = (p.x - bounds.midX) / (bounds.width / 2), y = (p.y - bounds.midY) / (bounds.height / 2)
                 return sum + abs(hypot(x, y) - 1)
             } / CGFloat(points.count)
-            // A square's perimeter averages 0.148 away from its inscribed ellipse, so stay clearly below that.
-            if radialError < 0.1 { return RecognizedShape(points: GeometricShape.ellipse.points(from: bounds.origin, to: CGPoint(x: bounds.maxX, y: bounds.maxY), samples: []), closed: true) }
         }
+        let ellipse = RecognizedShape(points: GeometricShape.ellipse.points(from: bounds.origin, to: CGPoint(x: bounds.maxX, y: bounds.maxY), samples: []), closed: true)
+        // A square's perimeter averages 0.148 away from its inscribed ellipse, so stay clearly below that.
+        if radialError < 0.1 { return ellipse }
         var loop = points; if loop.last != first { loop.append(first) }
         var vertices = simplify(loop, tolerance: max(3, diagonal * 0.045))
         if vertices.first == vertices.last { vertices.removeLast() }
+        // A wobbly circle (0.10-0.13) is still a circle unless it reads as a clear triangle or quadrilateral.
+        if radialError < 0.13 && !(3...4).contains(vertices.count) { return ellipse }
         guard (3...6).contains(vertices.count) else { return nil }
         vertices.append(vertices[0])
         return RecognizedShape(points: vertices, closed: true)
