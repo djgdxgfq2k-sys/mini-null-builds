@@ -14,7 +14,7 @@ import SwiftUI
         ZStack {
             Color.black.ignoresSafeArea()
             if pages.indices.contains(index) {
-                NotebookPreview(page: pages[index], directory: directory).padding(12)
+                NotebookPreview(page: pages[index], directory: directory, width: 1000).padding(12)
             }
             HStack(spacing: 0) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { move(-1) }

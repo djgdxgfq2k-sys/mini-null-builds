@@ -16,6 +16,15 @@ import PDFKit
     func testPdfRectFlipsVertically() {
         XCTAssertEqual(PDFExportSupport.pdfRect(CGRect(x: 10, y: 20, width: 30, height: 40), pageHeight: 100), CGRect(x: 10, y: 40, width: 30, height: 40))
     }
+    func testSinglePointStrokeAndScaledWidthKeepInkSpec() {
+        let dot = StrokeFactory.stroke(points: [CGPoint(x: 50, y: 50)], color: .black, width: 4)
+        XCTAssertEqual(PDFExportSupport.inkSpecs(for: PKDrawing(strokes: [dot]), pageHeight: 600).count, 1)
+        var scaled = StrokeFactory.stroke(points: [CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 10)], color: .black, width: 4)
+        let base = PDFExportSupport.inkSpecs(for: PKDrawing(strokes: [scaled]), pageHeight: 600)[0].lineWidth
+        scaled.transform = CGAffineTransform(scaleX: 2, y: 2)
+        let big = PDFExportSupport.inkSpecs(for: PKDrawing(strokes: [scaled]), pageHeight: 600)[0].lineWidth
+        XCTAssertEqual(big, base * 2, accuracy: 0.01)
+    }
     func testPresentationIndexClamps() {
         XCTAssertEqual(PDFExportSupport.presentationIndex(current: 0, delta: -1, count: 3), 0)
         XCTAssertEqual(PDFExportSupport.presentationIndex(current: 2, delta: 1, count: 3), 2)
@@ -37,6 +46,9 @@ import PDFKit
         try NotebookArchive.exportPDF(item: item, directory: directory, to: flat, mode: .flattened)
         let e = try XCTUnwrap(PDFDocument(url: editable)?.page(at: 0)), f = try XCTUnwrap(PDFDocument(url: flat)?.page(at: 0))
         XCTAssertTrue(e.annotations.contains { $0.type == "Ink" })
+        let inks = e.annotations.filter { $0.type == "Ink" }
+        XCTAssertTrue(inks.allSatisfy { $0.shouldPrint })
+        XCTAssertTrue(inks.contains { $0.bounds.insetBy(dx: -2, dy: -2).contains(CGPoint(x: 40, y: 540)) && $0.bounds.insetBy(dx: -2, dy: -2).contains(CGPoint(x: 120, y: 540)) })
         XCTAssertFalse(f.annotations.contains { $0.type == "Ink" })
         XCTAssertTrue((e.string ?? "").contains("Durchsuchbar"))
         XCTAssertTrue((f.string ?? "").contains("Durchsuchbar"))

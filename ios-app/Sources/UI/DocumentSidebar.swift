@@ -27,6 +27,7 @@ import UniformTypeIdentifiers
     @State private var draggedPageID: String?
     @State private var pdfFallbackOutline: [(Int, String)] = []
     @State private var searchTask: Task<Void, Never>?
+    @State private var confirmingPurge = false
     var body: some View {
         VStack(spacing: 16) {
             ZStack {
@@ -40,7 +41,7 @@ import UniformTypeIdentifiers
                         Button("Zuletzt entfernte Seite wiederherstellen", action: restorePage).disabled(item.deletedPages?.isEmpty != false)
                         if let purgeDeletedPages {
                             let deletedCount = item.deletedPages?.count ?? 0
-                            Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive, action: purgeDeletedPages).disabled(deletedCount == 0)
+                            Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
                         }
                     } label: { Image(systemName: "ellipsis").frame(width: 50, height: 44) }
                     Spacer()
@@ -145,6 +146,10 @@ import UniformTypeIdentifiers
             .overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 0.5) }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searching = false; results = [] }
             .onDisappear { searchTask?.cancel(); searching = false }
+            .confirmationDialog("\(item.deletedPages?.count ?? 0) entfernte Seiten endgültig löschen?", isPresented: $confirmingPurge, titleVisibility: .visible) {
+                Button("Endgültig löschen", role: .destructive) { purgeDeletedPages?() }
+                Button("Abbrechen", role: .cancel) {}
+            } message: { Text("Das lässt sich nicht rückgängig machen.") }
     }
     private func pageThumbnail(_ page: NotebookPage, active: Bool) -> some View {
         let scale = min(135 / page.size.width, 175 / page.size.height)

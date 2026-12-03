@@ -202,7 +202,7 @@ import PDFKit
             if store.openRecorder { store.openRecorder = false; DispatchQueue.main.async { panel = .audio } }
             // Errors can arrive while SwiftUI tears the editor down; publish them on the next run loop turn.
             commands.reportError = { message in DispatchQueue.main.async { store.error = message } }
-            commands.didFinishErasing = { if settings.eraserAutoDeselect && settings.tool == .eraser { settings.tool = .pen } }
+            commands.didFinishErasing = { if settings.eraserAutoDeselect && settings.tool == .eraser { settings.tool = pencilHistory.lastNonEraser } }
             commands.onNavigateToPDFPage = { pdfPageIdx in
                 guard let currentPDF = page?.pdf, let pages = item?.pages,
                       let targetIdx = pages.firstIndex(where: { $0.pdf == currentPDF && $0.pdfPage == pdfPageIdx }) else { return }
@@ -293,7 +293,7 @@ import PDFKit
                         Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel("Neue Seite")
                             .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                         Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel("Teilen")
-                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }, shareLink: { sharing = false; export(.native) }) }
+                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
                         Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel("Mehr")
                             .goodnotesPopover(isPresented: $moreDocument) {
                                 DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
@@ -375,12 +375,12 @@ import PDFKit
                     Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.5) }.accessibilityLabel("Wiederholen")
                 }.foregroundStyle(.white).frame(width: 89, height: 45).floatingPill().padding(.leading, 7.5)
                 if settings.tool == .text && !settings.readOnly {
-                    TextFormatBar().frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
+                    ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() }.frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
                         .position(x: max(geometry.size.width / 2, 265), y: 22.5)
                         .transition(.opacity)
                 }
                 if ![.lasso, .laser, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
-                    contextPill.frame(width: min(settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(660, 380 + CGFloat(contextColors.count) * 44)), max(260, geometry.size.width - 210)), height: 45)
+                    contextPill.frame(width: min(settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(720, 380 + CGFloat(contextColors.count) * 44)), max(260, geometry.size.width - 210)), height: 45)
                         .position(x: max(geometry.size.width / 2, 265), y: 22.5)
                         .transition(.opacity)
                 }

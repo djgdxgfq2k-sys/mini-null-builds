@@ -265,7 +265,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
             TextFormatCenter.shared.deactivate(owner: self)
             return
         }
-        TextFormatCenter.shared.activate(owner: self, state: TextFormatState(box: box.snapshot()), perform: { [weak self] action in self?.applyFormat(action) })
+        TextFormatCenter.shared.activate(owner: self, state: TextFormatState(box: box.snapshot()), perform: { [weak self] action in self?.applyFormat(action) }, resign: { [weak self] in self?.activeBox = nil })
         let scale = screenScale
         let rect = box.frame.insetBy(dx: -2 / scale, dy: -2 / scale)
         CATransaction.begin()

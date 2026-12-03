@@ -213,15 +213,6 @@ struct ArchiveManifest: Codable {
             return []
         }
     }
-    /// Prunes unreferenced managed asset files across all non-folder notebooks.
-    @discardableResult func pruneAllOrphanedFiles() -> Int {
-        guard writable else { return 0 }
-        var removed = 0
-        for entry in items where !entry.folder {
-            removed += PageEditing.pruneOrphanedFiles(for: entry, in: directory(entry.id))
-        }
-        return removed
-    }
     func open(_ id: String) { guard let it = item(id), !it.folder, !isTrashed(id) else { return }; if !opened.contains(id) { opened.append(id) }; if active != id { active = id } }
     func close(_ id: String) { opened.removeAll { $0 == id }; if active == id { active = opened.last } }
     func addPage(_ id: String, paper: String = "lined") {

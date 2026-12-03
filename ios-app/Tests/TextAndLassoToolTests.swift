@@ -16,6 +16,38 @@ import UIKit
         b = TextFormatting.apply(.toggleBold, to: b); XCTAssertNil(b.bold, "off is stored as nil like the rest of the model")
         XCTAssertEqual(TextFormatState(box: b), TextFormatState(fontFamily: nil, fontSize: 20, bold: false, italic: true, underline: true, textColor: nil, alignment: .left, isSticky: false))
     }
+    func testFormatBarFallsBackToDefaultsWhenOwnerIsGone() {
+        let center = TextFormatCenter.shared
+        var performed = 0
+        autoreleasepool {
+            let owner = NSObject()
+            center.activate(owner: owner, state: TextFormatState(box: box()), perform: { _ in performed += 1 })
+            XCTAssertTrue(center.hasActiveBox)
+        }
+        center.send(.toggleBold)
+        XCTAssertEqual(performed, 0, "stale perform must not swallow actions")
+        XCTAssertFalse(center.hasActiveBox)
+        XCTAssertEqual(center.defaults.bold, true)
+        center.send(.toggleBold)
+    }
+    func testSecondPageTakingOverResignsTheFirst() {
+        let center = TextFormatCenter.shared
+        let first = NSObject(), second = NSObject()
+        var resigned = false
+        center.activate(owner: first, state: TextFormatState(box: box()), perform: { _ in }, resign: { resigned = true })
+        center.activate(owner: second, state: TextFormatState(box: box()), perform: { _ in })
+        XCTAssertTrue(resigned)
+        center.deactivate(owner: first)
+        XCTAssertTrue(center.hasActiveBox, "the first page must not clear the second page's state")
+        center.deactivate(owner: second)
+        XCTAssertFalse(center.hasActiveBox)
+    }
+    func testEraserAutoDeselectReturnsToPreviousNonEraserTool() {
+        var history = PencilToolHistory()
+        history.record(from: .pen, to: .marker)
+        history.record(from: .marker, to: .eraser)
+        XCTAssertEqual(history.lastNonEraser, .marker)
+    }
     func testSizeStepsClampBetweenTenAndSeventyTwo() {
         var b = box()
         b = TextFormatting.apply(.sizeStep(2), to: b); XCTAssertEqual(b.fontSize, 22)

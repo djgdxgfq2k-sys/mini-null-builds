@@ -88,19 +88,24 @@ enum TextFormatting {
     /// Format for new boxes, edited by the bar while no box is active.
     @Published private(set) var defaults = TextFormatState()
     private var perform: ((TextFormatAction) -> Void)?
+    private var resign: (() -> Void)?
     private weak var owner: AnyObject?
 
-    func activate(owner: AnyObject, state: TextFormatState, perform: @escaping (TextFormatAction) -> Void) {
-        self.owner = owner; self.perform = perform
+    /// `resign` asks this owner to drop its active box when another page takes over the bar.
+    func activate(owner: AnyObject, state: TextFormatState, perform: @escaping (TextFormatAction) -> Void, resign: (() -> Void)? = nil) {
+        if let previous = self.owner, previous !== owner { let drop = self.resign; self.owner = nil; self.perform = nil; self.resign = nil; drop?() }
+        self.owner = owner; self.perform = perform; self.resign = resign
         if active != state { active = state }
     }
     func deactivate(owner: AnyObject) {
-        guard self.owner === owner else { return }
-        self.owner = nil; perform = nil
+        // A released owner (page torn down while editing) must not leave the bar stuck on its box.
+        guard self.owner === owner || self.owner == nil else { return }
+        self.owner = nil; perform = nil; resign = nil
         if active != nil { active = nil }
     }
     /// Applies `action` to the active box, or to the defaults for new boxes when none is active.
     func send(_ action: TextFormatAction) {
+        if perform != nil, owner == nil { perform = nil; resign = nil; active = nil }
         if let perform { perform(action); return }
         var probe = TextBox(text: "", x: 0, y: 0, width: 0, height: 0)
         TextFormatting.applyDefaults(defaults, to: &probe)

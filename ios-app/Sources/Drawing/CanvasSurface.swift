@@ -304,7 +304,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         context.coordinator.configure(settings)
     }
     static func dismantleUIView(_ view: PageViewport, coordinator: Coordinator) {
-        view.endEditing(true); view.inkInput.finishPendingStroke(); coordinator.persist(force: false); view.canvas.delegate = nil
+        view.endEditing(true); view.textChrome.activeBox = nil; view.inkInput.finishPendingStroke(); coordinator.persist(force: false); view.canvas.delegate = nil
     }
 
     @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate, UIScrollViewDelegate {

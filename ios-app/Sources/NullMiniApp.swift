@@ -17,16 +17,17 @@ import UIKit
                     if ProcessInfo.processInfo.arguments.contains("--notebook"), let item = store.items.first(where: { !$0.folder }) { store.open(item.id) }
                     ScreenshotRun.startIfRequested()
                     HangMonitor.shared.start()
+                    // Orphan cleanup only at launch: no editor and no undo stack exists yet, so nothing can still need these files.
+                    let snapshot = store.items, root = store.root
+                    Task.detached(priority: .utility) {
+                        for entry in snapshot where !entry.folder {
+                            _ = PageEditing.pruneOrphanedFiles(for: entry, in: root.appendingPathComponent(entry.id, isDirectory: true))
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
                         do { try store.save() } catch { store.error = error.localizedDescription }
-                        let snapshot = store.items, root = store.root
-                        Task.detached(priority: .utility) {
-                            for entry in snapshot where !entry.folder {
-                                _ = PageEditing.pruneOrphanedFiles(for: entry, in: root.appendingPathComponent(entry.id, isDirectory: true))
-                            }
-                        }
                     }
                 }
         }

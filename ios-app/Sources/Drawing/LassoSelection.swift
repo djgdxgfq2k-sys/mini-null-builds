@@ -329,7 +329,9 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
 
     func setAllowedTouches(_ types: [UITouch.TouchType]) {
         let values = types.map { NSNumber(value: $0.rawValue) }
-        pan.allowedTouchTypes = values; tap.allowedTouchTypes = values
+        pan.allowedTouchTypes = values
+        // Taps (deselect, menu, paste) must work with a finger even in pencil-only mode; a tap never conflicts with scrolling.
+        tap.allowedTouchTypes = [UITouch.TouchType.direct, .pencil, .indirectPointer].map { NSNumber(value: $0.rawValue) }
     }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled else { return nil }
@@ -675,12 +677,12 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
                     beginTransform(.rotate(center: CGPoint(x: box.midX, y: box.midY), startAngle: atan2(p.y - box.midY, p.x - box.midX), current: 0))
                     return
                 }
-                if cornerPoints(for: box).contains(where: { hypot($0.x - p.x, $0.y - p.y) <= hitRadius }) {
+                if cornerPoints(for: box).contains(where: { hypot($0.x - p.x, $0.y - p.y) <= hitRadius || hypot($0.x - down.x, $0.y - down.y) <= hitRadius }) {
                     let center = CGPoint(x: box.midX, y: box.midY)
                     beginTransform(.scale(center: center, startDistance: max(10, hypot(p.x - center.x, p.y - center.y)), current: 1))
                     return
                 }
-                if selectionContains(p) {
+                if selectionContains(p) || selectionContains(down) {
                     beginTransform(.move(origin: p))
                     return
                 }
@@ -985,6 +987,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     private func shareSelection() {
         guard let img = renderSelectionImage(), let url = LassoSelection.writePNG(img) else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         if let popover = sheet.popoverPresentationController {
             popover.sourceView = self
             let anchor = selectionBounds()

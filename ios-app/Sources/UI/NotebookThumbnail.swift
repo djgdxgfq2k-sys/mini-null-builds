@@ -103,7 +103,9 @@ enum NotebookThumbnail {
     /// Library cards show the notebook's cover when it has one.
     var cover = false
     var revision = 0
-    private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int }
+    /// Render width in points; presentation mode asks for much more than the 160 pt used by thumbnails.
+    var width: CGFloat = 160
+    private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
     var body: some View {
         Group {
@@ -111,9 +113,9 @@ enum NotebookThumbnail {
             else { Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit) }
         }.clipShape(RoundedRectangle(cornerRadius: 3))
             .overlay { RoundedRectangle(cornerRadius: 3).stroke(.gray.opacity(0.5), lineWidth: 1) }
-            .task(id: Request(page: page, directory: directory, cover: cover, revision: revision)) {
+            .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {
                 if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { image = art }; return }
-                let rendered = await NotebookThumbnail.image(page: page, directory: directory)
+                let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width)
                 if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { image = rendered } }
             }
     }

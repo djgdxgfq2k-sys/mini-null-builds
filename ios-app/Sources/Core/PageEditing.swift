@@ -136,7 +136,7 @@ import UIKit
         }
         sourceItem.modified = Date()
         try commit(sourceItem, store: store)
-        _ = pruneOrphanedFiles(for: sourceItem, in: store.directory(sourceBookID))
+        // No pruning here: the move can be undone. Cleanup runs at the next app launch.
         return min(sourceIndex, sourceItem.pages.count - 1)
     }
 
@@ -198,7 +198,7 @@ import UIKit
         item.pages[index] = page
         item.modified = Date()
         try commit(item, store: store)
-        _ = pruneOrphanedFiles(for: item, in: store.directory(bookID))
+        // No pruning here: the editor can still undo this change and needs the old PDF on disk.
     }
     static func rotate(_ pageID: String, turns: Int = 1, bookID: String, store: LibraryStore) throws {
         var (item, index) = try locate(pageID, bookID: bookID, store: store)
@@ -255,15 +255,20 @@ import UIKit
         }
         let livePages = item.pages + (item.deletedPages ?? [])
         var referenced = Set<String>([NotebookCover.fileName, "library.json"])
-        var needsOriginalArchive = false
+        // A converted Goodnotes import keeps its original for "Original exportieren" even when no page needs it any more.
+        var needsOriginalArchive = item.originalName != nil
+        var imageSidecarUnreadable = false
         for page in livePages {
             for suffix in managedSidecarSuffixes {
                 referenced.insert(page.id + suffix)
             }
             if let pdf = page.pdf { referenced.insert(pdf) }
             if page.sourceNotes != nil { needsOriginalArchive = true }
-            if let images = try? PageImageDisk.load(directory, page.id) {
-                for image in images { referenced.insert(image.file) }
+            do {
+                for image in try PageImageDisk.load(directory, page.id) { referenced.insert(image.file) }
+            } catch {
+                // Fail closed: an unreadable sidecar must never turn its images into orphans.
+                imageSidecarUnreadable = true
             }
         }
         if needsOriginalArchive {
@@ -275,6 +280,7 @@ import UIKit
             let name = url.lastPathComponent
             if referenced.contains(name) { continue }
             if needsOriginalArchive && name.hasPrefix("attachment-") { continue }
+            if imageSidecarUnreadable && name.hasPrefix("img-") { continue }
             let isManagedSidecar = managedSidecarSuffixes.contains { name.hasSuffix($0) }
             let isManagedAsset = isManagedSidecar
                 || name.hasSuffix(".pdf")

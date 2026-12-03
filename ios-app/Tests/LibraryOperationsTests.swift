@@ -165,6 +165,59 @@ import PDFKit
         XCTAssertTrue(NotebookCover.exists(dir))
     }
 
+    private func makeStore() -> (LibraryStore, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        return (LibraryStore(root: root), root)
+    }
+
+    func testPruneKeepsOriginalArchiveOfConvertedImportAndItsDuplicate() throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = try XCTUnwrap(store.add(title: "Import"))
+        book.originalName = "Import.goodnotes"
+        for i in book.pages.indices { book.pages[i].sourceNotes = nil }
+        store.update(book)
+        let dir = store.directory(book.id)
+        let original = dir.appendingPathComponent("original.goodnotes")
+        let attachment = dir.appendingPathComponent("attachment-1.bin")
+        try Data("zip".utf8).write(to: original)
+        try Data("att".utf8).write(to: attachment)
+        XCTAssertEqual(PageEditing.pruneOrphanedFiles(for: book, in: dir), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: attachment.path))
+        let copy = try XCTUnwrap(store.duplicateNotebooks([book.id]).first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.directory(copy.id).appendingPathComponent("original.goodnotes").path))
+    }
+
+    func testTemplateChangeKeepsPDFSoUndoStillWorks() throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var book = try XCTUnwrap(store.add(title: "PDF"))
+        let dir = store.directory(book.id)
+        book.pages[0].pdf = "background.pdf"
+        store.update(book)
+        let pdf = dir.appendingPathComponent("background.pdf")
+        try Data("%PDF".utf8).write(to: pdf)
+        let before = try XCTUnwrap(store.item(book.id))
+        try PageEditing.updateTemplate(book.pages[0].id, paper: "lined", paperColor: nil, size: nil, customTemplatePDF: nil, bookID: book.id, store: store)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
+        store.update(before)
+        XCTAssertEqual(store.item(book.id)?.pages[0].pdf, "background.pdf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.path))
+    }
+
+    func testUnreadableImageSidecarNeverMakesImagesOrphans() throws {
+        let (store, root) = makeStore()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = try XCTUnwrap(store.add(title: "Images"))
+        let dir = store.directory(book.id)
+        let image = dir.appendingPathComponent("img-keep.png")
+        try Data("png".utf8).write(to: image)
+        try Data("not json".utf8).write(to: PageImageDisk.url(dir, book.pages[0].id))
+        XCTAssertEqual(PageEditing.pruneOrphanedFiles(for: book, in: dir), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
+    }
+
     func testBuiltinPaperPresetsHaveUniqueIDsAndPositiveSizes() {
         let presets = BuiltinPaperPreset.all
         XCTAssertEqual(Set(presets.map(\.id)).count, presets.count)

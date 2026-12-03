@@ -40,7 +40,10 @@ struct TextFormatBar: View {
                     }
                 }
             } label: {
-                Circle().fill(state.textColor.map { Color(hex: $0) } ?? Color.white).frame(width: 20, height: 20)
+                Group {
+                    if let hex = state.textColor { Circle().fill(Color(hex: hex)) }
+                    else { Image(systemName: "circle.lefthalf.filled").resizable().foregroundStyle(.white) }
+                }.frame(width: 20, height: 20)
                     .overlay { Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1) }
                     .frame(width: 40, height: 36)
             }.accessibilityLabel("Textfarbe")

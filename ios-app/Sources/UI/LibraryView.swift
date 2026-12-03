@@ -56,6 +56,8 @@ import PhotosUI
         _activeMenu = State(initialValue: menu)
         _folder = State(initialValue: folderID)
     }
+    /// Selected items that are still shown; batch actions must not touch items hidden by a search or filter change.
+    private var visibleSelectedIDs: Set<String> { Set(visible.map(\.id).filter { selectedIDs.contains($0) }) }
     private var visible: [LibraryItem] {
         sort.ordered(store.items.filter { item in
             if librarySection != nil { return false }
@@ -564,6 +566,7 @@ import PhotosUI
     }
     private func scheduleContentSearch(for text: String) {
         contentSearchTask?.cancel()
+        contentMatchSnippets = [:]
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { contentMatchSnippets = [:]; return }
         let itemsSnapshot = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
@@ -579,9 +582,9 @@ import PhotosUI
         NavigationStack {
             Form {
                 if action == .batchMove {
-                    let targets = LibraryOperations.validMoveDestinations(for: selectedIDs, in: store.items, isTrashed: { store.isTrashed($0) })
+                    let targets = LibraryOperations.validMoveDestinations(for: visibleSelectedIDs, in: store.items, isTrashed: { store.isTrashed($0) })
                     Button("Dokumente", systemImage: "folder") {
-                        store.move(Array(selectedIDs), into: nil)
+                        store.move(Array(visibleSelectedIDs), into: nil)
                         selectedIDs.removeAll()
                         selecting = false
                         editing = nil
@@ -589,7 +592,7 @@ import PhotosUI
                     ForEach(targets) { target in
                         let label = LibraryOperations.folderPathLabel(for: target.id, lookup: { store.item($0) })
                         Button(label.isEmpty ? target.title : label, systemImage: "folder") {
-                            store.move(Array(selectedIDs), into: target.id)
+                            store.move(Array(visibleSelectedIDs), into: target.id)
                             selectedIDs.removeAll()
                             selecting = false
                             editing = nil

@@ -10,7 +10,7 @@ enum PDFExportMode: String, CaseIterable, Identifiable {
     case editable, flattened
     var id: String { rawValue }
     var title: String { self == .editable ? "Bearbeitbar" : "Reduziert" }
-    var detail: String { self == .editable ? "Striche bleiben als PDF-Anmerkungen erhalten." : "Striche werden in die Seite eingebrannt." }
+    var detail: String { self == .editable ? "Striche bleiben als PDF-Anmerkungen erhalten (liegen über Text, Textmarker ohne Multiplikation)." : "Striche werden in die Seite eingebrannt." }
 }
 
 /// One pen stroke as a PDF ink annotation, in PDF page space (origin bottom-left).
@@ -39,9 +39,17 @@ enum PDFExportSupport {
     static func inkSpecs(for drawing: PKDrawing, pageHeight: CGFloat) -> [InkAnnotationSpec] {
         var specs: [InkAnnotationSpec] = []
         for stroke in drawing.strokes {
-            let pts = stroke.path.interpolatedPoints(by: .distance(3)).map { $0.location.applying(stroke.transform) }
+            var pts = stroke.path.interpolatedPoints(by: .distance(3)).map { $0.location.applying(stroke.transform) }
+            // A single-point path (dot on an i, full stop) has no interpolated points; keep its one point.
+            if pts.isEmpty, let first = stroke.path.first { pts = [first.location.applying(stroke.transform)] }
             guard pts.count > 0 else { continue }
-            let pad = max(1, (stroke.path.first?.size.width ?? 2))
+            pts = pts.filter { $0.x.isFinite && $0.y.isFinite }
+            guard pts.count > 0 else { continue }
+            let t = stroke.transform
+            let scale = sqrt(abs(t.a * t.d - t.b * t.c))
+            let widths = stroke.path.map { $0.size.width }.sorted()
+            let median = widths.isEmpty ? 2 : widths[widths.count / 2]
+            let pad = max(1, median * (scale.isFinite && scale > 0 ? scale : 1))
             let box = stroke.renderBounds.insetBy(dx: -pad, dy: -pad)
             guard box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0 else { continue }
             let bounds = pdfRect(box, pageHeight: pageHeight)
@@ -56,6 +64,8 @@ enum PDFExportSupport {
     static func annotation(from spec: InkAnnotationSpec) -> PDFAnnotation {
         let a = PDFAnnotation(bounds: spec.bounds, forType: .ink, withProperties: nil)
         a.color = spec.color
+        // Viewers skip annotations without the Print flag when printing, which would drop the handwriting on paper.
+        a.shouldPrint = true
         let border = PDFBorder(); border.lineWidth = spec.lineWidth; a.border = border
         let path = UIBezierPath()
         for (i, p) in spec.points.enumerated() { if i == 0 { path.move(to: p) } else { path.addLine(to: p) } }
