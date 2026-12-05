@@ -20,10 +20,34 @@ struct WhiteboardTemplate: Identifiable {
 
     @MainActor static func create(_ template: WhiteboardTemplate, dark: Bool, title: String, store: LibraryStore, parent: String?) async throws {
         guard let image = template.image(dark: dark) else { throw NotebookError.invalid("Die Vorlage konnte nicht geladen werden.") }
-        let pdf = try DocumentMediaPDF.write([image])
+        let boardWidth = PageSize.infiniteWhiteboard.width
+        let boardSize = CGSize(width: boardWidth, height: boardWidth * 3 / 4)
+        let backgroundHex = dark ? "#1B1C1C" : "#FFFFFF"
+        let pdf = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: boardSize))
+        try renderer.writePDF(to: pdf) { context in
+            context.beginPage()
+            UIColor(hex: backgroundHex).setFill()
+            context.fill(CGRect(origin: .zero, size: boardSize))
+            let maxTemplateSize = CGSize(width: 1120, height: 840)
+            let imageSize = image.size.width > 0 && image.size.height > 0 ? image.size : maxTemplateSize
+            let scale = min(maxTemplateSize.width / imageSize.width, maxTemplateSize.height / imageSize.height)
+            let drawSize = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+            let drawRect = CGRect(
+                x: (boardSize.width - drawSize.width) / 2,
+                y: (boardSize.height - drawSize.height) / 2,
+                width: drawSize.width,
+                height: drawSize.height
+            )
+            image.draw(in: drawRect)
+        }
         defer { try? FileManager.default.removeItem(at: pdf) }
         var item = try await NotebookArchive.importAsync(pdf, into: store, parent: parent)
         item.title = title; item.kind = .whiteboard
+        if !item.pages.isEmpty {
+            item.pages[0].paper = "dotted"
+            item.pages[0].paperColor = backgroundHex
+        }
         store.update(item); store.open(item.id)
     }
 }

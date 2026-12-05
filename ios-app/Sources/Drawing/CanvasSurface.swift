@@ -48,10 +48,11 @@ struct ToolSettings: Equatable, Codable {
         EditorTool.marker.rawValue: ToolStrokeStyle(color: "display-p3:#EFCB4A", width: PenWidthModel.markerPresets[1], widthPresets: PenWidthModel.markerPresets),
         EditorTool.shapes.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
         EditorTool.geometry.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
+        EditorTool.laser.rawValue: ToolStrokeStyle(color: "#FF2D20", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
     ]
     static func styleKey(for tool: EditorTool) -> String? {
         switch tool {
-        case .pen, .pencil, .marker, .shapes, .geometry: return tool.rawValue
+        case .pen, .pencil, .marker, .shapes, .geometry, .laser: return tool.rawValue
         default: return nil
         }
     }
@@ -97,7 +98,7 @@ struct ToolSettings: Equatable, Codable {
     var highlighterStabilization = 1.0
     var reduceLatency = true
     var holdForShapes = true
-    var drawAndHold = true
+    var drawAndHold = false
     var rectangularLasso = false
     var selectShapes = true
     var selectArrows = true
@@ -523,11 +524,16 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 // Precision erases exactly the circle at its set size, whatever the pressure.
                 canvas.tool = settings.eraserStyle == .precision ? PKEraserTool(.fixedWidthBitmap, width: settings.eraserDiameter * scale) : PKEraserTool(.vector)
             case .lasso: canvas.tool = PKLassoTool()
-            case .marker: canvas.tool = PKInkingTool(.marker, color: UIColor(hex: settings.color).withAlphaComponent(0.35), width: PenWidthModel.markerWidth(settings.width) * scale)
-            case .pencil: canvas.tool = PKInkingTool(.pencil, color: UIColor(hex: settings.color), width: PenWidthModel.pencilWidth(settings.width) * scale)
+            case .marker:
+                let markerW = max(InkBuilder.minimumWidth(.marker), min(100, PenWidthModel.markerWidth(settings.width)))
+                canvas.tool = PKInkingTool(.marker, color: UIColor(hex: settings.color).withAlphaComponent(0.35), width: markerW * scale)
+            case .pencil:
+                let pencilW = max(InkBuilder.minimumWidth(.pencil), min(100, PenWidthModel.pencilWidth(settings.width)))
+                canvas.tool = PKInkingTool(.pencil, color: UIColor(hex: settings.color), width: pencilW * scale)
             default:
                 let ink: PKInkingTool.InkType = settings.penStyle == .fountain ? .fountainPen : .pen
-                canvas.tool = PKInkingTool(ink, color: UIColor(hex: settings.color), width: settings.width * scale)
+                let penW = max(InkBuilder.minimumWidth(ink), min(100, settings.width))
+                canvas.tool = PKInkingTool(ink, color: UIColor(hex: settings.color), width: penW * scale)
             }
         }
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { inputGeneration += 1; usingTool = true; restyleIfReady(); pendingRestyle = nil; toolStart = canvasView.drawing; viewport?.showLiveInk(true); commands?.target = self; onActivate?() }
@@ -596,7 +602,42 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     recognizedEditableShape = editable
                     continue
                 }
-                var made = InkBuilder.strokes(samples, settings: settings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
+                let needsEngineRebuild = shape != nil
+                    || (settings.tool == .marker && (settings.tape || settings.straightHighlighter))
+                    || settings.strokePattern != .solid
+                    || (settings.tool == .pen && settings.penStyle != .ballpoint)
+                    || settings.tool == .pencil
+                if !needsEngineRebuild {
+                    // Preserve the user's exact drawn stroke with zero geometric shift or thickness jump.
+                    // Only densify genuinely sparse strokes along PencilKit's own spline and clamp sub-minimum widths.
+                    let minW = InkBuilder.minimumWidth(stroke.ink.inkType)
+                    var preserved = stroke
+                    let needsWidthClamp = points.contains { !($0.size.width.isFinite) || $0.size.width < minW }
+                    if needsWidthClamp {
+                        let clamped = points.map { p in
+                            let w = max(minW, finite(p.size.width, minW))
+                            let h = max(minW, finite(p.size.height, w))
+                            return PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: w, height: h), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude)
+                        }
+                        preserved = PKStroke(ink: stroke.ink, path: PKStrokePath(controlPoints: clamped, creationDate: stroke.path.creationDate), transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+                    }
+                    if points.count >= 3 {
+                        let totalLen = zip(points, points.dropFirst()).reduce(CGFloat(0)) { sum, pair in
+                            sum + hypot(pair.1.location.x - pair.0.location.x, pair.1.location.y - pair.0.location.y)
+                        }
+                        let avgSpacing = totalLen / CGFloat(max(1, points.count - 1))
+                        if avgSpacing > 2.5 {
+                            preserved = preserved.densified()
+                        }
+                    }
+                    rebuilt.append(preserved)
+                    continue
+                }
+                // Do not shift already-drawn PencilKit strokes sideways after lift with post-hoc stabilization.
+                var restyleSettings = settings
+                restyleSettings.stabilization = 0
+                if !settings.straightHighlighter { restyleSettings.highlighterStabilization = 0 }
+                var made = InkBuilder.strokes(samples, settings: restyleSettings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
                 // Keep constant-width wet ink aligned with PencilKit's live width while preserving
                 // variable-width modulation (pressure, sharpness, speed, tilt) from InkBuilder.
                 func median(_ values: [CGFloat]) -> CGFloat { let v = values.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }
@@ -849,6 +890,15 @@ final class SharpDetailView: UIView {
             tiled.levelsOfDetail = 7; tiled.levelsOfDetailBias = 5
             tiled.tileSize = CGSize(width: 512, height: 512)
         }
+        let scale = max(UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let scale = max(window?.screen.scale ?? UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
     }
     required init?(coder: NSCoder) { nil }
     /// Tiles render on background threads. Owners change what `paint` reads only inside `locked`,
@@ -1022,10 +1072,16 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     var onNavigateToPDFPage: ((Int) -> Void)?
     var onHighlightPDFRects: (([CGRect]) -> Void)?
     private let laser = CAShapeLayer()
+    private let laserCore = CAShapeLayer()
+    private let laserDot = CAShapeLayer()
+    private let laserDotCore = CAShapeLayer()
+    private var laserColor: UIColor = UIColor(hex: "#FF2D20")
+    private var laserFadeGeneration = 0
     private var tool = EditorTool.pen
     private var shape = GeometricShape.ellipse
     private var panInput: UIPanGestureRecognizer?
     private var eraseInput: UILongPressGestureRecognizer?
+    private var laserInput: UILongPressGestureRecognizer?
     private lazy var inkTouches = InkTouchRecognizer(ink: inkInput)
     private var tapInput: UITapGestureRecognizer?
     private var twoFingerUndo: UITapGestureRecognizer?
@@ -1200,20 +1256,70 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         // Starts on first contact, unlike a pan, so erasing reacts without a movement threshold.
         eraseTouch.minimumPressDuration = 0; eraseTouch.allowableMovement = .greatestFiniteMagnitude
         eraseInput = eraseTouch; interaction.addGestureRecognizer(eraseTouch)
+        let laserTouch = UILongPressGestureRecognizer(target: self, action: #selector(handleLaser(_:)))
+        // Zero-lag first-contact tracking for both laser trail and dot modes.
+        laserTouch.minimumPressDuration = 0; laserTouch.allowableMovement = .greatestFiniteMagnitude
+        laserTouch.isEnabled = false
+        laserInput = laserTouch; interaction.addGestureRecognizer(laserTouch)
         scroll.delegate = self
         scroll.panGestureRecognizer.minimumNumberOfTouches = 2
         scroll.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         content.layer.shadowColor = UIColor.black.cgColor; content.layer.shadowOpacity = 0.13; content.layer.shadowRadius = 12; content.layer.shadowOffset = CGSize(width: 0,height: 4)
         let tap = UITapGestureRecognizer(target: self, action: #selector(tap(_:))); tapInput = tap; interaction.addGestureRecognizer(tap)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:))); panInput = pan; interaction.addGestureRecognizer(pan)
-        laser.strokeColor = UIColor.systemRed.cgColor; laser.lineWidth = 3; laser.fillColor = nil; laser.lineCap = .round; interaction.layer.addSublayer(laser)
+        // Dual-layer neon laserpointer: outer glowing beam + pure white inner core + glowing circular head dot.
+        laser.strokeColor = laserColor.cgColor; laser.lineWidth = 6; laser.fillColor = nil
+        laser.lineCap = .round; laser.lineJoin = .round
+        laser.shadowColor = laserColor.cgColor; laser.shadowOpacity = 0.95; laser.shadowRadius = 10; laser.shadowOffset = .zero
+        laser.allowsEdgeAntialiasing = true
+        laserCore.strokeColor = UIColor.white.cgColor; laserCore.lineWidth = 2.2; laserCore.fillColor = nil
+        laserCore.lineCap = .round; laserCore.lineJoin = .round
+        laserCore.allowsEdgeAntialiasing = true
+        laserDot.fillColor = laserColor.cgColor; laserDot.strokeColor = nil
+        laserDot.shadowColor = laserColor.cgColor; laserDot.shadowOpacity = 0.95; laserDot.shadowRadius = 10; laserDot.shadowOffset = .zero
+        laserDot.allowsEdgeAntialiasing = true
+        laserDotCore.fillColor = UIColor.white.cgColor; laserDotCore.strokeColor = nil
+        laserDotCore.allowsEdgeAntialiasing = true
+        interaction.layer.addSublayer(laser)
+        interaction.layer.addSublayer(laserCore)
+        interaction.layer.addSublayer(laserDot)
+        interaction.layer.addSublayer(laserDotCore)
         if FileManager.default.fileExists(atPath:textURL.path) {
             do { let saved = try JSONDecoder().decode([TextBox].self,from:Data(contentsOf:textURL)); for box in saved { addText(box) } }
             catch { textWritable = false; textReadError = "Textfelder konnten nicht geladen werden und werden nicht überschrieben: \(error.localizedDescription)" }
         }
+        updateRetinaScales()
         updatePage(page)
     }
     required init?(coder: NSCoder) { nil }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRetinaScales()
+    }
+    private func updateRetinaScales() {
+        let scale = max(window?.screen.scale ?? UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
+        document.contentScaleFactor = scale
+        document.layer.contentsScale = scale
+        canvas.contentScaleFactor = scale
+        canvas.layer.contentsScale = scale
+        canvas.layer.allowsEdgeAntialiasing = true
+        inkInput.contentScaleFactor = scale
+        inkInput.layer.contentsScale = scale
+        inkDetail.contentScaleFactor = scale
+        inkDetail.layer.contentsScale = scale
+        paperView.contentScaleFactor = scale
+        paperView.layer.contentsScale = scale
+        interaction.contentScaleFactor = scale
+        interaction.layer.contentsScale = scale
+        holdPreviewLayer.contentsScale = scale
+        holdPreviewLayer.allowsEdgeAntialiasing = true
+        laser.contentsScale = scale
+        laserCore.contentsScale = scale
+        laserDot.contentsScale = scale
+        laserDotCore.contentsScale = scale
+    }
     func updatePage(_ page: NotebookPage) {
         let previous = pageMetadata; pageMetadata = page
         guard previous?.nativeSize != page.nativeSize || previous?.quarterTurns != page.quarterTurns || previous?.paper != page.paper || previous?.paperColor != page.paperColor || previous?.pdf != page.pdf || previous?.pdfPage != page.pdfPage else { return }
@@ -1246,7 +1352,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         // While a stroke is live PencilKit redraws the whole canvas in one layer; past this size the
         // existing ink could vanish until the Pencil lifted, so the sharp canvas stays within 8192 pixels (sharp up to about 4.8x on A4).
         // Below 1 the tool width would fall under PencilKit's minimum and strokes would come out thicker than drawn.
-        let longest = max(1, max(document.bounds.width, document.bounds.height) * (window?.screen.scale ?? 2))
+        let longest = max(1, max(document.bounds.width, document.bounds.height) * (window?.screen.scale ?? max(UIScreen.main.scale, 2.0)))
         let budget = max(1, (8192 / longest * 4).rounded(.down) / 4)
         wantedScale = min(PageViewport.maximumZoom, max(1, outerZoom * scroll.zoomScale))
         let target = min(budget, wantedScale)
@@ -1287,6 +1393,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     /// The canvas is laid out `renderScale` times larger, zoomed by the same factor and shrunk back
     /// by a transform: it covers exactly the page, but PencilKit draws at the zoomed resolution.
     private func layoutCanvas() {
+        updateRetinaScales()
         canvas.layoutSharp(covering: document.bounds.size, scale: renderScale)
         inkInput.renderScale = renderScale
     }
@@ -1328,9 +1435,13 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         if !allowHold { holdPreview.resetPreview() }
         interaction.isHidden = !overlay || !writable
         let touches = StylusInputPolicy.drawingTouches(finger: settings.finger, pencilConnected: settings.pencilConnected)
-        panInput?.allowedTouchTypes = touches.map { NSNumber(value: $0.rawValue) }
-        eraseInput?.allowedTouchTypes = touches.map { NSNumber(value: $0.rawValue) }
+        let allowedTypes = touches.map { NSNumber(value: $0.rawValue) }
+        panInput?.allowedTouchTypes = allowedTypes
+        panInput?.isEnabled = tool == .geometry
+        eraseInput?.allowedTouchTypes = allowedTypes
         eraseInput?.isEnabled = tool == .eraser
+        laserInput?.allowedTouchTypes = allowedTypes
+        laserInput?.isEnabled = tool == .laser
         let lassoActive = tool == .lasso && writable
         if !lassoActive && !lasso.isHidden { lasso.clearSelection(animated: false) }
         lasso.isHidden = !lassoActive; lasso.rectangular = settings.rectangularLasso; lasso.filter = LassoFilter(settings: settings); lasso.setAllowedTouches(touches)
@@ -1348,10 +1459,16 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         twoFingerUndo?.isEnabled = writable && !settings.readOnly
         threeFingerRedo?.isEnabled = writable && !settings.readOnly
         tapInput?.allowedTouchTypes = (tool == .eraser ? touches : [.direct, .pencil, .indirectPointer]).map { NSNumber(value: $0.rawValue) }
-        laser.strokeColor = (tool == .laser ? UIColor.systemRed : UIColor(hex: settings.color)).cgColor
-        laser.lineWidth = tool == .laser ? 3 : settings.width
-        laser.fillColor = tool == .geometry && shape.isClosed && settings.fillShapes ? UIColor(hex: settings.color).withAlphaComponent(CGFloat(settings.fillOpacity)).cgColor : nil
-        laser.shadowColor = UIColor.systemRed.cgColor; laser.shadowOpacity = tool == .laser ? 0.8 : 0; laser.shadowRadius = tool == .laser ? 4 : 0
+        laserColor = UIColor(hex: settings.color(for: .laser))
+        if tool == .laser {
+            configureLaserLayers()
+        } else {
+            clearLaserLayers()
+            laser.strokeColor = UIColor(hex: settings.color).cgColor
+            laser.lineWidth = settings.width
+            laser.fillColor = tool == .geometry && shape.isClosed && settings.fillShapes ? UIColor(hex: settings.color).withAlphaComponent(CGFloat(settings.fillOpacity)).cgColor : nil
+            laser.shadowOpacity = 0; laser.shadowRadius = 0
+        }
         for box in boxes { box.isUserInteractionEnabled = tool == .text && writable }
         textChrome.isUserInteractionEnabled = tool == .text && writable
         if tool != .text || !writable { endEditing(true); textChrome.activeBox = nil; StickyPlacement.armed = false }
@@ -1368,13 +1485,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     }
     @objc private func tap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: document)
-        if tool == .eraser { return } // The erase recognizer already handled the contact.
-        if tool == .laser {
-            laser.removeAllAnimations(); laser.fillColor = UIColor.systemRed.cgColor
-            laser.path = UIBezierPath(ovalIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)).cgPath
-            let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.6; laser.opacity = 0; laser.add(fade, forKey: "fade")
-            return
-        }
+        if tool == .eraser || tool == .laser { return } // Dedicated zero-lag recognizers handle eraser and laser contact.
         if tool == .text && textWritable {
             if let existing = boxes.last(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) {
                 textChrome.activeBox = existing
@@ -1429,30 +1540,131 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         if recognizer.state == .ended { onInteraction?(false); laser.path = nil; points.removeAll() }
         if recognizer.state == .cancelled || recognizer.state == .failed { onEraseCancelled?(); onInteraction?(false); laser.path = nil; points.removeAll() }
     }
+    private func configureLaserLayers() {
+        let glow = laserColor.cgColor
+        laser.strokeColor = glow
+        laser.fillColor = nil
+        laser.lineWidth = 6
+        laser.lineCap = .round
+        laser.lineJoin = .round
+        laser.shadowColor = glow
+        laser.shadowOpacity = 0.95
+        laser.shadowRadius = 10
+        laser.shadowOffset = .zero
+        laserCore.strokeColor = UIColor.white.cgColor
+        laserCore.fillColor = nil
+        laserCore.lineWidth = 2.2
+        laserCore.lineCap = .round
+        laserCore.lineJoin = .round
+        laserDot.fillColor = glow
+        laserDot.strokeColor = nil
+        laserDot.shadowColor = glow
+        laserDot.shadowOpacity = 0.95
+        laserDot.shadowRadius = 10
+        laserDot.shadowOffset = .zero
+        laserDotCore.fillColor = UIColor.white.cgColor
+        laserDotCore.strokeColor = nil
+    }
+    private func clearLaserLayers() {
+        laserFadeGeneration &+= 1
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        for layer in [laser, laserCore, laserDot, laserDotCore] {
+            layer.removeAllAnimations()
+            layer.path = nil
+        }
+        laserCore.opacity = 0; laserDot.opacity = 0; laserDotCore.opacity = 0
+        CATransaction.commit()
+    }
+    private func updateLaserHeadDot(at p: CGPoint) {
+        // 12pt colored glowing halo + 6pt bright white center.
+        laserDot.path = UIBezierPath(ovalIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)).cgPath
+        laserDotCore.path = UIBezierPath(ovalIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)).cgPath
+    }
+    private func fadeLayer(_ target: CAShapeLayer, duration: CFTimeInterval) {
+        let anim = CABasicAnimation(keyPath: "opacity")
+        anim.fromValue = target.presentation()?.opacity ?? target.opacity
+        anim.toValue = 0
+        anim.duration = duration
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        target.opacity = 0
+        target.add(anim, forKey: "fade")
+    }
+    @objc private func handleLaser(_ recognizer: UILongPressGestureRecognizer) {
+        guard tool == .laser else { return }
+        let location = recognizer.location(in: document)
+        let p = CGPoint(x: min(max(0, location.x), document.bounds.width), y: min(max(0, location.y), document.bounds.height))
+        switch recognizer.state {
+        case .began:
+            laserFadeGeneration &+= 1
+            points = [p]
+            onInteraction?(true)
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            configureLaserLayers()
+            for layer in [laser, laserCore, laserDot, laserDotCore] { layer.removeAllAnimations() }
+            laser.path = nil; laserCore.path = nil
+            laser.opacity = laserTrail ? 1 : 0
+            laserCore.opacity = laserTrail ? 1 : 0
+            laserDot.opacity = 1
+            laserDotCore.opacity = 1
+            updateLaserHeadDot(at: p)
+            CATransaction.commit()
+        case .changed:
+            if laserTrail {
+                if let last = points.last, hypot(last.x - p.x, last.y - p.y) < 0.5 { return }
+                points.append(p)
+                let smooth = InkBuilder.smoothPath(points: points).cgPath
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                laser.path = smooth
+                laserCore.path = smooth
+                updateLaserHeadDot(at: p)
+                CATransaction.commit()
+            } else {
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                updateLaserHeadDot(at: p)
+                CATransaction.commit()
+            }
+        case .ended:
+            onInteraction?(false)
+            let gen = laserFadeGeneration
+            if laserTrail {
+                fadeLayer(laser, duration: 1.1)
+                fadeLayer(laserCore, duration: 1.1)
+                fadeLayer(laserDot, duration: 0.35)
+                fadeLayer(laserDotCore, duration: 0.35)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.15) { [weak self] in
+                    guard let self, self.laserFadeGeneration == gen else { return }
+                    self.clearLaserLayers()
+                }
+            } else {
+                fadeLayer(laserDot, duration: 0.45)
+                fadeLayer(laserDotCore, duration: 0.45)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self, self.laserFadeGeneration == gen else { return }
+                    self.clearLaserLayers()
+                }
+            }
+            points.removeAll()
+        case .cancelled, .failed:
+            clearLaserLayers()
+            points.removeAll()
+            onInteraction?(false)
+        default: break
+        }
+    }
     @objc private func pan(_ recognizer: UIPanGestureRecognizer) {
-        guard [.geometry, .laser].contains(tool) else { return }
+        guard tool == .geometry else { return }
         let location = recognizer.location(in: document)
         let p = CGPoint(x: min(max(0, location.x), document.bounds.width), y: min(max(0, location.y), document.bounds.height))
         if recognizer.state == .began { start = p; points = [p]; onInteraction?(true); laser.removeAllAnimations(); laser.opacity = 1 }
         else { points.append(p) }
         let path = UIBezierPath(); path.move(to:start)
-        if tool == .geometry {
-            let outline = shape.points(from: start, to: p, samples: points)
-            path.append(GeometricInk.path(outline)); if shape.isClosed { path.close() }
-            if [.elbow, .curve].contains(shape) { path.append(GeometricInk.path(GeometricInk.arrowhead(outline, width: laser.lineWidth))) }
-        }
-        else if tool == .laser {
-            laser.fillColor = laserTrail ? nil : UIColor.systemRed.cgColor
-            if laserTrail { path.append(GeometricInk.path(points)) }
-            else { path.removeAllPoints(); path.append(UIBezierPath(ovalIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6))) }
-        }
-        else { path.addLine(to:p) }
+        let outline = shape.points(from: start, to: p, samples: points)
+        path.append(GeometricInk.path(outline)); if shape.isClosed { path.close() }
+        if [.elbow, .curve].contains(shape) { path.append(GeometricInk.path(GeometricInk.arrowhead(outline, width: laser.lineWidth))) }
         laser.path = path.cgPath
         if recognizer.state == .ended {
-            if tool == .geometry {
-                if let onGeometricShape { onGeometricShape(shape, start, p, points) }
-                else { onShape?(shape.points(from: start, to: p, samples: points), shape.isClosed) }
-            }
+            if let onGeometricShape { onGeometricShape(shape, start, p, points) }
+            else { onShape?(shape.points(from: start, to: p, samples: points), shape.isClosed) }
             onInteraction?(false)
             let animation = CABasicAnimation(keyPath: "opacity"); animation.fromValue = 1; animation.toValue = 0; animation.duration = 0.6; laser.opacity = 0; laser.add(animation,forKey:"fade")
         }
@@ -1782,8 +1994,17 @@ final class InkDetailView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear; isOpaque = false; isUserInteractionEnabled = false; overrideUserInterfaceStyle = .light
         if let tiled = layer as? CATiledLayer { tiled.levelsOfDetail = 7; tiled.levelsOfDetailBias = 5; tiled.tileSize = CGSize(width: 512, height: 512) }
+        let scale = max(UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
     }
     required init?(coder: NSCoder) { nil }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        let scale = max(window?.screen.scale ?? UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
+    }
     func update(_ next: PKDrawing) {
         lock.lock(); drawing = next; lock.unlock()
         if isHidden { dirty = true } else { setNeedsDisplay() }
@@ -1793,6 +2014,9 @@ final class InkDetailView: UIView {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         lock.lock(); let ink = drawing; lock.unlock()
         guard !ink.strokes.isEmpty, ink.bounds.intersects(rect) else { return }
+        c.setShouldAntialias(true)
+        c.setAllowsAntialiasing(true)
+        c.interpolationQuality = .high
         let scale = max(1, min(40, hypot(c.ctm.a, c.ctm.b)))
         let bucket = Int(scale.rounded())
         InkDiagnostics.logOnce(scale: bucket, "ink tile scale=\(scale) rect=\(InkDiagnostics.box(rect))")

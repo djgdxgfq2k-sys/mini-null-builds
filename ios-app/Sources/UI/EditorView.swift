@@ -54,6 +54,7 @@ import PDFKit
     }
     private static let row1 = Color(hex: "#12213F"), row2 = Color(hex: "#1D3561")
     private var item: LibraryItem? { store.item(bookID) }
+    private var isInfiniteWhiteboard: Bool { item?.isInfiniteWhiteboard == true }
     private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); studying = true } : nil }
     private var page: NotebookPage? { guard let pages = item?.pages, pages.indices.contains(pageIndex) else { return nil }; return pages[pageIndex] }
     // Split in two so the type checker can handle the long modifier chain.
@@ -170,10 +171,13 @@ import PDFKit
                             commands: commands,
                             pageIndex: $pageIndex,
                             zoomState: zoom,
-                            onPullToAddPage: { addPage(page.paper, position: 2) }
+                            isInfiniteWhiteboard: isInfiniteWhiteboard,
+                            onPullToAddPage: isInfiniteWhiteboard ? nil : { addPage(page.paper, position: 2) }
                         )
                         if !settings.readOnly { floatingControls.transition(.opacity) }
-                        VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, 33) }
+                        if !isInfiniteWhiteboard {
+                            VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, 33) }
+                        }
                         KnightOverlay(commands: commands, pageSize: page.size, directory: store.directory(bookID)).id("extensions-" + page.id)
                     }
                 }
@@ -321,7 +325,7 @@ import PDFKit
                             .accessibilityValue(editMode.accessibilityValue)
                             .accessibilityAddTraits(editMode.showsDrawingTools ? .isSelected : [])
                         Spacer(minLength: 0)
-                        if !settings.readOnly {
+                        if !settings.readOnly && !isInfiniteWhiteboard {
                             Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
                                 .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -633,15 +637,16 @@ import PDFKit
         runUndoablePageMutation { try PageEditing.rotate(pageID, turns: turns, bookID: bookID, store: store); return nil }
     }
     private func addPage(_ paper: String, position: Int = 1) {
-        guard let pageID = page?.id else { return }
+        guard !isInfiniteWhiteboard, let pageID = page?.id else { return }
         runUndoablePageMutation {
             try PageEditing.insert(relativeTo: pageID, after: position != 0, bookID: bookID, store: store, paper: paper, atEnd: position == 2)
         }
     }
     private func applyPageTemplate(paper: String, paperColor: String, size: CGSize, customTemplatePDF: URL?) {
         guard let pageID = page?.id else { return }
+        let targetSize = isInfiniteWhiteboard ? (page?.nativeSize ?? PageSize.infiniteWhiteboard) : size
         runUndoablePageMutation {
-            try PageEditing.updateTemplate(pageID, paper: paper, paperColor: paperColor, size: size, customTemplatePDF: customTemplatePDF, bookID: bookID, store: store)
+            try PageEditing.updateTemplate(pageID, paper: paper, paperColor: paperColor, size: targetSize, customTemplatePDF: customTemplatePDF, bookID: bookID, store: store)
             return nil
         }
     }

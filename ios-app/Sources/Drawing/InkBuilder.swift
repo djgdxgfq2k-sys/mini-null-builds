@@ -144,18 +144,82 @@ enum InkBuilder {
         }
         if samples.count > 1 { samples[0].force = samples[1].force }
     }
+    /// Builds a smooth quadratic Bezier path through `points` using midpoint interpolation
+    /// for crisp, anti-aliased rendering (e.g., laser pointer trails and live vector previews).
+    static func smoothPath(points: [CGPoint]) -> UIBezierPath {
+        let path = UIBezierPath()
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        if points.count == 1 {
+            path.addLine(to: CGPoint(x: first.x + 0.01, y: first.y))
+            return path
+        }
+        if points.count == 2 {
+            path.addLine(to: points[1])
+            return path
+        }
+        for i in 1 ..< (points.count - 1) {
+            let current = points[i]
+            let next = points[i + 1]
+            let mid = CGPoint(x: (current.x + next.x) * 0.5, y: (current.y + next.y) * 0.5)
+            path.addQuadCurve(to: mid, controlPoint: current)
+        }
+        if let last = points.last {
+            path.addLine(to: last)
+        }
+        return path
+    }
+    /// Zero-phase bidirectional stabilization + quadratic midpoint refinement.
+    /// Removes high-frequency hand jitter without introducing directional lag, while
+    /// preserving the exact sample count and start/end points.
     private static func stabilized(_ samples: [InkSample], strength: CGFloat) -> [InkSample] {
         guard strength > 0, samples.count > 2 else { return samples }
-        var result = [samples[0]], previous = samples[0].point
-        for i in 1..<samples.count {
+        let count = samples.count
+        var forward = [CGPoint](repeating: .zero, count: count)
+        forward[0] = samples[0].point
+        for i in 1 ..< count {
             let dt = max(1.0 / 1000, samples[i].time - samples[i - 1].time)
             let distance = hypot(samples[i].point.x - samples[i - 1].point.x, samples[i].point.y - samples[i - 1].point.y)
             let speed = Double(distance) / dt
-            let alpha = CGFloat(1 / (1 + Double(strength) * 0.04 / (dt * (1 + speed / 1200))))
-            previous = CGPoint(x: previous.x + alpha * (samples[i].point.x - previous.x), y: previous.y + alpha * (samples[i].point.y - previous.y))
-            var next = samples[i]; next.point = previous; result.append(next)
+            let alpha = CGFloat(1 / (1 + Double(strength) * 0.035 / (dt * (1 + speed / 1200))))
+            let prev = forward[i - 1]
+            forward[i] = CGPoint(x: prev.x + alpha * (samples[i].point.x - prev.x),
+                                 y: prev.y + alpha * (samples[i].point.y - prev.y))
         }
-        result[result.count - 1].point = samples[samples.count - 1].point
+        // Backward pass cancels the phase lag of the forward pass so corners stay centered.
+        var backward = [CGPoint](repeating: .zero, count: count)
+        backward[count - 1] = samples[count - 1].point
+        for i in stride(from: count - 2, through: 0, by: -1) {
+            let dt = max(1.0 / 1000, samples[i + 1].time - samples[i].time)
+            let distance = hypot(samples[i + 1].point.x - samples[i].point.x, samples[i + 1].point.y - samples[i].point.y)
+            let speed = Double(distance) / dt
+            let alpha = CGFloat(1 / (1 + Double(strength) * 0.035 / (dt * (1 + speed / 1200))))
+            let next = backward[i + 1]
+            backward[i] = CGPoint(x: next.x + alpha * (samples[i].point.x - next.x),
+                                  y: next.y + alpha * (samples[i].point.y - next.y))
+        }
+        var blended = [CGPoint](repeating: .zero, count: count)
+        blended[0] = samples[0].point
+        blended[count - 1] = samples[count - 1].point
+        for i in 1 ..< (count - 1) {
+            blended[i] = CGPoint(x: (forward[i].x + backward[i].x) * 0.5,
+                                 y: (forward[i].y + backward[i].y) * 0.5)
+        }
+        // Subtle quadratic midpoint refinement for silky curvature without collapsing corners.
+        let refineWeight = min(0.35, strength * 0.35)
+        var result = samples
+        for i in 1 ..< (count - 1) {
+            let midX = (blended[i - 1].x + 2 * blended[i].x + blended[i + 1].x) * 0.25
+            let midY = (blended[i - 1].y + 2 * blended[i].y + blended[i + 1].y) * 0.25
+            result[i].point = CGPoint(
+                x: blended[i].x + (midX - blended[i].x) * refineWeight,
+                y: blended[i].y + (midY - blended[i].y) * refineWeight
+            )
+        }
+        result[0].point = samples[0].point
+        result[count - 1].point = samples[count - 1].point
         return result
     }
     private static func patterned(_ points: [Point], pattern: StrokePattern, width: CGFloat) -> [[Point]] {

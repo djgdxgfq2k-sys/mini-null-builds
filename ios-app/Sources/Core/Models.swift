@@ -32,6 +32,11 @@ struct NotebookPage: Identifiable, Codable, Hashable {
     }
 }
 
+enum PageSize {
+    /// Large logical canvas for single-surface infinite whiteboards (fast and memory-safe on iPadOS GPU/PencilKit).
+    static let infiniteWhiteboard = CGSize(width: 8000, height: 8000)
+}
+
 enum NotebookKind: String, Codable { case notebook, whiteboard, flashcards }
 
 struct LibraryItem: Identifiable, Codable, Equatable {
@@ -50,6 +55,29 @@ struct LibraryItem: Identifiable, Codable, Equatable {
     var deletedPages: [NotebookPage]?
     var originalName: String?
     var warnings: [String] = []
+    var isInfiniteWhiteboard: Bool { kind == .whiteboard }
+
+    fileprivate func normalizedInfiniteWhiteboard() -> LibraryItem {
+        guard isInfiniteWhiteboard else { return self }
+        var copy = self
+        if copy.pages.isEmpty {
+            copy.pages = [
+                NotebookPage(
+                    width: Double(PageSize.infiniteWhiteboard.width),
+                    height: Double(PageSize.infiniteWhiteboard.height),
+                    paper: "dotted",
+                    paperColor: color
+                )
+            ]
+        } else if copy.pages.count == 1,
+                  copy.pages[0].pdf == nil,
+                  copy.pages[0].width == 1122,
+                  copy.pages[0].height == 842 {
+            copy.pages[0].width = Double(PageSize.infiniteWhiteboard.width)
+            copy.pages[0].height = Double(PageSize.infiniteWhiteboard.height)
+        }
+        return copy
+    }
 }
 
 struct ArchiveManifest: Codable {
@@ -124,9 +152,25 @@ struct ArchiveManifest: Codable {
             items.append(item); try save(); return item
         } catch { items.removeAll { $0.id == item.id }; self.error = error.localizedDescription; return nil }
     }
+    @discardableResult func addWhiteboard(title: String, parent: String? = nil, paper: String = "dotted", color: String = "#FFFFFF") -> LibraryItem? {
+        guard writable else { error = "Der gespeicherte Bibliotheksindex muss zuerst wiederhergestellt werden."; return nil }
+        let page = NotebookPage(
+            width: Double(PageSize.infiniteWhiteboard.width),
+            height: Double(PageSize.infiniteWhiteboard.height),
+            paper: paper,
+            paperColor: color
+        )
+        var item = LibraryItem(parent: parent, title: title, kind: .whiteboard, folder: false, color: color, pages: [page])
+        item.created = item.modified
+        do {
+            try FileManager.default.createDirectory(at: directory(item.id), withIntermediateDirectories: true)
+            items.append(item); try save(); return item
+        } catch { items.removeAll { $0.id == item.id }; self.error = error.localizedDescription; return nil }
+    }
     func update(_ item: LibraryItem, deferred: Bool = false) {
-        guard writable, let i = itemIndices[item.id], items[i] != item else { return }
-        let old = items[i]; items[i] = item
+        let normalized = item.normalizedInfiniteWhiteboard()
+        guard writable, let i = itemIndices[normalized.id], items[i] != normalized else { return }
+        let old = items[i]; items[i] = normalized
         if deferred { scheduleSave(); return }
         do { try save() } catch { items[i] = old; self.error = error.localizedDescription }
     }
@@ -216,7 +260,7 @@ struct ArchiveManifest: Codable {
     func open(_ id: String) { guard let it = item(id), !it.folder, !isTrashed(id) else { return }; if !opened.contains(id) { opened.append(id) }; if active != id { active = id } }
     func close(_ id: String) { opened.removeAll { $0 == id }; if active == id { active = opened.last } }
     func addPage(_ id: String, paper: String = "lined") {
-        guard var it = item(id) else { return }; var page = NotebookPage(); page.paper = paper
+        guard var it = item(id), !it.isInfiniteWhiteboard else { return }; var page = NotebookPage(); page.paper = paper
         it.pages.append(page); it.modified = Date(); update(it)
     }
     func toggleFavorite(_ id: String) { guard var it = item(id) else { return }; it.favorite.toggle(); update(it, deferred: true) }

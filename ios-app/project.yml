@@ -55,6 +55,7 @@ targets:
         NSSpeechRecognitionUsageDescription: 'Deine gestartete Aufnahme lokal transkribieren.'
         NSLocalNetworkUsageDescription: 'Deinen unter Verbindungen eingetragenen iDRAC-Server erreichen.'
         NSCameraUsageDescription: 'Dokumente scannen oder ein Foto für dein Notizbuch aufnehmen.'
+        NSPhotoLibraryAddUsageDescription: 'Exportierte Seiten als Bilder direkt in deiner Fotos-App sichern.'
         CFBundleDocumentTypes:
           - CFBundleTypeName: Notebook
             CFBundleTypeRole: Editor

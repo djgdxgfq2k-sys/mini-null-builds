@@ -175,16 +175,11 @@ enum ExportFiles {
 
 /// Renders one notebook into shareable files according to `ExportOptions`.
 @MainActor enum ExportRenderer {
+    /// 3× Retina / high-DPI scale for crisp vector, ink, and PDF rasterization.
+    private static let imageRenderScale: CGFloat = 3.0
+
     static func render(item: LibraryItem, directory: URL, options: ExportOptions) throws -> [URL] {
-        var subset = item
-        var indices: [Int]?
-        if options.format != .native, let wanted = options.pageIndices {
-            let valid = wanted.filter { item.pages.indices.contains($0) }
-            guard !valid.isEmpty else { throw NotebookError.invalid("Keine Seiten ausgewählt.") }
-            subset.pages = valid.map { item.pages[$0] }
-            indices = valid
-        }
-        guard !subset.pages.isEmpty else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
+        let (subset, indices) = try prepareSubset(item: item, options: options)
         let custom = options.fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let base = custom.isEmpty
             ? ExportNaming.defaultName(title: item.title, pageIndices: indices, totalPages: item.pages.count)
@@ -201,6 +196,39 @@ enum ExportFiles {
         case .image:
             return try renderImages(subset: subset, indices: indices, directory: directory, base: base, options: options)
         }
+    }
+
+    /// Renders every selected page as a high-DPI `UIImage` in page order (for direct Photos saving and image Share Sheet).
+    static func renderUIImages(item: LibraryItem, directory: URL, options: ExportOptions) throws -> [UIImage] {
+        let (subset, _) = try prepareSubset(item: item, options: options)
+        let temp = try ExportFiles.url(name: "render", ext: "pdf")
+        defer { ExportFiles.remove(temp) }
+        try NotebookArchive.exportPDF(item: subset, directory: directory, to: temp, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations)
+        guard let document = PDFDocument(url: temp), document.pageCount > 0 else {
+            throw NotebookError.invalid("Bilder konnten nicht erstellt werden.")
+        }
+        var images: [UIImage] = []
+        images.reserveCapacity(document.pageCount)
+        for position in 0..<document.pageCount {
+            guard let page = document.page(at: position),
+                  let image = renderImage(page, opaque: options.includeBackground) else { continue }
+            images.append(image)
+        }
+        guard !images.isEmpty else { throw NotebookError.invalid("Bilder konnten nicht erstellt werden.") }
+        return images
+    }
+
+    private static func prepareSubset(item: LibraryItem, options: ExportOptions) throws -> (subset: LibraryItem, indices: [Int]?) {
+        var subset = item
+        var indices: [Int]?
+        if options.format != .native, let wanted = options.pageIndices {
+            let valid = wanted.filter { item.pages.indices.contains($0) }
+            guard !valid.isEmpty else { throw NotebookError.invalid("Keine Seiten ausgewählt.") }
+            subset.pages = valid.map { item.pages[$0] }
+            indices = valid
+        }
+        guard !subset.pages.isEmpty else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
+        return (subset, indices)
     }
 
     private static func renderImages(subset: LibraryItem, indices: [Int]?, directory: URL, base: String, options: ExportOptions) throws -> [URL] {
@@ -234,22 +262,31 @@ enum ExportFiles {
         }
     }
 
-    private static func pngData(_ page: PDFPage, opaque: Bool) -> Data? {
+    private static func renderImage(_ page: PDFPage, opaque: Bool, scale: CGFloat = imageRenderScale) -> UIImage? {
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
-        let scale: CGFloat = 2
-        let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let size = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = opaque
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let cg = context.cgContext
-            if opaque { UIColor.white.setFill(); cg.fill(CGRect(origin: .zero, size: size)) }
+            cg.interpolationQuality = .high
+            cg.setShouldAntialias(true)
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldSmoothFonts(true)
+            if opaque {
+                UIColor.white.setFill()
+                cg.fill(CGRect(origin: .zero, size: size))
+            }
             cg.translateBy(x: 0, y: size.height)
             cg.scaleBy(x: scale, y: -scale)
             cg.translateBy(x: -bounds.minX, y: -bounds.minY)
             page.draw(with: .mediaBox, to: cg)
         }
-        return image.pngData()
+    }
+
+    private static func pngData(_ page: PDFPage, opaque: Bool) -> Data? {
+        renderImage(page, opaque: opaque)?.pngData()
     }
 }

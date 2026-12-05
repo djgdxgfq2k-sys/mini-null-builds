@@ -50,11 +50,22 @@ final class InkInputView: UIView {
         preview.maximumSupportedContentVersion = .latest
         preview.overrideUserInterfaceStyle = .light; overrideUserInterfaceStyle = .light
         addSubview(preview)
+        updateRetinaScale()
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.finishPendingStroke() } }
     }
     deinit { if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) } }
     required init?(coder: NSCoder) { nil }
-    override func layoutSubviews() { super.layoutSubviews(); preview.layoutSharp(covering: bounds.size, scale: renderScale) }
+    override func didMoveToWindow() { super.didMoveToWindow(); updateRetinaScale() }
+    override func layoutSubviews() { super.layoutSubviews(); updateRetinaScale(); preview.layoutSharp(covering: bounds.size, scale: renderScale) }
+    private func updateRetinaScale() {
+        let scale = max(window?.screen.scale ?? UIScreen.main.scale, 2.0)
+        contentScaleFactor = scale
+        layer.contentsScale = scale
+        layer.allowsEdgeAntialiasing = true
+        preview.contentScaleFactor = scale
+        preview.layer.contentsScale = scale
+        preview.layer.allowsEdgeAntialiasing = true
+    }
     func configure(_ value: ToolSettings, writable: Bool) {
         settings = value
         enabled = writable && !value.appleInk && [.pen, .pencil, .marker, .shapes].contains(value.tool)
@@ -113,6 +124,8 @@ final class InkInputView: UIView {
         guard active else { return }
         completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil; cancelPreview(); refreshShapeRecognition()
         let strokes = InkBuilder.strokes(samples, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized)
+        // Lock the live preview to the exact committed strokes so lifting the Pencil never causes a visual jump.
+        preview.drawing = PKDrawing(strokes: strokes)
         active = false; activeTouch = nil; awaitingEnd = false; samples.removeAll(keepingCapacity: true)
         pendingPreview = generation
         onCommit?(strokes); restoreScrolling(); onInteraction?(false)
@@ -137,7 +150,7 @@ final class InkInputView: UIView {
             self.refreshPreview(predicted: predicted)
         }
         previewTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60.0, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 120.0, execute: task)
     }
     private func refreshPreview(predicted: [InkSample]) {
         cancelPreview()
@@ -260,6 +273,10 @@ extension PKCanvasView {
     /// it covers exactly `size` in its superview, but PencilKit renders at the zoomed resolution.
     func layoutSharp(covering size: CGSize, scale z: CGFloat) {
         guard size.width > 0, size.height > 0, z > 0 else { return }
+        let retina = max(window?.screen.scale ?? UIScreen.main.scale, 2.0)
+        if contentScaleFactor != retina { contentScaleFactor = retina }
+        if layer.contentsScale != retina { layer.contentsScale = retina }
+        layer.allowsEdgeAntialiasing = true
         // Re-applying the same layout mid-stroke made PencilKit drop its rendered ink; only change what changed.
         let target = CGSize(width: size.width * z, height: size.height * z)
         if abs(zoomScale - z) < 0.0001, abs(bounds.width - target.width) < 0.5, abs(bounds.height - target.height) < 0.5,

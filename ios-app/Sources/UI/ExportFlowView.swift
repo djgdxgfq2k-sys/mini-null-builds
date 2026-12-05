@@ -1,20 +1,35 @@
+import Photos
 import SwiftUI
 import UIKit
 
-/// Share sheet for one or several exported files.
+/// Share sheet for exported files (`[URL]`) or images (`[UIImage]`).
+/// Passing `[UIImage]` directly ensures iOS's native Share Sheet offers "Bild sichern" / "X Bilder sichern".
 @MainActor struct ShareItemsView: UIViewControllerRepresentable {
-    let urls: [URL]
+    let items: [Any]
     var onComplete: (() -> Void)? = nil
+
+    init(items: [Any], onComplete: (() -> Void)? = nil) {
+        self.items = items
+        self.onComplete = onComplete
+    }
+
+    init(urls: [URL], onComplete: (() -> Void)? = nil) {
+        self.items = urls
+        self.onComplete = onComplete
+    }
+
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         controller.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
         return controller
     }
+
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-/// Export options sheet (Goodnotes 1:1 style): circular header controls, 3 format cards,
-/// collapsible options disclosure, clean filename field, compact page range, and green toggles.
+/// Export options sheet (Goodnotes 1:1 style): circular header controls, 3 format cards
+/// with custom vector icons, collapsible options disclosure, clean filename field,
+/// compact page range, green toggles, and direct saving to the iOS Fotos app.
 /// Used by the notebook share popover, the page sidebar, the library cover menu and library multi-select.
 @MainActor struct ExportFlowView: View {
     private enum Palette {
@@ -22,7 +37,7 @@ import UIKit
         static let closeFill = Color(hex: "#2C2C2E")
         static let confirmFill = Color(hex: "#6BB8F7")
         static let cardFill = Color(hex: "#1E2023")
-        static let cardBorder = Color(hex: "#383A3E")
+        static let cardBorder = Color(hex: "#45474B")
         static let selectedCardFill = Color(hex: "#232B38")
         static let selectedAccent = Color(hex: "#8CC4F8")
         static let disclosureBlue = Color(hex: "#3DA6FF")
@@ -32,6 +47,20 @@ import UIKit
         static let labelSecondary = Color(hex: "#8E8E93")
         static let subtitleGray = Color(hex: "#AEAEB2")
         static let toggleGreen = Color(hex: "#30D158")
+    }
+
+    private enum PhotosSaveError: LocalizedError {
+        case permissionDenied
+        case noImages
+
+        var errorDescription: String? {
+            switch self {
+            case .permissionDenied:
+                return "Zugriff auf Fotos verweigert. Bitte in den Einstellungen unter Datenschutz > Fotos erlauben."
+            case .noImages:
+                return "Bilder konnten nicht erstellt werden."
+            }
+        }
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -48,7 +77,10 @@ import UIKit
     @State private var showOptions = true
     @State private var pickingPages = false
     @State private var busy = false
+    @State private var savingToPhotos = false
     @State private var errorText: String?
+    @State private var successText: String?
+    @State private var shareItems: [Any] = []
     @State private var shareURLs: [URL] = []
     @State private var sharing = false
 
@@ -74,8 +106,12 @@ import UIKit
         return chosenIndices(item)?.count ?? item.pages.count
     }
 
+    private var totalExportedPages: Int {
+        notebooks.reduce(0) { $0 + exportedPageCount($1) }
+    }
+
     private var canRun: Bool {
-        guard !busy, !notebooks.isEmpty else { return false }
+        guard !busy, !savingToPhotos, !notebooks.isEmpty else { return false }
         if let item = single, let indices = chosenIndices(item) { return !indices.isEmpty }
         return true
     }
@@ -118,8 +154,14 @@ import UIKit
                                 optionsSection
                             }
                         }
+                        if format == .image {
+                            saveToPhotosButton
+                        }
                         if notebooks.isEmpty {
                             statusBanner("Keine exportierbaren Seiten.", color: Palette.labelSecondary)
+                        }
+                        if let successText {
+                            confirmationBanner(successText)
                         }
                         if let errorText {
                             statusBanner(errorText, color: .red)
@@ -132,10 +174,16 @@ import UIKit
             }
         }
         .preferredColorScheme(.dark)
-        .presentationDetents([.large])
         .presentationBackground(Palette.surface)
         .presentationCornerRadius(28)
+        .modifier(ReferenceFormSizing())
+        .onChange(of: format) { _, _ in
+            successText = nil
+            errorText = nil
+        }
         .onChange(of: scope) { _, newScope in
+            successText = nil
+            errorText = nil
             if newScope == .selection, selection.isEmpty { pickingPages = true }
         }
         .onAppear {
@@ -157,7 +205,7 @@ import UIKit
             }
         }
         .sheet(isPresented: $sharing, onDismiss: cleanup) {
-            ShareItemsView(urls: shareURLs) {
+            ShareItemsView(items: shareItems) {
                 sharing = false
                 cleanup()
                 dismiss()
@@ -182,7 +230,7 @@ import UIKit
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .background(Palette.closeFill, in: Circle())
-                        .overlay { Circle().stroke(Color.white.opacity(0.10), lineWidth: 1) }
+                        .overlay { Circle().stroke(Color.white.opacity(0.12), lineWidth: 1) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Abbrechen")
@@ -219,12 +267,13 @@ import UIKit
         HStack(spacing: 12) {
             ForEach(ExportFormat.allCases) { candidate in
                 let isSelected = format == candidate
+                let tint: Color = isSelected ? Palette.selectedAccent : .white
                 Button { format = candidate } label: {
                     ZStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(candidate.title)
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(isSelected ? Palette.selectedAccent : .white)
+                                .foregroundStyle(tint)
                                 .lineLimit(1)
                             if candidate == .pdf {
                                 Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
@@ -235,9 +284,7 @@ import UIKit
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                        Image(systemName: formatIcon(for: candidate))
-                            .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(isSelected ? Palette.selectedAccent : .white)
+                        ExportFormatIconView(format: candidate, tint: tint)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     }
                     .padding(.horizontal, 14)
@@ -260,14 +307,6 @@ import UIKit
                 .buttonStyle(.plain)
                 .accessibilityLabel(candidate.title)
             }
-        }
-    }
-
-    private func formatIcon(for candidate: ExportFormat) -> String {
-        switch candidate {
-        case .pdf: return "doc.richtext"
-        case .image: return "photo"
-        case .native: return "square.and.pencil"
         }
     }
 
@@ -296,6 +335,7 @@ import UIKit
     @ViewBuilder private func fileNameSection(_ item: LibraryItem) -> some View {
         let indices = chosenIndices(item)
         let automatic = ExportNaming.defaultName(title: item.title, pageIndices: indices, totalPages: item.pages.count)
+        let displayedExt = (format == .image && zipImages && exportedPageCount(item) > 1) ? "zip" : format.fileExtension
         VStack(alignment: .leading, spacing: 8) {
             Text("Dateiname")
                 .font(.system(size: 14, weight: .medium))
@@ -313,7 +353,7 @@ import UIKit
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
 
-                Text("." + format.fileExtension)
+                Text("." + displayedExt)
                     .font(.system(size: 15))
                     .foregroundStyle(Palette.labelSecondary)
             }
@@ -420,6 +460,51 @@ import UIKit
         }
     }
 
+    // MARK: - Direct Save to Fotos Button
+
+    private var saveToPhotosButton: some View {
+        let count = totalExportedPages
+        let subtitle = count > 1 ? "\(count) Bilder" : "1 Bild"
+        return Button { saveDirectlyToPhotos() } label: {
+            HStack(spacing: 10) {
+                if savingToPhotos {
+                    ProgressView()
+                        .tint(Palette.selectedAccent)
+                } else {
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Palette.selectedAccent)
+                }
+
+                Text("In Fotos sichern")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+
+                Spacer()
+
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.selectedAccent)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(
+                Palette.selectedCardFill,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Palette.selectedAccent.opacity(0.65), lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canRun)
+        .opacity(canRun || savingToPhotos ? 1 : 0.45)
+        .accessibilityLabel("In Fotos sichern")
+    }
+
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             Text(title)
@@ -448,30 +533,122 @@ import UIKit
             .background(Palette.fieldFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // MARK: - Export Action
+    private func confirmationBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Palette.toggleGreen)
+            Text(message)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(
+            Palette.toggleGreen.opacity(0.16),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Palette.toggleGreen.opacity(0.45), lineWidth: 1)
+        }
+    }
+
+    // MARK: - Export Actions
+
+    private func makeOptions(for item: LibraryItem) -> ExportOptions {
+        let isSingle = single != nil
+        return ExportOptions(
+            format: format,
+            fileName: isSingle ? customName : nil,
+            pageIndices: isSingle ? chosenIndices(item) : nil,
+            includeBackground: includeBackground,
+            includeAnnotations: includeAnnotations,
+            zipImages: zipImages,
+            pdfMode: pdfMode
+        )
+    }
+
+    private func renderAllImages() throws -> [UIImage] {
+        var images: [UIImage] = []
+        for item in notebooks {
+            let options = makeOptions(for: item)
+            images += try ExportRenderer.renderUIImages(item: item, directory: store.directory(item.id), options: options)
+        }
+        guard !images.isEmpty else { throw PhotosSaveError.noImages }
+        return images
+    }
+
+    private func saveDirectlyToPhotos() {
+        errorText = nil
+        successText = nil
+        savingToPhotos = true
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            do {
+                let images = try renderAllImages()
+                try await saveImagesToPhotos(images)
+                savingToPhotos = false
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    successText = images.count == 1
+                        ? "Bild in Fotos gesichert"
+                        : "\(images.count) Bilder in Fotos gesichert"
+                }
+            } catch {
+                savingToPhotos = false
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    errorText = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func saveImagesToPhotos(_ images: [UIImage]) async throws {
+        guard !images.isEmpty else { throw PhotosSaveError.noImages }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw PhotosSaveError.permissionDenied
+        }
+        let baseDate = Date()
+        try await PHPhotoLibrary.shared().performChanges {
+            for (offset, image) in images.enumerated() {
+                let request = PHAssetChangeRequest.creationRequestForAsset(from: image)
+                // Strictly ascending timestamps preserve exact page order in the Fotos library.
+                request.creationDate = baseDate.addingTimeInterval(TimeInterval(offset - images.count))
+            }
+        }
+    }
 
     private func run() {
         errorText = nil
+        successText = nil
         busy = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
+            if format == .image && !zipImages {
+                do {
+                    let images = try renderAllImages()
+                    busy = false
+                    shareURLs = []
+                    shareItems = images
+                    sharing = true
+                } catch {
+                    busy = false
+                    errorText = error.localizedDescription
+                }
+                return
+            }
+
             var urls: [URL] = []
             do {
                 for item in notebooks {
-                    let isSingle = single != nil
-                    let options = ExportOptions(
-                        format: format,
-                        fileName: isSingle ? customName : nil,
-                        pageIndices: isSingle ? chosenIndices(item) : nil,
-                        includeBackground: includeBackground,
-                        includeAnnotations: includeAnnotations,
-                        zipImages: zipImages,
-                        pdfMode: pdfMode
-                    )
+                    let options = makeOptions(for: item)
                     urls += try ExportRenderer.render(item: item, directory: store.directory(item.id), options: options)
                 }
                 busy = false
                 shareURLs = urls
+                shareItems = urls
                 sharing = true
             } catch {
                 for url in urls { ExportFiles.remove(url) }
@@ -484,5 +661,128 @@ import UIKit
     private func cleanup() {
         for url in shareURLs { ExportFiles.remove(url) }
         shareURLs = []
+        shareItems = []
+    }
+}
+
+// MARK: - Custom Vector Format Icons (1:1 Goodnotes Export Cards)
+
+private struct ExportFormatIconView: View {
+    let format: ExportFormat
+    let tint: Color
+
+    var body: some View {
+        switch format {
+        case .pdf:
+            PDFFormatIconShape()
+                .stroke(tint, style: StrokeStyle(lineWidth: 1.85, lineCap: .round, lineJoin: .round))
+                .frame(width: 26, height: 26)
+        case .image:
+            ImageFormatIconView(tint: tint)
+                .frame(width: 26, height: 22)
+        case .native:
+            NativeFormatIconView(tint: tint)
+                .frame(width: 24, height: 24)
+        }
+    }
+}
+
+/// Adobe-style PDF trefoil ribbon icon.
+private struct PDFFormatIconShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let x0 = rect.minX
+        let y0 = rect.minY
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: x0 + x * w, y: y0 + y * h)
+        }
+
+        var path = Path()
+        path.move(to: p(0.46, 0.14))
+        // Top loop
+        path.addCurve(to: p(0.54, 0.18), control1: p(0.46, 0.04), control2: p(0.56, 0.04))
+        // Left spine down to bottom-left loop
+        path.addCurve(to: p(0.14, 0.86), control1: p(0.50, 0.44), control2: p(0.34, 0.72))
+        // Bottom-left loop
+        path.addCurve(to: p(0.18, 0.72), control1: p(0.04, 0.92), control2: p(0.06, 0.78))
+        // Horizontal crossbar to right loop
+        path.addCurve(to: p(0.86, 0.64), control1: p(0.38, 0.62), control2: p(0.68, 0.60))
+        // Right loop
+        path.addCurve(to: p(0.80, 0.76), control1: p(0.98, 0.67), control2: p(0.94, 0.79))
+        // Right spine back to top loop
+        path.addCurve(to: p(0.46, 0.14), control1: p(0.62, 0.70), control2: p(0.46, 0.44))
+        return path
+    }
+}
+
+/// Rounded frame with sun circle and crisp mountain peaks.
+private struct ImageFormatIconView: View {
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                .stroke(tint, lineWidth: 1.75)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+
+                // Sun circle
+                Circle()
+                    .stroke(tint, lineWidth: 1.55)
+                    .frame(width: h * 0.22, height: h * 0.22)
+                    .position(x: w * 0.30, y: h * 0.34)
+
+                // Mountain peaks
+                Path { path in
+                    path.move(to: CGPoint(x: w * 0.08, y: h * 0.84))
+                    path.addLine(to: CGPoint(x: w * 0.34, y: h * 0.56))
+                    path.addLine(to: CGPoint(x: w * 0.49, y: h * 0.70))
+                    path.addLine(to: CGPoint(x: w * 0.70, y: h * 0.40))
+                    path.addLine(to: CGPoint(x: w * 0.92, y: h * 0.84))
+                }
+                .stroke(tint, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+            }
+        }
+    }
+}
+
+/// Notebook-pen rounded square icon matching the native format card.
+private struct NativeFormatIconView: View {
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(tint, lineWidth: 1.7)
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+
+                Path { path in
+                    // Note lines inside the rounded square
+                    path.move(to: CGPoint(x: w * 0.24, y: h * 0.35))
+                    path.addLine(to: CGPoint(x: w * 0.54, y: h * 0.35))
+
+                    path.move(to: CGPoint(x: w * 0.24, y: h * 0.54))
+                    path.addLine(to: CGPoint(x: w * 0.46, y: h * 0.54))
+
+                    path.move(to: CGPoint(x: w * 0.24, y: h * 0.72))
+                    path.addLine(to: CGPoint(x: w * 0.58, y: h * 0.72))
+
+                    // Diagonal stylus / pen nib from top-right
+                    path.move(to: CGPoint(x: w * 0.82, y: h * 0.24))
+                    path.addLine(to: CGPoint(x: w * 0.60, y: h * 0.62))
+                    path.addLine(to: CGPoint(x: w * 0.57, y: h * 0.68))
+                    path.addLine(to: CGPoint(x: w * 0.64, y: h * 0.65))
+                    path.addLine(to: CGPoint(x: w * 0.86, y: h * 0.27))
+                    path.closeSubpath()
+                }
+                .stroke(tint, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+            }
+        }
     }
 }
