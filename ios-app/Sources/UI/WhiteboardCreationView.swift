@@ -35,16 +35,19 @@ struct WhiteboardCreationView: View {
     @State private var paper = "dotted"
     @State private var color = "#FFFFFF"
     @State private var template: WhiteboardTemplate?
+    @AppStorage("nullmini.language") private var language = "Auto Detect"
     private let patterns = [("dotted", "Gepunktetes Raster"), ("grid", "Kariert"), ("lined", "Liniert"), ("blank", "Leer")]
     private var patternName: String { patterns.first { $0.0 == paper }?.1 ?? "Leer" }
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }.accessibilityLabel("Abbrechen")
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }
+                    .accessibilityLabel(CreationAccessibility.cancelLabel)
                 Spacer(); Text("Neues Whiteboard").font(.system(size: 17, weight: .semibold)); Spacer()
                 Button {
                     create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Whiteboard" : title, paper, color, template); dismiss()
-                } label: { Image(systemName: "checkmark").font(.system(size: 27, weight: .light)).frame(width: 44, height: 44).background(Color(referenceHex: "#7CAFE7"), in: Circle()) }.accessibilityLabel("Whiteboard erstellen")
+                } label: { Image(systemName: "checkmark").font(.system(size: 27, weight: .light)).frame(width: 44, height: 44).background(Color(referenceHex: "#7CAFE7"), in: Circle()) }
+                    .accessibilityLabel(CreationAccessibility.createWhiteboardLabel)
             }.padding(10)
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 14) {
@@ -58,19 +61,28 @@ struct WhiteboardCreationView: View {
                 }.frame(width: 244)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(spacing: 0) {
-                        HStack(spacing: 16) { Text("Name"); TextField("Unbenanntes Whiteboard", text: $title) }.frame(height: 44).padding(.horizontal, 16)
+                        HStack(spacing: 16) { Text("Name"); TextField("Unbenanntes Whiteboard", text: $title).accessibilityLabel("Name") }.frame(height: 44).padding(.horizontal, 16)
                         Divider().padding(.leading, 16)
-                        HStack { Text("Sprache"); Spacer(); Text("Deutsch").foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16)
+                        Menu {
+                            ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in
+                                Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice }
+                            }
+                        } label: {
+                            HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle())
+                        }
                     }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                     VStack(alignment: .leading, spacing: 8) {
                         Text("HINTERGRUND").font(.system(size: 12)).foregroundStyle(Theme.secondary).padding(.leading, 16)
                         VStack(spacing: 0) {
                             Menu {
-                                ForEach(patterns, id: \.0) { value, label in Button(label) { paper = value; template = nil } }
-                            } label: { HStack { Text("Muster"); Spacer(); Text(patternName).foregroundStyle(Theme.secondary); Image(systemName: "chevron.up.chevron.down").font(.system(size: 13)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16) }
+                                ForEach(patterns, id: \.0) { value, label in Button(label) { withAnimation(.easeInOut(duration: 0.15)) { paper = value; template = nil } } }
+                            } label: { HStack { Text("Muster"); Spacer(); Text(patternName).foregroundStyle(Theme.secondary); Image(systemName: "chevron.up.chevron.down").font(.system(size: 13)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
                             Divider().padding(.leading, 16)
-                            Menu { Button("Weiß") { color = "#FFFFFF" }; Button("Dunkel") { color = "#1B1C1C" } } label: {
-                                HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: color)).frame(width: 22, height: 22); Text(color == "#FFFFFF" ? "Weiß" : "Dunkel").foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16)
+                            Menu {
+                                Button("Weiß") { withAnimation(.easeInOut(duration: 0.15)) { color = "#FFFFFF" } }
+                                Button("Dunkel") { withAnimation(.easeInOut(duration: 0.15)) { color = "#1B1C1C" } }
+                            } label: {
+                                HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: color)).frame(width: 22, height: 22); Text(PaperColorNaming.localizedName(for: color)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle())
                             }
                         }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                     }
@@ -86,12 +98,16 @@ struct WhiteboardCreationView: View {
                             ScrollView(.horizontal) {
                                 HStack(alignment: .top, spacing: 16) {
                                     ForEach(entries) { entry in
-                                        Button { template = entry } label: {
+                                        let isSelected = template?.id == entry.id
+                                        Button { withAnimation(.easeInOut(duration: 0.15)) { template = entry } } label: {
                                             VStack(spacing: 14) {
-                                                if let image = entry.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit().frame(width: 206, height: 154.5).clipShape(RoundedRectangle(cornerRadius: 15)).overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(template?.id == entry.id ? Theme.accent : .clear, lineWidth: 3) } }
+                                                if let image = entry.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit().frame(width: 206, height: 154.5).clipShape(RoundedRectangle(cornerRadius: 15)).overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(isSelected ? Theme.accent : .clear, lineWidth: 3) } }
                                                 Text(entry.name).font(.system(size: 12))
                                             }.frame(width: 206)
-                                        }.accessibilityHint("Als festen Whiteboard-Hintergrund auswählen")
+                                        }
+                                        .accessibilityLabel(entry.name)
+                                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                        .accessibilityHint("Als festen Whiteboard-Hintergrund auswählen")
                                     }
                                 }.padding(.horizontal, 20)
                             }.scrollIndicators(.hidden)

@@ -6,6 +6,50 @@ enum EditorMotion {
     static let selection = Animation.easeInOut(duration: 0.15)
     /// The floating sub-toolbar fades in, cross-fades its contents and resizes its width in about 4 frames, without sliding.
     static let subbar = Animation.easeInOut(duration: 0.16)
+    /// Read-only / Bearbeitungsmodus toggle collapses and restores the drawing tool strip smoothly.
+    static let editMode = Animation.easeInOut(duration: 0.22)
+}
+
+/// Canonical German labels for the Goodnotes-parity editor chrome, sidebars, and popovers.
+enum EditorChromeLabels {
+    static let home = "Startseite"
+    static let documentOptions = "Dokumentoptionen"
+    static let sidebar = "Seitenleiste"
+    static let pageGrid = "Seitenraster-Ansicht"
+    static let searchDocument = "Dokument durchsuchen"
+    static let bookmarks = "Lesezeichen"
+    static let assistant = "KI-Assistent"
+    static let editMode = "Bearbeitungsmodus"
+    static let readOnlyMode = "Nur lesen"
+    static let editingActive = "Aktiv"
+    static let enableEditing = "Bearbeiten einschalten"
+    static let addPage = "Neue Seite"
+    static let share = "Teilen"
+    static let shareAndExport = "Teilen und Exportieren"
+    static let more = "Mehr"
+    static let fillBucket = "Fülleimer"
+    static let drawShape = "Formen zeichnen"
+    static let tape = "Klebeband"
+}
+
+/// Pure state-transition model for toggling Goodnotes `Bearbeitungsmodus` (edit vs. read-only mode).
+struct EditorEditModeTransition: Equatable {
+    var readOnly: Bool
+    var showsDrawingTools: Bool { !readOnly }
+    var showsFloatingControls: Bool { !readOnly }
+    var toolbarAssetName: String { readOnly ? "navbar/pen" : "navbar/pen_selected" }
+    var accessibilityLabel: String { EditorChromeLabels.editMode }
+    var accessibilityValue: String { readOnly ? EditorChromeLabels.readOnlyMode : EditorChromeLabels.editingActive }
+
+    mutating func toggle() {
+        readOnly.toggle()
+    }
+
+    @discardableResult
+    static func applyToggle(to settings: inout ToolSettings) -> EditorEditModeTransition {
+        settings.readOnly.toggle()
+        return EditorEditModeTransition(readOnly: settings.readOnly)
+    }
 }
 
 /// Top-bar buttons show a translucent rounded highlight while pressed, then fade it out.

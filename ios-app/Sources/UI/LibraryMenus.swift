@@ -85,3 +85,149 @@ private extension View {
             .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
     }
 }
+
+// MARK: - Goodnotes-Style Top-Right Menü Popover & Sheet Wiring
+
+enum LibraryProfileSheet: String, CaseIterable, Identifiable {
+    case settings = "Einstellungen"
+    case templates = "Notizbuch-Vorlagen verwalten"
+    case cloudBackup = "Cloud & Backup"
+    case integrations = "Integrations"
+    case about = "Über"
+
+    var id: String { rawValue }
+}
+
+@MainActor struct LibraryProfileMenuPopover: View {
+    let onNavigateDocuments: () -> Void
+    let onNavigateTrash: () -> Void
+    let onSelectSheet: (LibraryProfileSheet) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "person.fill")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color(hex: "#9A5235"), in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("NullMini")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Lokales Konto")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            divider
+
+            menuRow("Dokumente", symbol: "folder", action: onNavigateDocuments)
+            menuRow("Papierkorb", symbol: "trash", action: onNavigateTrash)
+
+            divider
+
+            menuRow("Einstellungen", symbol: "gearshape") { onSelectSheet(.settings) }
+            menuRow("Notizbuch-Vorlagen verwalten", symbol: "doc.on.doc") { onSelectSheet(.templates) }
+            menuRow("Cloud & Backup", symbol: "icloud") { onSelectSheet(.cloudBackup) }
+            menuRow("Integrations", symbol: "puzzlepiece.extension") { onSelectSheet(.integrations) }
+
+            divider
+
+            menuRow("Über", symbol: "info.circle") { onSelectSheet(.about) }
+        }
+        .padding(.vertical, 6)
+        .frame(width: 280)
+        .foregroundStyle(.white)
+        .buttonStyle(.solidPlain)
+        .background(Theme.popover)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(.white.opacity(0.1))
+            .frame(height: 0.5)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+    }
+
+    private func menuRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 38)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+    }
+}
+
+/// Drop-in replacement for the top-right `Profil` / `Menü` control in `LibraryView`.
+@MainActor struct LibraryProfileMenuButton: View {
+    var store: LibraryStore? = nil
+    var sync: LibrarySyncService? = nil
+    @ObservedObject var settings: GoodnotesSettingsStore = .shared
+    let onNavigateDocuments: () -> Void
+    let onNavigateTrash: () -> Void
+    var onSynced: () -> Void = {}
+
+    @State private var menuPresented = false
+    @State private var activeSheet: LibraryProfileSheet?
+
+    var body: some View {
+        Button {
+            menuPresented.toggle()
+        } label: {
+            Image(systemName: "person.fill")
+                .font(.system(size: 16))
+                .frame(width: 32, height: 32)
+                .background(Color(hex: "#9A5235"), in: Circle())
+                .frame(width: 46, height: 40)
+        }
+        .accessibilityLabel("Menü")
+        .goodnotesPopover(isPresented: $menuPresented, arrowEdge: .top) {
+            LibraryProfileMenuPopover(
+                onNavigateDocuments: {
+                    menuPresented = false
+                    onNavigateDocuments()
+                },
+                onNavigateTrash: {
+                    menuPresented = false
+                    onNavigateTrash()
+                },
+                onSelectSheet: { sheet in
+                    menuPresented = false
+                    activeSheet = sheet
+                }
+            )
+        }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .settings:
+                GoodnotesSettingsSheet(settings: settings, store: store)
+            case .templates:
+                TemplateManagerView(customStore: .shared, settings: settings)
+            case .cloudBackup:
+                CloudBackupView(settings: settings, store: store, sync: sync, onSynced: onSynced)
+            case .integrations:
+                IntegrationsView(settings: settings)
+            case .about:
+                AboutNullMiniView(store: store)
+            }
+        }
+    }
+}

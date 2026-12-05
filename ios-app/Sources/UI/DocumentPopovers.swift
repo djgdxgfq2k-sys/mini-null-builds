@@ -43,6 +43,10 @@ struct PageAddPopover: View {
 }
 
 struct ExportPopover: View {
+    static let title = EditorChromeLabels.shareAndExport
+    static let exportSectionTitle = "Exportieren"
+    static let notebookSectionTitle = "Notizbuch"
+
     let exportPage: () -> Void
     let exportAll: () -> Void
     let exportNative: () -> Void
@@ -55,8 +59,8 @@ struct ExportPopover: View {
     var shareLink: (() -> Void)? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Teilen und Exportieren").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
-            Text("Export").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+            Text(Self.title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
+            Text(Self.exportSectionTitle).font(.system(size: 13)).foregroundStyle(Theme.secondary)
             ReferenceActionGroup {
                 ReferenceActionRow("Diese Seite exportieren", asset: "files/file-download-01", action: exportPage)
                 if let exportRange { ReferenceActionRow("Seiten auswählen …", system: "doc.on.doc", action: exportRange) }
@@ -68,7 +72,7 @@ struct ExportPopover: View {
                     ReferenceActionRow("Drucken", system: "printer", action: printDocument)
                 }
             }
-            Text("Notizbuch").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+            Text(Self.notebookSectionTitle).font(.system(size: 13)).foregroundStyle(Theme.secondary)
             ReferenceActionGroup {
                 ReferenceActionRow("Als NullMini-Notizbuch teilen", asset: "files/file-06", action: exportNative)
                 if let shareLink { ReferenceActionRow("Link/Kopie teilen (Notizbuch-Datei)", system: "link", action: shareLink) }
@@ -79,6 +83,10 @@ struct ExportPopover: View {
 }
 
 struct DocumentMorePopover: View {
+    static let title = EditorChromeLabels.more
+    static let clearSectionTitle = "Seite leeren oder löschen"
+    static let documentOptionsSectionTitle = EditorChromeLabels.documentOptions
+
     let pageNumber: Int
     let bookmarked: Bool
     let bookmark: () -> Void
@@ -103,7 +111,7 @@ struct DocumentMorePopover: View {
     @State private var pageInput = ""
     var body: some View {
         VStack(spacing: 0) {
-            Text("Mehr").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
+            Text(Self.title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(spacing: 0) {
@@ -131,7 +139,7 @@ struct DocumentMorePopover: View {
                         }
                     }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26))
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Seite leeren oder löschen").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 15)
+                        Text(Self.clearSectionTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 15)
                         VStack(spacing: 0) {
                             Menu { ForEach(ClearKind.allCases) { kind in Button(kind.rawValue, role: .destructive) { clearObjects(kind) } } } label: { rowLabel("Bestimmte Objekte löschen", asset: "object-clear", chevron: true) }
                             divider()
@@ -140,17 +148,20 @@ struct DocumentMorePopover: View {
                             Button { pageAction(.trash) } label: { rowLabel("Seite in den Papierkorb legen", asset: "thumbnails/trash") }.foregroundStyle(Color(hex: Theme.inks[0]))
                         }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26))
                     }
-                    ReferenceActionGroup {
-                        ReferenceActionRow("Umbenennen", asset: "general/edit-01", action: rename)
-                        if let study { ReferenceActionRow("Lernen", asset: "general/edit-01", action: study) }
-                        if let present { ReferenceActionRow("Präsentieren", system: "play.rectangle", action: present) }
-                        ReferenceActionRow("Werkzeugleiste anpassen", asset: "general/settings-02", action: customizeToolbar)
-                        Toggle("Nur lesen", isOn: readOnly).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
-                        Toggle("Mit Finger zeichnen", isOn: finger).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
-                        if let horizontalPaging {
-                            Toggle("Horizontales Blättern", isOn: horizontalPaging).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(Self.documentOptionsSectionTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 15)
+                        ReferenceActionGroup {
+                            ReferenceActionRow("Umbenennen", asset: "general/edit-01", action: rename)
+                            if let study { ReferenceActionRow("Lernen", asset: "general/edit-01", action: study) }
+                            if let present { ReferenceActionRow("Präsentieren", system: "play.rectangle", action: present) }
+                            ReferenceActionRow("Werkzeugleiste anpassen", asset: "general/settings-02", action: customizeToolbar)
+                            Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                            Toggle("Mit Finger zeichnen", isOn: finger).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                            if let horizontalPaging {
+                                Toggle("Horizontales Blättern", isOn: horizontalPaging).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                            }
+                            ReferenceActionRow("Importbericht", asset: "general/info-circle", action: report)
                         }
-                        ReferenceActionRow("Importbericht", asset: "general/info-circle", action: report)
                     }
                 }.padding(.horizontal, 17).padding(.top, 15).padding(.bottom, 17)
             }.scrollIndicators(.hidden)

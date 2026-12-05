@@ -139,7 +139,7 @@ import SwiftUI
                 toggle("Pfeile", value: $settings.selectArrows); rowDivider
                 toggle("Textfelder", value: $settings.selectText); rowDivider
                 toggle("Gleichungen", value: $settings.selectEquations); rowDivider
-                toggle("Tape", value: $settings.selectTape); rowDivider
+                toggle(EditorChromeLabels.tape, value: $settings.selectTape); rowDivider
                 toggle("Notizzettel", value: $settings.selectNotes)
             }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.horizontal, 16).padding(.bottom, 11)
         }
@@ -150,10 +150,17 @@ import SwiftUI
             option("Linie", asset: "newToolbar/laser_pointer_trail", size: 33, original: true, height: 88, selected: settings.laserTrail) { settings.laserTrail = true }
         }.padding(.horizontal, 16).padding(.top, 8)
     }
-    private var title: String {
-        if isTape { return "Klebeband" }
-        switch tool { case .pen: return settings.penStyle.rawValue; case .eraser: return "Radierertyp"; case .shapes: return "Draw Shape"; case .lasso: return "Lasso-Werkzeug"; default: return tool.label }
+    static func panelTitle(for tool: EditorTool, settings: ToolSettings) -> String {
+        if tool == .marker && settings.tape { return EditorChromeLabels.tape }
+        switch tool {
+        case .pen: return settings.penStyle.rawValue
+        case .eraser: return "Radierertyp"
+        case .shapes: return EditorChromeLabels.drawShape
+        case .lasso: return "Lasso-Werkzeug"
+        default: return tool.label
+        }
     }
+    private var title: String { Self.panelTitle(for: tool, settings: settings) }
     private func option(_ title: String, asset: String, selectedAsset: String? = nil, catalog: Bundle? = OriginalAssets.toolbar, size: CGFloat = 24, original: Bool = false, height: CGFloat, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 10) {

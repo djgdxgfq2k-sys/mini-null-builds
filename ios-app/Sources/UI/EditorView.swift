@@ -177,6 +177,7 @@ import PDFKit
                         KnightOverlay(commands: commands, pageSize: page.size, directory: store.directory(bookID)).id("extensions-" + page.id)
                     }
                 }
+                .animation(EditorMotion.editMode, value: settings.readOnly)
             }
         }.ignoresSafeArea(edges: .bottom).background(Self.row1.ignoresSafeArea(edges: .top)).buttonStyle(.solidPlain)
         .overlay { pencilGestures }
@@ -252,7 +253,7 @@ import PDFKit
     }
     private var tabs: some View {
         HStack(spacing: 0) {
-            Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).frame(width: ReferenceLayout.home, height: ReferenceLayout.tabs) }.accessibilityLabel("Startseite")
+            Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).frame(width: ReferenceLayout.home, height: ReferenceLayout.tabs) }.accessibilityLabel(EditorChromeLabels.home)
             GeometryReader { geometry in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
@@ -263,7 +264,7 @@ import PDFKit
                                         Button("Umbenennen", systemImage: "pencil") { newTitle = item?.title ?? ""; renaming = true }
                                         Button("Lesezeichen", systemImage: "bookmark") { sidebar = .bookmarks }
                                         Button("Schließen", systemImage: "xmark") { commands.flush(); store.close(id) }
-                                    } label: { tabTitle(id, active: true) }.accessibilityLabel("Dokumentoptionen")
+                                    } label: { tabTitle(id, active: true) }.accessibilityLabel(EditorChromeLabels.documentOptions)
                                 } else {
                                     Button { commands.flush(); store.active = id } label: { tabTitle(id, active: false) }
                                 }
@@ -281,34 +282,45 @@ import PDFKit
         HStack(spacing: 8) { Text(store.item(id)?.title ?? "Unbenannt").lineLimit(1); if active { Image(systemName: "chevron.down").font(.system(size: 9)) }; Spacer(minLength: 5) }.padding(.leading, 13).frame(maxWidth: .infinity).frame(height: ReferenceLayout.tabs).contentShape(Rectangle())
     }
     private var toolbar: some View {
-        GeometryReader { geometry in
+        let editMode = EditorEditModeTransition(readOnly: settings.readOnly)
+        return GeometryReader { geometry in
             // A Pencil tap drifts a little; a scroll view that cannot scroll must not swallow it as a pan.
             ScrollView(.horizontal, showsIndicators: false) {
                 ZStack {
                     HStack(spacing: 0) {
-                        iconButton("navbar/sidebar", "Seitenraster-Ansicht", selected: sidebar == .pages) { sidebar = sidebar == .pages ? nil : .pages }
-                        iconButton("navbar/search", "Dokument durchsuchen", selected: sidebar == .search) { sidebar = sidebar == .search ? nil : .search }
-                        Button { sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel("Lesezeichen")
-                        iconButton("nexus/agent", "Goodnotes AI", selected: panel == .assistant) { commands.flush(); panel = .assistant }
+                        iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { sidebar = sidebar == .pages ? nil : .pages }
+                        iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { sidebar = sidebar == .search ? nil : .search }
+                        Button { sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
+                        iconButton("nexus/agent", EditorChromeLabels.assistant, selected: panel == .assistant) { commands.flush(); panel = .assistant }
                         Spacer(minLength: 0)
-                        Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel("Neue Seite")
+                        Button { toggleEditMode() } label: {
+                            let asset = OriginalAssets.image(editMode.toolbarAssetName, in: OriginalAssets.toolbar) != nil ? editMode.toolbarAssetName : "navbar/pen"
+                            OriginalIcon(name: asset, size: 24, original: !editMode.readOnly && asset == "navbar/pen_selected")
+                                .frame(width: 36, height: 36)
+                                .background(editMode.showsDrawingTools ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11))
+                                .frame(width: 44, height: 44)
+                        }.buttonStyle(ToolbarPressStyle())
+                            .accessibilityLabel(editMode.accessibilityLabel)
+                            .accessibilityValue(editMode.accessibilityValue)
+                            .accessibilityAddTraits(editMode.showsDrawingTools ? .isSelected : [])
+                        Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
                             .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
-                        Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel("Teilen")
+                        Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.share)
                             .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
-                        Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel("Mehr")
+                        Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.more)
                             .goodnotesPopover(isPresented: $moreDocument) {
                                 DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
-                        Button { commands.toggleKnight?() } label: { BucketIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 20).frame(width: 44, height: 44) }.accessibilityLabel("Milcheimer")
+                        Button { commands.toggleKnight?() } label: { BucketIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 20).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.fillBucket)
                     }
                     if settings.readOnly {
                         // Read-only mode folds the tools away, like the original: only a way back to editing remains.
                         HStack(spacing: 10) {
                             Image(systemName: "eye").font(.system(size: 15))
-                            Text("Nur lesen").font(.system(size: 15, weight: .semibold))
-                            Button { withAnimation(EditorMotion.subbar) { settings.readOnly = false } } label: {
+                            Text(EditorChromeLabels.readOnlyMode).font(.system(size: 15, weight: .semibold))
+                            Button { toggleEditMode() } label: {
                                 Text("Bearbeiten").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 14).frame(height: 30).background(Color(referenceHex: "#263A60"), in: Capsule())
-                            }.accessibilityLabel("Bearbeiten einschalten")
+                            }.accessibilityLabel(EditorChromeLabels.enableEditing)
                         }.transition(.opacity.combined(with: .scale(scale: 0.96)))
                     } else {
                     HStack(spacing: 0) {
@@ -341,13 +353,26 @@ import PDFKit
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in customizingToolbar = true })
                     .transition(.opacity)
                     }
-                }.frame(width: max(1030, geometry.size.width), height: 44)
-            }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(geometry.size.width >= 1030)
+                }.frame(width: max(1040, geometry.size.width), height: 44)
+            }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(geometry.size.width >= 1040)
         }.frame(height: ReferenceLayout.toolbar).background(Self.row2).foregroundStyle(.white)
-            .animation(EditorMotion.subbar, value: settings.readOnly)
+            .animation(EditorMotion.editMode, value: settings.readOnly)
             .animation(EditorMotion.subbar, value: settings.hiddenToolbarItems)
             .animation(EditorMotion.subbar, value: settings.toolbarTools)
             .animation(EditorMotion.selection, value: settings.tool)
+    }
+    private func toggleEditMode() {
+        commands.flush()
+        if !settings.readOnly {
+            toolPopover = nil
+            colorPopover = false
+            widthPopover = nil
+            accessories = false
+            pencilPalette = nil
+        }
+        withAnimation(EditorMotion.editMode) {
+            EditorEditModeTransition.applyToggle(to: &settings)
+        }
     }
     private func toolbarAction(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { OriginalIcon(name: name, size: 24).frame(width: 36, height: 36).frame(width: 50, height: 44) }
@@ -405,13 +430,13 @@ import PDFKit
                 Button { if tapeSelected { toolPopover = .marker } else { toolPopover = nil; settings.tool = .marker; settings.tape = true } } label: {
                     WritingToolIcon(base: "newToolbar/writing_tools/tools/tape", selected: tapeSelected, color: settings.tapeColor, colorLayer: "")
                         .frame(width: 44, height: 36).background(tapeSelected ? Color(referenceHex: "#4D8292") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(height: 45)
-                }.accessibilityLabel("Klebeband").accessibilityAddTraits(tapeSelected ? .isSelected : [])
+                }.accessibilityLabel(EditorChromeLabels.tape).accessibilityAddTraits(tapeSelected ? .isSelected : [])
                     .goodnotesPopover(isPresented: Binding(get: { toolPopover == .marker && tapeSelected }, set: { if !$0 && toolPopover == .marker { toolPopover = nil } }), arrowEdge: .top) { ToolOptionsView(tool: .marker, settings: $settings, openMath: nil, removeAllTapes: { toolPopover = nil; commands.clear(.tape) }) }
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                         if !tapeSelected { settings.tool = .marker; settings.tape = true }
                         toolPopover = .marker
                     })
-                writingSlot(.shapes, label: "Draw Shape")
+                writingSlot(.shapes, label: EditorChromeLabels.drawShape)
                 Rectangle().fill(Theme.border).frame(width: 0.5, height: 28).padding(.horizontal, 4)
                 if tapeSelected { TapePillSection(settings: $settings) } else {
                 ForEach(settings.widthPresets.indices, id: \.self) { index in

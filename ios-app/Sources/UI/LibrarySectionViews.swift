@@ -202,17 +202,32 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
 }
 
 /// Overview shown in the "Geteilt" sidebar tab:
-/// displays Dell-Server two-way sync status, quick sync action, recently modified notebooks, and an honest collaboration note.
+/// displays Dell-Server two-way sync status, quick sync action, notifications access,
+/// customized folders with Goodnotes-parity context menus, recently modified notebooks,
+/// and an honest collaboration note.
 @MainActor struct LibrarySharedView: View {
     @ObservedObject var store: LibraryStore
     @ObservedObject var sync: LibrarySyncService
     let openSyncSettings: () -> Void
     let onSynced: () -> Void
+    @ObservedObject private var notificationStore = NotificationStore.shared
+    @ObservedObject private var appearanceStore = FolderAppearanceStore.shared
+    @State private var showingNotifications = false
+    @State private var folderCustomization: FolderCustomizationSheetTarget?
+    @State private var folderContextID: String?
 
     private var recentNotebooks: [LibraryItem] {
         store.items
             .filter { !$0.folder && !store.isTrashed($0.id) }
             .sorted { $0.modified > $1.modified }
+            .prefix(8)
+            .map { $0 }
+    }
+
+    private var topFolders: [LibraryItem] {
+        store.items
+            .filter { $0.folder && !store.isTrashed($0.id) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
             .prefix(8)
             .map { $0 }
     }
@@ -241,7 +256,35 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                         }
                         Spacer()
                         Button {
-                            Task { await sync.sync(store: store); onSynced() }
+                            showingNotifications.toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "bell")
+                                Text("Benachrichtigungen")
+                                if notificationStore.unreadCount > 0 {
+                                    Text("\(notificationStore.unreadCount)")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Theme.accent, in: Capsule())
+                                }
+                            }
+                            .font(.system(size: 14, weight: .medium))
+                            .padding(.horizontal, 14)
+                            .frame(height: 36)
+                            .background(Color(hex: "#383A3D"), in: Capsule())
+                        }
+                        .goodnotesPopover(isPresented: $showingNotifications, arrowEdge: .top) {
+                            NotificationsSheetView(store: notificationStore) {
+                                showingNotifications = false
+                            }
+                        }
+                        Button {
+                            Task {
+                                await sync.sync(store: store)
+                                recordSyncNotification()
+                                onSynced()
+                            }
                         } label: {
                             if sync.isSyncing {
                                 ProgressView().controlSize(.small).tint(.white).padding(.horizontal, 18).frame(height: 36).background(Theme.libraryAccent, in: Capsule())
@@ -256,6 +299,77 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     Text("Live-Zusammenarbeit per Link wird ohne Cloud-Kollaborationsdienst nicht unterstützt. Du kannst Notizbücher jederzeit mit deinem Dell-Server synchronisieren oder über das Optionen-Menü als PDF, Bild oder .nullmini-Datei teilen.")
                         .font(.system(size: 12)).foregroundStyle(Theme.secondary)
                 }.padding(18).background(Theme.pill, in: RoundedRectangle(cornerRadius: 18))
+
+                if !topFolders.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Ordner").font(.system(size: 18, weight: .semibold))
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
+                            ForEach(topFolders) { folderItem in
+                                VStack(spacing: 8) {
+                                    FolderThumbnailView(item: folderItem, appearanceStore: appearanceStore)
+                                        .frame(width: 112, height: 96)
+                                    HStack(spacing: 4) {
+                                        Text(folderItem.title)
+                                            .font(.system(size: 13.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Button {
+                                            folderContextID = folderItem.id
+                                        } label: {
+                                            Image(systemName: "chevron.down")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(Theme.secondary)
+                                                .frame(width: 22, height: 24)
+                                        }
+                                        .accessibilityLabel("Optionen für \(folderItem.title)")
+                                        .goodnotesPopover(
+                                            isPresented: Binding(
+                                                get: { folderContextID == folderItem.id },
+                                                set: { if !$0 { folderContextID = nil } }
+                                            ),
+                                            arrowEdge: .top
+                                        ) {
+                                            VStack(spacing: 0) {
+                                                FolderOptionMenuRows(
+                                                    item: folderItem,
+                                                    onCustomizeColor: {
+                                                        folderContextID = nil
+                                                        folderCustomization = .color(folderItem)
+                                                    },
+                                                    onCustomizeSymbol: {
+                                                        folderContextID = nil
+                                                        folderCustomization = .symbol(folderItem)
+                                                    },
+                                                    onOpenInNewWindow: {
+                                                        folderContextID = nil
+                                                        FolderWindowLauncher.openInNewWindow(folderID: folderItem.id, title: folderItem.title)
+                                                    }
+                                                )
+                                            }
+                                            .padding(.vertical, 6)
+                                            .frame(width: 260)
+                                            .background(Theme.pill)
+                                            .presentationBackground(Theme.pill)
+                                            .presentationCompactAdaptation(.popover)
+                                        }
+                                    }
+                                }
+                                .padding(12)
+                                .frame(maxWidth: .infinity)
+                                .background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
+                                .contextMenu {
+                                    FolderContextMenuActions(
+                                        item: folderItem,
+                                        onCustomizeColor: { folderCustomization = .color(folderItem) },
+                                        onCustomizeSymbol: { folderCustomization = .symbol(folderItem) },
+                                        onOpenInNewWindow: {
+                                            FolderWindowLauncher.openInNewWindow(folderID: folderItem.id, title: folderItem.title)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if !recentNotebooks.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
@@ -282,6 +396,163 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     }
                 }
             }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 40)
-        }.scrollIndicators(.hidden)
+        }
+        .scrollIndicators(.hidden)
+        .folderCustomizationSheets(target: $folderCustomization, store: store, appearanceStore: appearanceStore)
+    }
+
+    private func recordSyncNotification() {
+        switch sync.state {
+        case .synced(_, let up, let down):
+            notificationStore.post(
+                title: "Synchronisation abgeschlossen",
+                message: "\(up) hochgeladen, \(down) heruntergeladen.",
+                category: .sync
+            )
+        case .failed(let message):
+            notificationStore.post(
+                title: "Synchronisation fehlgeschlagen",
+                message: message,
+                category: .sync
+            )
+        default:
+            break
+        }
+    }
+}
+
+/// Reusable bell button with unread indicator that presents `NotificationsSheetView` in a Goodnotes popover.
+@MainActor struct LibraryNotificationsPopoverButton: View {
+    @ObservedObject var store: NotificationStore
+    @State private var isPresented = false
+
+    init(store: NotificationStore = .shared) {
+        self.store = store
+    }
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "bell")
+                    .font(.system(size: 22))
+                    .frame(width: 54, height: 40)
+                if store.unreadCount > 0 {
+                    Circle()
+                        .fill(Theme.accent)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -14, y: 8)
+                }
+            }
+        }
+        .accessibilityLabel("Benachrichtigungen")
+        .goodnotesPopover(isPresented: $isPresented) {
+            NotificationsSheetView(store: store) {
+                isPresented = false
+            }
+        }
+    }
+}
+
+/// Identifies which folder customization sheet (`Farbe anpassen` or `Symbol festlegen`) is presented.
+enum FolderCustomizationSheetTarget: Identifiable, Equatable {
+    case color(LibraryItem)
+    case symbol(LibraryItem)
+
+    var id: String {
+        switch self {
+        case .color(let item): return "color-\(item.id)"
+        case .symbol(let item): return "symbol-\(item.id)"
+        }
+    }
+}
+
+/// Goodnotes-parity folder option rows for popover menus (`Farbe anpassen`, `Symbol festlegen`, `In neuem Fenster öffnen`).
+@MainActor struct FolderOptionMenuRows: View {
+    let item: LibraryItem
+    let onCustomizeColor: () -> Void
+    let onCustomizeSymbol: () -> Void
+    let onOpenInNewWindow: () -> Void
+
+    var body: some View {
+        Group {
+            row("Farbe anpassen", symbol: "paintpalette", action: onCustomizeColor)
+            row("Symbol festlegen", symbol: "star.square", action: onCustomizeSymbol)
+            row("In neuem Fenster öffnen", symbol: "macwindow.badge.plus", action: onOpenInNewWindow)
+        }
+    }
+
+    private func row(_ label: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(label)
+                Spacer()
+                Image(systemName: symbol)
+            }
+            .font(.system(size: 15))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 17)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.solidPlain)
+    }
+}
+
+/// Goodnotes-parity folder context menu actions (`Farbe anpassen`, `Symbol festlegen`, `In neuem Fenster öffnen`).
+@MainActor struct FolderContextMenuActions: View {
+    let item: LibraryItem
+    let onCustomizeColor: () -> Void
+    let onCustomizeSymbol: () -> Void
+    let onOpenInNewWindow: () -> Void
+
+    var body: some View {
+        Group {
+            Button("Farbe anpassen", systemImage: "paintpalette", action: onCustomizeColor)
+            Button("Symbol festlegen", systemImage: "star.square", action: onCustomizeSymbol)
+            Button("In neuem Fenster öffnen", systemImage: "macwindow.badge.plus", action: onOpenInNewWindow)
+        }
+    }
+}
+
+extension View {
+    /// Presents `FolderColorCustomizationSheet` or `FolderSymbolCustomizationSheet` for a folder item
+    /// and syncs updates to both `FolderAppearanceStore` and `LibraryStore`.
+    @MainActor func folderCustomizationSheets(
+        target: Binding<FolderCustomizationSheetTarget?>,
+        store: LibraryStore,
+        appearanceStore: FolderAppearanceStore = .shared
+    ) -> some View {
+        sheet(item: target) { active in
+            switch active {
+            case .color(let item):
+                FolderColorCustomizationSheet(
+                    folderID: item.id,
+                    folderTitle: item.title,
+                    fallbackColor: item.color,
+                    fallbackSymbol: item.symbol,
+                    appearanceStore: appearanceStore
+                ) { newColor in
+                    if var updated = store.item(item.id) {
+                        updated.color = newColor
+                        store.update(updated, deferred: true)
+                    }
+                }
+            case .symbol(let item):
+                FolderSymbolCustomizationSheet(
+                    folderID: item.id,
+                    folderTitle: item.title,
+                    fallbackColor: item.color,
+                    fallbackSymbol: item.symbol,
+                    appearanceStore: appearanceStore
+                ) { newSymbol in
+                    if var updated = store.item(item.id) {
+                        updated.symbol = newSymbol
+                        store.update(updated, deferred: true)
+                    }
+                }
+            }
+        }
     }
 }

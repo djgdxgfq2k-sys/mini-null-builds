@@ -163,3 +163,137 @@ enum NotebookCover {
         return image.jpegData(compressionQuality: 0.9)
     }
 }
+
+/// Renders a library folder thumbnail with customized tint color and SF Symbol badge
+/// sourced from `FolderAppearanceStore` (falling back to the item's stored values).
+@MainActor struct FolderThumbnailView: View {
+    let folderID: String
+    let defaultColor: String
+    var defaultSymbol: String? = nil
+    var overrideColor: String? = nil
+    var overrideSymbol: String?? = nil
+    @ObservedObject var appearanceStore: FolderAppearanceStore
+
+    init(
+        folderID: String,
+        defaultColor: String,
+        defaultSymbol: String? = nil,
+        overrideColor: String? = nil,
+        overrideSymbol: String?? = nil,
+        appearanceStore: FolderAppearanceStore = .shared
+    ) {
+        self.folderID = folderID
+        self.defaultColor = defaultColor
+        self.defaultSymbol = defaultSymbol
+        self.overrideColor = overrideColor
+        self.overrideSymbol = overrideSymbol
+        self.appearanceStore = appearanceStore
+    }
+
+    init(item: LibraryItem, appearanceStore: FolderAppearanceStore = .shared) {
+        self.init(
+            folderID: item.id,
+            defaultColor: item.color,
+            defaultSymbol: item.symbol,
+            appearanceStore: appearanceStore
+        )
+    }
+
+    var resolvedColor: String {
+        overrideColor ?? appearanceStore.effectiveColor(for: folderID, fallback: defaultColor)
+    }
+
+    var resolvedSymbol: String? {
+        if let overrideSymbol { return overrideSymbol }
+        return appearanceStore.effectiveSymbol(for: folderID, fallback: defaultSymbol)
+    }
+
+    var body: some View {
+        ZStack {
+            if OriginalAssets.library != nil {
+                FolderArtwork(color: resolvedColor, symbol: resolvedSymbol)
+            } else {
+                fallbackFolderBody
+            }
+        }
+    }
+
+    private var fallbackFolderBody: some View {
+        let tint = Color(hex: resolvedColor)
+        return ZStack {
+            FolderShape()
+                .fill(
+                    LinearGradient(
+                        colors: [tint.opacity(0.95), tint.opacity(0.78)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay {
+                    FolderShape()
+                        .stroke(.white.opacity(0.16), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 7, y: 6)
+
+            if let symbol = resolvedSymbol {
+                if symbol.hasPrefix("folder-symbols/") {
+                    OriginalIcon(name: symbol, catalog: OriginalAssets.library, size: 30)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .offset(y: 8)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .offset(y: 8)
+                }
+            }
+        }
+    }
+}
+
+/// Compact list-row folder icon that reflects `FolderAppearanceStore` tint color and SF Symbol badge.
+@MainActor struct FolderListIconView: View {
+    let folderID: String
+    let defaultColor: String
+    var defaultSymbol: String? = nil
+    @ObservedObject var appearanceStore: FolderAppearanceStore
+
+    init(
+        folderID: String,
+        defaultColor: String,
+        defaultSymbol: String? = nil,
+        appearanceStore: FolderAppearanceStore = .shared
+    ) {
+        self.folderID = folderID
+        self.defaultColor = defaultColor
+        self.defaultSymbol = defaultSymbol
+        self.appearanceStore = appearanceStore
+    }
+
+    init(item: LibraryItem, appearanceStore: FolderAppearanceStore = .shared) {
+        self.init(
+            folderID: item.id,
+            defaultColor: item.color,
+            defaultSymbol: item.symbol,
+            appearanceStore: appearanceStore
+        )
+    }
+
+    var body: some View {
+        let colorHex = appearanceStore.effectiveColor(for: folderID, fallback: defaultColor)
+        let symbol = appearanceStore.effectiveSymbol(for: folderID, fallback: defaultSymbol)
+        ZStack(alignment: .bottomTrailing) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 26))
+                .foregroundStyle(Color(hex: colorHex))
+            if let symbol, !symbol.hasPrefix("folder-symbols/") {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(3)
+                    .background(Color.black.opacity(0.55), in: Circle())
+                    .offset(x: 4, y: 3)
+            }
+        }
+    }
+}

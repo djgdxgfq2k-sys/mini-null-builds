@@ -28,6 +28,9 @@ import UniformTypeIdentifiers
     @State private var pdfFallbackOutline: [(Int, String)] = []
     @State private var searchTask: Task<Void, Never>?
     @State private var confirmingPurge = false
+    static let moreMenuLabel = EditorChromeLabels.more
+    static let closeSidebarLabel = "Seitenleiste schließen"
+
     var body: some View {
         VStack(spacing: 16) {
             ZStack {
@@ -44,8 +47,9 @@ import UniformTypeIdentifiers
                             Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
                         }
                     } label: { Image(systemName: "ellipsis").frame(width: 50, height: 44) }
+                        .accessibilityLabel(Self.moreMenuLabel)
                     Spacer()
-                    Button(action: close) { Image(systemName: "xmark").font(.system(size: 19, weight: .light)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste schließen")
+                    Button(action: close) { Image(systemName: "xmark").font(.system(size: 19, weight: .light)).frame(width: 44, height: 44) }.accessibilityLabel(Self.closeSidebarLabel)
                 }
             }.frame(height: 44).padding(.top, 10)
             if mode == .search {

@@ -266,12 +266,15 @@ import PhotosUI
                 } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 23).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
                 Button { notifications.toggle() } label: { Image(systemName: "bell").font(.system(size: 22)).frame(width: 54, height: 40) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
-                        VStack { HStack { Button { notifications = false } label: { Image(systemName: "xmark") }; Spacer(); Text("Benachrichtigungen").font(.system(size: 15, weight: .semibold)); Spacer() }.padding(); Spacer(); Text("Keine neuen Benachrichtigungen").font(.system(size: 13)).foregroundStyle(Theme.secondary); Spacer() }.frame(width: 330, height: 540).background(Theme.popover).presentationBackground(Theme.popover)
+                        NotificationsSheetView(store: .shared) { notifications = false }
                     }
-                Menu {
-                    Button("Dokumente", systemImage: "folder") { navigate() }
-                    Button("Papierkorb", systemImage: "trash") { navigate(trash: true) }
-                } label: { Image(systemName: "person.fill").font(.system(size: 16)).frame(width: 32, height: 32).background(Color(hex: "#9A5235"), in: Circle()).frame(width: 46, height: 40) }.accessibilityLabel("Profil")
+                LibraryProfileMenuButton(
+                    store: store,
+                    sync: librarySync,
+                    onNavigateDocuments: { navigate() },
+                    onNavigateTrash: { navigate(trash: true) },
+                    onSynced: { thumbnailRevision += 1 }
+                )
             }.background(Color(hex: "#181818"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.1), lineWidth: 0.75) }
         }.padding(.horizontal, 10).frame(height: 44)
     }
@@ -515,7 +518,15 @@ import PhotosUI
                         menuRow("Endgültig löschen", symbol: "trash.slash", destructive: true) { pendingPermanentDelete = item; contextID = nil }
                     }
                     else {
-                        if item.folder { menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }; menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }; Divider().overlay(Theme.border) }
+                        if item.folder {
+                            menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }
+                            menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }
+                            menuRow("In neuem Fenster öffnen", symbol: "uiwindow.split.2x1") {
+                                contextID = nil
+                                FolderWindowLauncher.openInNewWindow(folderID: item.id.uuidString, title: item.title)
+                            }
+                            Divider().overlay(Theme.border)
+                        }
                         menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") { store.toggleFavorite(item.id); contextID = nil }
                         menuRow("Umbenennen", symbol: "pencil") { editItem = item; title = item.title; contextID = nil; renaming = true }
                         if !item.folder { menuRow("Duplizieren", symbol: "doc.on.doc") { _ = store.duplicate(item.id); thumbnailRevision += 1; contextID = nil } }

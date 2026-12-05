@@ -1,5 +1,123 @@
 import SwiftUI
 
+enum CreationAccessibility {
+    static let cancelLabel = "Abbrechen"
+    static let closeLabel = "Schließen"
+    static let createLabel = "Erstellen"
+    static let createWhiteboardLabel = "Whiteboard erstellen"
+    static let languageChoices = ["Auto Detect", "Deutsch", "English", "Français", "Español"]
+
+    static func localizedLanguageLabel(for value: String) -> String {
+        switch value {
+        case "Auto Detect": return "Automatisch"
+        default: return value
+        }
+    }
+}
+
+enum PaperColorNaming {
+    private static let colorNames: [String: String] = [
+        // Paper colors
+        "#FFFFFF": "Weiß",
+        "#EEEEC5": "Gelb",
+        "#3F3B3B": "Dunkel",
+        "#1B1C1C": "Dunkel",
+        // Notebook cover colors
+        "#754000": "Braun",
+        "#57D9F5": "Hellblau",
+        "#2E4A7D": "Dunkelblau",
+        "#C0392B": "Rot",
+        "#2F7D4A": "Grün",
+        "#1D1B1B": "Schwarz",
+        "#E9B949": "Gelb",
+        "#8E5BB5": "Violett",
+        // Folder palette (dark row)
+        "#8E2E27": "Dunkelrot",
+        "#904424": "Dunkelorange",
+        "#8A5E1D": "Ocker",
+        "#316F29": "Dunkelgrün",
+        "#3A5AAA": "Dunkelblau",
+        "#69469D": "Dunkelviolett",
+        "#8A3B6D": "Beere",
+        "#5D5C59": "Dunkelgrau",
+        // Folder palette (medium row)
+        "#EC6A6B": "Rot",
+        "#F1A35A": "Orange",
+        "#F0CC4A": "Gelb",
+        "#84DA69": "Grün",
+        "#8EBFFA": "Blau",
+        "#C7A5F4": "Violett",
+        "#ED91C4": "Rosa",
+        "#BDBBB5": "Grau",
+        // Folder palette (pastel row)
+        "#F3B1B3": "Pastellrot",
+        "#F7D0A3": "Pfirsich",
+        "#F7E887": "Hellgelb",
+        "#BCF39F": "Hellgrün",
+        "#D1E4FC": "Hellblau",
+        "#E8D8FC": "Lavendel",
+        "#F5CEE7": "Hellrosa",
+        "#E4E2DC": "Hellgrau"
+    ]
+
+    private static let folderSymbolNames: [String: String] = [
+        "atom": "Atom",
+        "apple": "Apfel",
+        "banknote": "Geldschein",
+        "beaker": "Labor",
+        "book": "Buch",
+        "briefcase": "Aktentasche",
+        "building": "Gebäude",
+        "calculator": "Taschenrechner",
+        "codesnippet": "Code",
+        "compass": "Kompass",
+        "file": "Dokument",
+        "globe": "Globus",
+        "graduation": "Studium",
+        "moonstar": "Nacht",
+        "musicnote": "Musik",
+        "palette": "Kunst",
+        "scales": "Waage",
+        "settings": "Einstellungen",
+        "smile": "Smiley"
+    ]
+
+    static func normalizedHex(from raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.lowercased().hasPrefix("display-p3:") {
+            value = String(value.dropFirst("display-p3:".count))
+        }
+        value = value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !value.hasPrefix("#"), value.count == 6 {
+            value = "#" + value
+        }
+        return value
+    }
+
+    static func localizedName(for color: String) -> String {
+        let key = normalizedHex(from: color)
+        return colorNames[key] ?? "Eigene Farbe"
+    }
+
+    static func templateLabel(paperName: String, color: String) -> String {
+        "\(paperName) (\(localizedName(for: color)))"
+    }
+
+    static func coverColorLabel(for color: String) -> String {
+        "Umschlagfarbe \(localizedName(for: color))"
+    }
+
+    static func folderColorLabel(for color: String) -> String {
+        "Ordnerfarbe \(localizedName(for: color))"
+    }
+
+    static func folderSymbolLabel(for symbol: String?) -> String {
+        guard let symbol, !symbol.isEmpty else { return "Kein Symbol" }
+        let key = symbol.replacingOccurrences(of: "folder-symbols/folder_icon_", with: "")
+        return folderSymbolNames[key] ?? "Symbol"
+    }
+}
+
 struct FolderColorGrid: View {
     let selected: String
     let action: (String) -> Void
@@ -11,7 +129,9 @@ struct FolderColorGrid: View {
                     Circle().fill(Color(hex: color)).frame(width: 23, height: 23)
                         .overlay { if color == selected { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) } }
                         .background { if color == selected { Circle().fill(.white.opacity(0.08)).frame(width: 37, height: 37) } }
-                }.accessibilityLabel(color).accessibilityAddTraits(color == selected ? .isSelected : [])
+                }
+                .accessibilityLabel(PaperColorNaming.folderColorLabel(for: color))
+                .accessibilityAddTraits(color == selected ? .isSelected : [])
             }
             ColorPicker("Eigene Farbe", selection: $custom, supportsOpacity: false).labelsHidden().frame(width: 26, height: 26).opacity(0.02)
                 .overlay { OriginalIcon(name: "folder-palette/rainbow", catalog: OriginalAssets.library, size: 23, original: true).allowsHitTesting(false) }
@@ -35,24 +155,29 @@ struct FolderCreationView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 HStack {
-                    roundButton("xmark", color: Color(hex: "#181818")) { close() }
+                    roundButton("xmark", color: Color(hex: "#181818"), label: CreationAccessibility.cancelLabel) { close() }
                     Spacer(); Text("Neuer Ordner").font(.system(size: 17, weight: .semibold)); Spacer()
-                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7")) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
+                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
                 }.padding(.horizontal, 10).padding(.top, 4).offset(y: -6)
                 Spacer(minLength: 20)
                 FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: -3.5).padding(.bottom, 42)
                 TextField("Unbenannt", text: $title).font(.system(size: 24)).multilineTextAlignment(.center)
                     .frame(height: 30).background(Color(hex: "#404040"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }
                     .frame(maxWidth: min(geometry.size.width * 0.7, 826)).padding(.bottom, 16).offset(y: -12)
+                    .accessibilityLabel("Ordnername")
                 Picker("Ordner anpassen", selection: $tab) { Text("Farbe").tag(0); Text("Icon").tag(1) }.pickerStyle(.segmented).frame(width: 358).padding(.bottom, 7).offset(y: -12)
                 Group {
-                    if tab == 0 { FolderColorGrid(selected: color) { color = $0 } }
+                    if tab == 0 { FolderColorGrid(selected: color) { selectedColor in withAnimation(.easeInOut(duration: 0.15)) { color = selectedColor } } }
                     else {
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(36)), count: 8), spacing: 8) {
-                            Button { symbol = nil } label: { Image(systemName: "nosign").frame(width: 30, height: 30) }
+                            Button { withAnimation(.easeInOut(duration: 0.15)) { symbol = nil } } label: { Image(systemName: "nosign").frame(width: 30, height: 30) }
+                                .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: nil))
+                                .accessibilityAddTraits(symbol == nil ? .isSelected : [])
                             ForEach(symbols, id: \.self) { value in
                                 let name = "folder-symbols/folder_icon_" + value
-                                Button { symbol = name } label: { OriginalIcon(name: name, catalog: OriginalAssets.library, size: 25).frame(width: 36, height: 36).background(symbol == name ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 7)) }
+                                Button { withAnimation(.easeInOut(duration: 0.15)) { symbol = name } } label: { OriginalIcon(name: name, catalog: OriginalAssets.library, size: 25).frame(width: 36, height: 36).background(symbol == name ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 7)) }
+                                    .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: value))
+                                    .accessibilityAddTraits(symbol == name ? .isSelected : [])
                             }
                         }
                     }
@@ -61,8 +186,9 @@ struct FolderCreationView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)
     }
-    private func roundButton(_ symbol: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func roundButton(_ symbol: String, color: Color, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(color, in: Circle()).overlay { Circle().stroke(.white.opacity(0.08), lineWidth: 0.75) } }
+            .accessibilityLabel(label)
     }
 }
 
@@ -91,8 +217,10 @@ struct NotebookCreationView: View {
         VStack(spacing: 0) {
             HStack {
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }
+                    .accessibilityLabel(CreationAccessibility.cancelLabel)
                 Spacer(); Text("Neues Notizbuch").font(.system(size: 17, weight: .semibold)); Spacer()
                 Button { create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Notizbuch" : title, paper, paperColor, paperSize.size, coverOn ? coverColor : nil); dismiss() } label: { Image(systemName: "checkmark").font(.system(size: 27, weight: .light)).frame(width: 44, height: 44).background(Color(referenceHex: "#7CAFE7"), in: Circle()) }
+                    .accessibilityLabel(CreationAccessibility.createLabel)
             }.padding(10)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
@@ -103,20 +231,22 @@ struct NotebookCreationView: View {
                     .overlay(alignment: .bottom) { Capsule().fill(Theme.libraryAccent).frame(width: 64, height: 4).offset(y: 2) }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(spacing: 0) {
-                        HStack(spacing: 16) { Text("Titel"); TextField("Unbenanntes Notizbuch", text: $title) }.frame(height: 44).padding(.horizontal, 16)
+                        HStack(spacing: 16) { Text("Titel"); TextField("Unbenanntes Notizbuch", text: $title).accessibilityLabel("Titel") }.frame(height: 44).padding(.horizontal, 16)
                         Divider().padding(.leading, 16)
-                        Menu { ForEach(["Auto Detect", "Deutsch", "English", "Français", "Español"], id: \.self) { choice in Button(choice) { language = choice } } } label: { HStack { Text("Sprache"); Spacer(); Text(language).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
+                        Menu { ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice } } } label: { HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
                         Divider().padding(.leading, 16)
                         Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2))).frame(height: 44).padding(.horizontal, 16)
                         if coverOn {
                             Divider().padding(.leading, 16)
                             HStack(spacing: 10) {
                                 ForEach(NotebookCover.colors, id: \.self) { color in
-                                    Button { coverColor = color } label: {
+                                    Button { withAnimation(.easeInOut(duration: 0.15)) { coverColor = color } } label: {
                                         RoundedRectangle(cornerRadius: 4).fill(Color(hex: color)).frame(width: 24, height: 30)
                                             .overlay(alignment: .trailing) { Rectangle().fill(.black.opacity(0.3)).frame(width: 3).padding(.trailing, 4) }
                                             .overlay { RoundedRectangle(cornerRadius: 5).stroke(coverColor == color ? Theme.accent : .clear, lineWidth: 2).padding(-3) }
-                                    }.buttonStyle(.solidPlain).accessibilityLabel("Umschlagfarbe")
+                                    }.buttonStyle(.solidPlain)
+                                        .accessibilityLabel(PaperColorNaming.coverColorLabel(for: color))
+                                        .accessibilityAddTraits(coverColor == color ? .isSelected : [])
                                 }
                             }.frame(height: 48).padding(.horizontal, 16).transition(.opacity)
                         }
@@ -125,7 +255,13 @@ struct NotebookCreationView: View {
                     VStack(spacing: 0) {
                         Menu { ForEach(NotebookPaperSize.allCases, id: \.self) { choice in Button(choice.rawValue) { paperSize = choice } } } label: { HStack { Text("Größe"); Spacer(); Text(paperSize.rawValue).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16) }
                         Divider().padding(.leading, 16)
-                        Menu { Button("Weiß") { paperColor = "#FFFFFF" }; Button("Gelb") { paperColor = yellowPaper }; Button("Dunkel") { paperColor = darkPaper } } label: { HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: paperColor)).frame(width: 20, height: 20); Text(paperColor == "#FFFFFF" ? "Weiß" : (paperColor == yellowPaper ? "Gelb" : "Dunkel")).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16) }
+                        Menu {
+                            Button("Weiß") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = "#FFFFFF" } }
+                            Button("Gelb") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = yellowPaper } }
+                            Button("Dunkel") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = darkPaper } }
+                        } label: {
+                            HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: paperColor)).frame(width: 20, height: 20); Text(PaperColorNaming.localizedName(for: paperColor)).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16)
+                        }
                     }.font(.system(size: 15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                 }.frame(width: 340).padding(.top, -4)
             }.padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 17)
@@ -141,15 +277,23 @@ struct NotebookCreationView: View {
                 HStack(spacing: 34) {
                     ForEach(papers, id: \.0) { value, label in
                         VStack(spacing: 12) {
-                            Button { paper = value } label: {
+                            Button { withAnimation(.easeInOut(duration: 0.15)) { paper = value } } label: {
                                 VStack(spacing: 16) {
                                     PaperTemplatePreview(paper: value, color: paperColor, notebookCorners: true).frame(height: 154).overlay(alignment: .bottom) { if value == paper { Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(Theme.libraryAccent).background(.white, in: Circle()).offset(y: 6) } }
                                     Text(label).font(.system(size: 12)).lineLimit(1)
                                 }
                             }
+                            .accessibilityLabel(PaperColorNaming.templateLabel(paperName: label, color: paperColor))
+                            .accessibilityAddTraits(value == paper ? .isSelected : [])
                             HStack(spacing: 4) {
                                 ForEach([yellowPaper, "#FFFFFF", darkPaper], id: \.self) { color in
-                                    Button { paper = value; paperColor = color } label: { Circle().fill(Color(hex: color)).frame(width: 12, height: 12) }.accessibilityLabel(label + " " + color)
+                                    let isSelected = value == paper && color == paperColor
+                                    Button { withAnimation(.easeInOut(duration: 0.15)) { paper = value; paperColor = color } } label: {
+                                        Circle().fill(Color(hex: color)).frame(width: 12, height: 12)
+                                            .overlay { Circle().stroke(isSelected ? Theme.accent : .white.opacity(0.22), lineWidth: isSelected ? 1.5 : 0.5) }
+                                    }
+                                    .accessibilityLabel(PaperColorNaming.templateLabel(paperName: label, color: color))
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 }
                             }
                         }.frame(width: 108)
