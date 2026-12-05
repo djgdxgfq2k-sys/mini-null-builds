@@ -50,6 +50,343 @@ struct StrokeSample: View {
     }
 }
 
+/// Dark glass capsule chrome shared by the Pen/Highlighter/Tape and Shapes floating sub-bars (gn-0008 & gn-0012).
+struct FloatingSubBarGlass: ViewModifier {
+    var height: CGFloat = 48
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: height)
+            .background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(Color(hex: "#1C1C1E").opacity(0.92))
+                }
+            }
+            .clipShape(Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+            }
+            .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
+    }
+}
+
+extension View {
+    func floatingSubBarCapsule(height: CGFloat = 48) -> some View {
+        modifier(FloatingSubBarGlass(height: height))
+    }
+}
+
+struct FloatingSubBarDivider: View {
+    var height: CGFloat = 26
+    var horizontalPadding: CGFloat = 6
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(hex: "#3A3A3D"))
+            .frame(width: 1, height: height)
+            .padding(.horizontal, horizontalPadding)
+    }
+}
+
+/// 1:1 Goodnotes floating glass contextual sub-bar for Pen, Pencil, Highlighter, Tape, and Draw Shape (gn-0008).
+@MainActor struct PenFloatingSubBar: View {
+    @Binding var settings: ToolSettings
+    var onOpenMath: (() -> Void)? = nil
+    var onRemoveAllTapes: (() -> Void)? = nil
+    var showsChrome: Bool = true
+
+    @State private var toolPopover: EditorTool?
+    @State private var widthPopover: Int?
+    @State private var colorPopover = false
+
+    private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
+    private var activePopoverTool: EditorTool {
+        switch settings.tool {
+        case .pen, .pencil, .marker, .shapes: return settings.tool
+        default: return .pen
+        }
+    }
+
+    private var activeToolFill: LinearGradient {
+        LinearGradient(
+            colors: [Color(hex: "#3A6F9E"), Color(hex: "#2B4D6F")],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    var body: some View {
+        let content = HStack(spacing: 4) {
+            writingToolGroup
+            FloatingSubBarDivider()
+            strokeWidthGroup
+            InkQuickSwatchRow(
+                settings: $settings,
+                isTape: tapeSelected,
+                maxSwatches: 7,
+                onTapSelected: {
+                    if !tapeSelected { colorPopover = true }
+                }
+            )
+            .padding(.leading, 4)
+        }
+        .padding(.horizontal, 8)
+        .foregroundStyle(.white)
+        .buttonStyle(.solidPlain)
+        .goodnotesPopover(isPresented: $colorPopover) {
+            InkColorPalette(settings: $settings)
+        }
+
+        if showsChrome {
+            content.floatingSubBarCapsule(height: 48)
+        } else {
+            content.frame(height: 48)
+        }
+    }
+
+    private var writingToolGroup: some View {
+        HStack(spacing: 3) {
+            writingSlot(.pen, label: "Stift")
+            writingSlot(.marker, label: "Textmarker")
+            tapeSlot
+            writingSlot(.shapes, label: EditorChromeLabels.drawShape)
+            detailButton
+        }
+    }
+
+    private func writingSlot(_ tool: EditorTool, label: String) -> some View {
+        let selected = settings.tool == tool && !(tool == .marker && settings.tape)
+        return Button {
+            if selected {
+                toolPopover = tool
+            } else {
+                toolPopover = nil
+                settings.tape = false
+                settings.tool = tool
+            }
+        } label: {
+            HStack(spacing: 3) {
+                writingToolGlyph(tool: tool, selected: selected)
+                if selected {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+            }
+            .padding(.horizontal, selected ? 10 : 6)
+            .frame(height: 36)
+            .background {
+                if selected {
+                    Capsule()
+                        .fill(activeToolFill)
+                        .overlay {
+                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        }
+                }
+            }
+        }
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .goodnotesPopover(
+            isPresented: Binding(
+                get: { toolPopover == tool && !tapeSelected },
+                set: { if !$0 && toolPopover == tool { toolPopover = nil } }
+            ),
+            arrowEdge: .top
+        ) {
+            ToolOptionsView(tool: tool, settings: $settings, openMath: onOpenMath)
+        }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                if !selected {
+                    settings.tape = false
+                    settings.tool = tool
+                }
+                toolPopover = tool
+            }
+        )
+    }
+
+    private var tapeSlot: some View {
+        Button {
+            if tapeSelected {
+                toolPopover = .marker
+            } else {
+                toolPopover = nil
+                settings.tool = .marker
+                settings.tape = true
+            }
+        } label: {
+            HStack(spacing: 3) {
+                if OriginalAssets.image("newToolbar/writing_tools/tools/tape", in: OriginalAssets.toolbar) != nil {
+                    WritingToolIcon(
+                        base: "newToolbar/writing_tools/tools/tape",
+                        selected: tapeSelected,
+                        color: settings.tapeColor,
+                        colorLayer: "",
+                        size: 22
+                    )
+                } else {
+                    Image(systemName: "bandage")
+                        .font(.system(size: 16, weight: .medium))
+                        .frame(width: 24, height: 24)
+                }
+                if tapeSelected {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                }
+            }
+            .padding(.horizontal, tapeSelected ? 10 : 6)
+            .frame(height: 36)
+            .background {
+                if tapeSelected {
+                    Capsule()
+                        .fill(activeToolFill)
+                        .overlay {
+                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        }
+                }
+            }
+        }
+        .accessibilityLabel(EditorChromeLabels.tape)
+        .accessibilityAddTraits(tapeSelected ? .isSelected : [])
+        .goodnotesPopover(
+            isPresented: Binding(
+                get: { toolPopover == .marker && tapeSelected },
+                set: { if !$0 && toolPopover == .marker { toolPopover = nil } }
+            ),
+            arrowEdge: .top
+        ) {
+            ToolOptionsView(tool: .marker, settings: $settings, openMath: nil, removeAllTapes: onRemoveAllTapes)
+        }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                if !tapeSelected {
+                    settings.tool = .marker
+                    settings.tape = true
+                }
+                toolPopover = .marker
+            }
+        )
+    }
+
+    private var detailButton: some View {
+        Button {
+            toolPopover = toolPopover == activePopoverTool ? nil : activePopoverTool
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 28, height: 28)
+                .background(Color(hex: "#2C2C2E"), in: Circle())
+                .overlay {
+                    Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                }
+                .frame(width: 34, height: 36)
+        }
+        .accessibilityLabel("Werkzeugoptionen")
+    }
+
+    private var strokeWidthGroup: some View {
+        let presets = tapeSelected ? PenWidthModel.tapePresets : Array(settings.widthPresets.prefix(3))
+        let currentWidth = tapeSelected ? settings.tapeWidth : settings.width
+        return HStack(spacing: 4) {
+            ForEach(Array(presets.enumerated()), id: \.offset) { index, width in
+                let isSelected = abs(currentWidth - width) < 0.01
+                Button {
+                    if tapeSelected {
+                        settings.tapeWidth = width
+                    } else if isSelected {
+                        widthPopover = index
+                    } else {
+                        settings.width = width
+                    }
+                } label: {
+                    Capsule()
+                        .fill(Color.white)
+                        .frame(width: 18, height: strokeBarHeight(index: index, width: width))
+                        .frame(width: 36, height: 36)
+                        .background {
+                            if isSelected {
+                                Circle()
+                                    .fill(Color(hex: "#2C2C2E"))
+                                    .overlay {
+                                        Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                                    }
+                            }
+                        }
+                }
+                .accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .goodnotesPopover(
+                    isPresented: Binding(
+                        get: { !tapeSelected && widthPopover == index },
+                        set: { if !$0 { widthPopover = nil } }
+                    )
+                ) {
+                    StrokeOptionsPopover(settings: $settings, presetIndex: index)
+                }
+            }
+        }
+    }
+
+    private func strokeBarHeight(index: Int, width: CGFloat) -> CGFloat {
+        if tapeSelected || settings.tool == .marker {
+            return [2.25, 4.0, 6.25][min(2, max(0, index))]
+        }
+        let stepped: [CGFloat] = [1.5, 2.75, 4.75]
+        return stepped[min(2, max(0, index))]
+    }
+
+    @ViewBuilder
+    private func writingToolGlyph(tool: EditorTool, selected: Bool) -> some View {
+        let asset = writingArtwork(tool)
+        if OriginalAssets.image(asset, in: OriginalAssets.toolbar) != nil {
+            WritingToolIcon(
+                base: asset,
+                selected: selected,
+                color: settings.color(for: tool),
+                colorLayer: writingColorLayer(tool),
+                size: 22
+            )
+        } else {
+            Image(systemName: fallbackSymbol(for: tool))
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 24, height: 24)
+        }
+    }
+
+    private func fallbackSymbol(for tool: EditorTool) -> String {
+        switch tool {
+        case .pencil: return "pencil"
+        case .marker: return "highlighter"
+        case .shapes: return "square.on.circle"
+        default: return "pencil.tip"
+        }
+    }
+
+    private func writingArtwork(_ tool: EditorTool) -> String {
+        switch tool {
+        case .pencil: return "newToolbar/writing_tools/tools/pencil"
+        case .marker: return "newToolbar/writing_tools/tools/highlighter"
+        case .shapes: return "newToolbar/pen_shapes"
+        default: return "newToolbar/writing_tools/tools/" + (settings.penStyle == .fountain ? "fountain_pen" : (settings.penStyle == .brush ? "brush_pen" : "ball_pen"))
+        }
+    }
+
+    private func writingColorLayer(_ tool: EditorTool) -> String {
+        switch tool {
+        case .pencil: return "_selected_color"
+        case .marker: return "_selected_color_" + (settings.straightHighlighter ? "straight" : "freehand")
+        case .shapes: return ""
+        default: return "_selected_color_" + (settings.strokePattern == .dashed ? "dashed" : (settings.strokePattern == .dotted ? "dotted" : "solid"))
+        }
+    }
+}
+
 @MainActor struct QuickStyleManager: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: PenQuickStyleStore

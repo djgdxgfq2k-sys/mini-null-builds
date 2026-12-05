@@ -16,6 +16,10 @@ import PDFKit
     @StateObject private var studyTimer = StudyTimer()
     @StateObject private var zoom = ZoomState()
     @ObservedObject private var ruler = RulerState.shared
+    @ObservedObject private var goodnotesSettings = GoodnotesSettingsStore.shared
+    @AppStorage("nullmini.editor.showPageNumber") private var showPageNumber = true
+    @AppStorage("nullmini.editor.toolbarPosition") private var toolbarPositionRaw = EditorToolbarPosition.top.rawValue
+    @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
     @State private var studying = false
     @State private var sidebar: EditorPanel?
     @State private var colorPopover = false
@@ -57,14 +61,61 @@ import PDFKit
     private var isInfiniteWhiteboard: Bool { item?.isInfiniteWhiteboard == true }
     private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); studying = true } : nil }
     private var page: NotebookPage? { guard let pages = item?.pages, pages.indices.contains(pageIndex) else { return nil }; return pages[pageIndex] }
+    private var toolbarPosition: EditorToolbarPosition { EditorToolbarPosition(rawValue: toolbarPositionRaw) ?? .top }
+    private var undoRedoPosition: EditorUndoRedoPosition { EditorUndoRedoPosition(rawValue: undoRedoPositionRaw) ?? .leading }
+    private var toolbarAtBottom: Bool { toolbarPosition == .bottom }
+    private var toolbarPopoverEdge: Edge { toolbarAtBottom ? .bottom : .top }
+    private var activeSecondaryTool: EditorTool? {
+        switch settings.tool {
+        case .hand, .text, .elements: return settings.tool
+        default: return nil
+        }
+    }
+    private func secondaryToolAsset(_ tool: EditorTool) -> String {
+        switch tool {
+        case .hand: return "newToolbar/selection"
+        case .text: return "newToolbar/text"
+        case .elements: return "newToolbar/element"
+        default: return "newToolbar/selection"
+        }
+    }
+    private func syncIdleTimer(active: Bool = true) {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = active ? !goodnotesSettings.state.autoLockEnabled : false
+        #endif
+    }
+    private func syncScrollDirectionFromSettings() {
+        let horizontal = goodnotesSettings.state.scrollingDirection == .horizontal
+        if settings.horizontalPaging != horizontal {
+            settings.horizontalPaging = horizontal
+        }
+    }
     // Split in two so the type checker can handle the long modifier chain.
     var body: some View {
         mainBody
+            .statusBarHidden(!goodnotesSettings.state.statusBarVisible)
             .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID) }
             .onChange(of: item?.pages.count) { _, count in pageIndex = min(pageIndex, max(0, (count ?? 1) - 1)) }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searchResults = [] }
-            .onAppear { OrphanSweep.editorAppeared() }
-            .onDisappear { searchTask?.cancel(); commands.flush(); OrphanSweep.editorDisappeared() }
+            .onChange(of: goodnotesSettings.state.autoLockEnabled) { _, _ in syncIdleTimer() }
+            .onChange(of: goodnotesSettings.state.scrollingDirection) { _, _ in syncScrollDirectionFromSettings() }
+            .onChange(of: settings.horizontalPaging) { _, horizontal in
+                let desired: DocumentScrollDirection = horizontal ? .horizontal : .vertical
+                if goodnotesSettings.state.scrollingDirection != desired {
+                    goodnotesSettings.state.scrollingDirection = desired
+                }
+            }
+            .onAppear {
+                OrphanSweep.editorAppeared()
+                syncIdleTimer()
+                syncScrollDirectionFromSettings()
+            }
+            .onDisappear {
+                syncIdleTimer(active: false)
+                searchTask?.cancel()
+                commands.flush()
+                OrphanSweep.editorDisappeared()
+            }
     }
     private var mainBody: some View {
         editorContent
@@ -137,7 +188,10 @@ import PDFKit
     private var editorContent: some View {
         VStack(spacing: 0) {
             tabs
-            toolbar
+            if !toolbarAtBottom {
+                toolbar
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             HStack(spacing: 0) {
                 if let sidebar, let item {
                     DocumentSidebar(
@@ -172,18 +226,29 @@ import PDFKit
                             pageIndex: $pageIndex,
                             zoomState: zoom,
                             isInfiniteWhiteboard: isInfiniteWhiteboard,
-                            onPullToAddPage: isInfiniteWhiteboard ? nil : { addPage(page.paper, position: 2) }
+                            onPullToAddPage: (!isInfiniteWhiteboard && goodnotesSettings.state.pullToAddPage) ? { addPage(page.paper, position: 2) } : nil
                         )
                         if !settings.readOnly { floatingControls.transition(.opacity) }
-                        if !isInfiniteWhiteboard {
-                            VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, 33) }
+                        if !isInfiniteWhiteboard && showPageNumber {
+                            VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, toolbarAtBottom ? 16 : 33) }
+                                .transition(.opacity)
                         }
                         KnightOverlay(commands: commands, pageSize: page.size, directory: store.directory(bookID)).id("extensions-" + page.id)
                     }
                 }
                 .animation(EditorMotion.editMode, value: settings.readOnly)
+                .animation(EditorMotion.subbar, value: showPageNumber)
             }
-        }.ignoresSafeArea(edges: .bottom).background(Self.row1.ignoresSafeArea(edges: .top)).buttonStyle(.solidPlain)
+            if toolbarAtBottom {
+                toolbar
+                    .background(Self.row2.ignoresSafeArea(edges: .bottom))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(EditorMotion.editMode, value: toolbarAtBottom)
+        .ignoresSafeArea(edges: toolbarAtBottom ? [] : .bottom)
+        .background(Self.row1.ignoresSafeArea(edges: .top))
+        .buttonStyle(.solidPlain)
         .overlay { pencilGestures }
         .modifier(EditorPageImport(bookID: bookID, commands: commands, pageIndex: $pageIndex, request: $pageMedia))
         .overlay { if ruler.visible { RulerOverlay(state: ruler) } }
@@ -327,30 +392,47 @@ import PDFKit
                         Spacer(minLength: 0)
                         if !settings.readOnly && !isInfiniteWhiteboard {
                             Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
-                                .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
+                                .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
                         Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.share)
-                            .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
+                            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
                         Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.more)
-                            .goodnotesPopover(isPresented: $moreDocument) {
+                            .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
                                 DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
                     }
                     if !settings.readOnly {
                     HStack(spacing: 0) {
-                        // Order and artwork of the original iPad toolbar: hand | lasso, pen, eraser, text, objects, image, shapes, sticky note, laser | audio.
-                        mainTool(.hand, name: "newToolbar/selection"); toolbarDivider
+                        // Compact Goodnotes center toolbar (gn-0003): primary tools, active secondary tool, circular ⌄ overflow pill, microphone, and accessories.
                         if settings.toolbarTools.contains(.lasso) { mainTool(.lasso, name: settings.rectangularLasso ? "newToolbar/lasso/lasso_rectangular" : "newToolbar/lasso/lasso") }
                         if settings.toolbarTools.contains(.pen) { mainTool(.pen, name: "newToolbar/writing_tools/writing_tools") }
                         if settings.toolbarTools.contains(.eraser) { mainTool(.eraser, name: "newToolbar/eraser/eraser_stroke") }
-                        if !settings.hiddenToolbarItems.contains("text") { mainTool(.text, name: "newToolbar/text") }
-                        if !settings.hiddenToolbarItems.contains("elements") { mainTool(.elements, name: "newToolbar/element") }
-                        if !settings.hiddenToolbarItems.contains("image") { toolbarAction("newToolbar/image", "Bilder") { if let page { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) } } }
                         if settings.toolbarTools.contains(.geometry) { mainTool(.geometry, name: "newToolbar/shapes") }
-                        if !settings.hiddenToolbarItems.contains("sticky") { toolbarAction("newToolbar/sticky_note", "Notizzettel") { settings.readOnly = false; StickyPlacement.armed = true; settings.tool = .text } }
                         if settings.toolbarTools.contains(.laser) { mainTool(.laser, name: "newToolbar/laser_pointer") }
-                        toolbarDivider
+                        if let secondary = activeSecondaryTool {
+                            mainTool(secondary, name: secondaryToolAsset(secondary))
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
+                        Button { moreTools.toggle() } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(Color.white.opacity(moreTools ? 0.24 : 0.14), in: Circle())
+                                .frame(width: 40, height: 44)
+                        }
+                        .buttonStyle(ToolbarPressStyle())
+                        .accessibilityLabel(EditorChromeLabels.moreTools)
+                        .goodnotesPopover(isPresented: $moreTools, arrowEdge: toolbarPopoverEdge) {
+                            secondaryToolsPopover
+                        }
+                        if !settings.hiddenToolbarItems.contains("audio") {
+                            iconButton("navbar/microphone", EditorChromeLabels.audioRecording, selected: panel == .audio) {
+                                commands.flush()
+                                panel = .audio
+                            }
+                        }
                         if !settings.hiddenToolbarItems.contains("accessories") {
                         Button { accessories.toggle() } label: {
                             ZStack(alignment: .topLeading) {
@@ -358,7 +440,7 @@ import PDFKit
                                 Image(systemName: "chevron.down").font(.system(size: 9)).position(x: 47.5, y: 22)
                             }.frame(width: 66, height: 44)
                         }
-                            .accessibilityLabel("Zubehör").goodnotesPopover(isPresented: $accessories, arrowEdge: .top) {
+                            .accessibilityLabel("Zubehör").goodnotesPopover(isPresented: $accessories, arrowEdge: toolbarPopoverEdge) {
                                 ReferenceToolMenu(title: "Zubehör", entries: [("Zoom-Ansicht", "newToolbar/accessories/zoom"), ("Lineal", "newToolbar/accessories/ruler"), ("Zeitmesser", "newToolbar/accessories/timer")], enabled: [0, 1, 2]) { index in accessories = false; if index == 0 { commands.flush(); zoom.visible.toggle() } else if index == 1 { ruler.visible.toggle() } else if index == 2 { studyTimer.visible ? studyTimer.close() : studyTimer.start() } }
                             }
                         }
@@ -368,13 +450,119 @@ import PDFKit
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in customizingToolbar = true })
                     .transition(.opacity)
                     }
-                }.frame(width: max(1040, geometry.size.width), height: 44)
-            }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(geometry.size.width >= 1040)
+                }.frame(width: max(800, geometry.size.width), height: 44)
+            }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(geometry.size.width >= 800)
         }.frame(height: ReferenceLayout.toolbar).background(Self.row2).foregroundStyle(.white)
             .animation(EditorMotion.editMode, value: settings.readOnly)
             .animation(EditorMotion.subbar, value: settings.hiddenToolbarItems)
             .animation(EditorMotion.subbar, value: settings.toolbarTools)
             .animation(EditorMotion.selection, value: settings.tool)
+    }
+    private var secondaryToolsPopover: some View {
+        let surface = Color(hex: "#1C1C1E")
+        let card = Color(hex: "#2A2A2D")
+        let divider = Color(hex: "#3A3A3D")
+        return VStack(spacing: 12) {
+            VStack(spacing: 0) {
+                secondaryToolRow(title: EditorTool.hand.label, asset: "newToolbar/selection", selected: settings.tool == .hand) {
+                    moreTools = false
+                    toolPopover = nil
+                    settings.tool = .hand
+                }
+                if !settings.hiddenToolbarItems.contains("text") {
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    secondaryToolRow(title: EditorTool.text.label, asset: "newToolbar/text", selected: settings.tool == .text) {
+                        moreTools = false
+                        toolPopover = nil
+                        settings.tool = .text
+                    }
+                }
+                if !settings.hiddenToolbarItems.contains("elements") {
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    secondaryToolRow(title: EditorTool.elements.label, asset: "newToolbar/element", selected: settings.tool == .elements) {
+                        moreTools = false
+                        toolPopover = nil
+                        settings.tool = .elements
+                    }
+                }
+                if !settings.hiddenToolbarItems.contains("image") {
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    secondaryToolRow(title: "Bilder", asset: "newToolbar/image", selected: false) {
+                        moreTools = false
+                        if let page { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) }
+                    }
+                }
+                if !settings.hiddenToolbarItems.contains("sticky") {
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    secondaryToolRow(title: "Notizzettel", asset: "newToolbar/sticky_note", selected: false) {
+                        moreTools = false
+                        settings.readOnly = false
+                        StickyPlacement.armed = true
+                        settings.tool = .text
+                    }
+                }
+                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                secondaryToolRow(title: EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape", selected: tapeSelected) {
+                    moreTools = false
+                    toolPopover = nil
+                    settings.tool = .marker
+                    settings.tape = true
+                }
+            }
+            .background(card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            Button {
+                moreTools = false
+                customizingToolbar = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(.white)
+                        .frame(width: 22)
+                    Text("Werkzeugleiste anpassen")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.secondary)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 46)
+                .contentShape(Rectangle())
+            }
+            .background(card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .padding(14)
+        .frame(width: 256)
+        .foregroundStyle(.white)
+        .background(surface)
+        .presentationBackground(surface)
+        .presentationCompactAdaptation(.popover)
+        .buttonStyle(.solidPlain)
+    }
+    private func secondaryToolRow(title: String, asset: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                OriginalIcon(name: asset, size: 22)
+                    .foregroundStyle(selected ? Color(hex: "#6BB8F7") : .white)
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Color(hex: "#6BB8F7") : .white)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: "#6BB8F7"))
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 46)
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func toggleEditMode() {
         commands.flush()
@@ -382,6 +570,7 @@ import PDFKit
             toolPopover = nil
             colorPopover = false
             widthPopover = nil
+            moreTools = false
             accessories = false
             addingPage = false
             pencilPalette = nil
@@ -407,27 +596,50 @@ import PDFKit
             OriginalIcon(name: artwork, size: 24, original: selected && artwork != name).foregroundStyle(selected ? Color(referenceHex: "#1D1B1B") : .white).frame(width: 44, height: 34).background(selected ? Color(hex: "#D8E6F8") : .clear, in: Capsule()).frame(width: 50, height: 44)
         }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(tool.label).accessibilityAddTraits(settings.tool == tool ? .isSelected : [])
             // The writing tools (pen, pencil, highlighter, tape, Draw Shape) show their options on the selected slot of the writing row.
-            .goodnotesPopover(isPresented: Binding(get: { toolPopover == tool && tool != .pen }, set: { if !$0 && toolPopover == tool { toolPopover = nil } }), arrowEdge: .top) { ToolOptionsView(tool: tool, settings: $settings, openMath: { toolPopover = nil; commands.flush(); panel = .math }) }
+            .goodnotesPopover(isPresented: Binding(get: { toolPopover == tool && tool != .pen }, set: { if !$0 && toolPopover == tool { toolPopover = nil } }), arrowEdge: toolbarPopoverEdge) { ToolOptionsView(tool: tool, settings: $settings, openMath: { toolPopover = nil; commands.flush(); panel = .math }) }
     }
     private var floatingControls: some View {
         GeometryReader { geometry in
-            ZStack(alignment: .topLeading) {
+            let undoTrailing = undoRedoPosition == .trailing
+            let pillWidth = min(
+                settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(720, 380 + CGFloat(contextColors.count) * 44)),
+                max(260, geometry.size.width - 210)
+            )
+            let textPillWidth = min(500, max(260, geometry.size.width - 210))
+            ZStack(alignment: undoTrailing ? .topTrailing : .topLeading) {
                 HStack(spacing: 0) {
                     Button { commands.undo() } label: { OriginalIcon(name: "toolbar/tool_undo", size: 24).frame(width: 44, height: 45).opacity(commands.canUndo ? 1 : 0.5) }.accessibilityLabel("Widerrufen")
                     Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.5) }.accessibilityLabel("Wiederholen")
-                }.foregroundStyle(.white).frame(width: 89, height: 45).floatingPill().padding(.leading, 7.5)
+                }
+                .foregroundStyle(.white)
+                .frame(width: 89, height: 45)
+                .floatingPill()
+                .padding(undoTrailing ? .trailing : .leading, 7.5)
+
                 if settings.tool == .text && !settings.readOnly {
-                    ViewThatFits(in: .horizontal) { TextFormatBar(); ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() } }.frame(width: min(500, max(260, geometry.size.width - 210)), height: 45).floatingPill()
-                        .position(x: max(geometry.size.width / 2, 265), y: 22.5)
+                    let centerX = undoTrailing
+                        ? min(geometry.size.width / 2, geometry.size.width - 104 - textPillWidth / 2)
+                        : max(geometry.size.width / 2, 104 + textPillWidth / 2)
+                    ViewThatFits(in: .horizontal) { TextFormatBar(); ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() } }
+                        .frame(width: textPillWidth, height: 45)
+                        .floatingPill()
+                        .position(x: centerX, y: 22.5)
                         .transition(.opacity)
                 }
                 if ![.lasso, .laser, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
-                    contextPill.frame(width: min(settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(720, 380 + CGFloat(contextColors.count) * 44)), max(260, geometry.size.width - 210)), height: 45)
-                        .position(x: max(geometry.size.width / 2, 265), y: 22.5)
+                    let centerX = undoTrailing
+                        ? min(geometry.size.width / 2, geometry.size.width - 104 - pillWidth / 2)
+                        : max(geometry.size.width / 2, 104 + pillWidth / 2)
+                    contextPill
+                        .frame(width: pillWidth, height: 45)
+                        .position(x: centerX, y: 22.5)
                         .transition(.opacity)
                 }
-            }.padding(.top, ReferenceLayout.floatingGap)
+            }
+            .frame(maxWidth: .infinity, alignment: undoTrailing ? .topTrailing : .topLeading)
+            .padding(.top, ReferenceLayout.floatingGap)
             .animation(EditorMotion.subbar, value: settings.tool)
+            .animation(EditorMotion.subbar, value: undoTrailing)
             .animation(EditorMotion.selection, value: settings.color)
             .animation(EditorMotion.selection, value: settings.width)
         }.frame(height: 58)

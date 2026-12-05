@@ -20,6 +20,85 @@ import SwiftUI
     func remove(_ color: String) { saved.removeAll { $0 == color }; defaults.set(saved, forKey: "nullmini.inkPalette.saved") }
 }
 
+/// Circular Goodnotes ink swatch (24pt default) with crisp white/contrasting checkmark
+/// (or chevron.down for shape color dot) and subtle outer halo ring when selected.
+struct InkColorSwatch: View {
+    let color: String
+    let selected: Bool
+    var diameter: CGFloat = 24
+    var showChevron: Bool = false
+    var showHaloWhenSelected: Bool = true
+
+    private var uiColor: UIColor { UIColor(hex: color) }
+    private var glyphColor: Color { uiColor.isLight ? Color.black.opacity(0.85) : .white }
+
+    var body: some View {
+        ZStack {
+            if selected && showHaloWhenSelected {
+                Circle()
+                    .fill(Color(hex: color).opacity(0.28))
+                    .frame(width: diameter + 10, height: diameter + 10)
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.42), lineWidth: 1.25)
+                    .frame(width: diameter + 6, height: diameter + 6)
+            }
+            Circle()
+                .fill(Color(hex: color))
+                .frame(width: diameter, height: diameter)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.white.opacity(uiColor.isVeryDark ? 0.22 : 0.08), lineWidth: 0.75)
+                }
+            if showChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(glyphColor)
+            } else if selected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(glyphColor)
+            }
+        }
+        .frame(width: diameter + 10, height: diameter + 10)
+    }
+}
+
+/// 7 circular 24pt color swatches for the Pen / Highlighter / Tape floating glass sub-bar (gn-0008).
+struct InkQuickSwatchRow: View {
+    @Binding var settings: ToolSettings
+    var isTape: Bool = false
+    var maxSwatches: Int = 7
+    var onTapSelected: (() -> Void)? = nil
+
+    private var activeColor: String { isTape ? settings.tapeColor : settings.color }
+    private var swatches: [String] {
+        let base = isTape ? ToolPalettes.tape : ToolPalettes.row(for: settings.tool, current: settings.color)
+        return Array(base.prefix(maxSwatches))
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(swatches, id: \.self) { color in
+                let isSelected = activeColor == color
+                Button {
+                    if isSelected {
+                        onTapSelected?()
+                    } else if isTape {
+                        settings.tapeColor = color
+                    } else {
+                        settings.color = color
+                    }
+                } label: {
+                    InkColorSwatch(color: color, selected: isSelected, diameter: 24)
+                        .frame(width: 34, height: 36)
+                }
+                .accessibilityLabel("Farbe \(color)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+    }
+}
+
 @MainActor struct InkColorPalette: View {
     @Binding var settings: ToolSettings
     @StateObject private var palette = InkPaletteStore()
@@ -27,6 +106,7 @@ import SwiftUI
     @State private var tab = 0
     @State private var editing = false
     @State private var customSheet = false
+    private let popoverSurface = Color(hex: "#1C1C1E")
     // Sampled from the tagged Display P3 capture IMG_0873; personal colors are loaded separately.
     static let presetColors = [
         "#E04F47", "#E78B42", "#F0CC4A", "#6FC35E", "#67B6D0", "#69A8F8", "#B18BE4", "#DE72AC",
@@ -61,16 +141,16 @@ import SwiftUI
                             if editing && tab == 1 { palette.remove(color) }
                             else { settings.color = color; palette.remember(color) }
                         } label: {
-                            Circle().fill(Color(hex: color)).frame(width: 24, height: 24)
-                                .overlay { if settings.color == color { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(UIColor(hex: color).isLight ? .black : .white) } }
+                            InkColorSwatch(color: color, selected: settings.color == color, diameter: 24)
+                                .frame(width: 24, height: 24)
                                 .overlay(alignment: .topTrailing) { if editing && tab == 1 { Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.white, .red).offset(x: 5, y: -5) } }
                         }.accessibilityLabel(color).accessibilityAddTraits(settings.color == color ? .isSelected : [])
                     }
                     if tab != 2 {
                         Button { custom = Color(hex: settings.color); customSheet = true } label: { Circle().strokeBorder(Theme.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 24, height: 24).overlay { Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Theme.secondary) } }.accessibilityLabel("Farbe hinzufügen")
                     }
-                }.padding(.horizontal, 25).padding(.vertical, 3)
-            }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 6))).padding(.top, 27).padding(.bottom, 27)
+                }.padding(.horizontal, 25).padding(.vertical, 6)
+            }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 24).padding(.bottom, 24)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
                     Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Color(hex: "#00B58B"))
@@ -78,7 +158,7 @@ import SwiftUI
                     ReferenceSlider(value: $settings.fillOpacity).frame(height: 32)
                 }.font(.system(size: 14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)
             }
-        }.frame(width: 410).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+        }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).presentationBackground(popoverSurface).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
             .sheet(isPresented: $customSheet) {
                 NavigationStack {
                     Form { ColorPicker("Farbe", selection: $custom, supportsOpacity: false) }.goodnotesSheet().navigationTitle("Eigene Farbe")
@@ -95,6 +175,13 @@ extension UIColor {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
         getRed(&r, green: &g, blue: &b, alpha: &alpha)
         return r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.7
+    }
+    var isVeryDark: Bool {
+        var white: CGFloat = 0, alpha: CGFloat = 0
+        if getWhite(&white, alpha: &alpha) { return white < 0.14 }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &alpha)
+        return r * 0.2126 + g * 0.7152 + b * 0.0722 < 0.14
     }
     var displayP3Hex: String {
         let target = CGColorSpace(name: CGColorSpace.displayP3)!

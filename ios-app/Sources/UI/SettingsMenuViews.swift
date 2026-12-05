@@ -715,7 +715,18 @@ struct GoodnotesActionRow: View {
 @MainActor struct DocumentEditingSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    @AppStorage("nullmini.editor.showPageNumber") private var showPageNumber = true
+    @AppStorage("nullmini.editor.toolbarPosition") private var toolbarPositionRaw = EditorToolbarPosition.top.rawValue
+    @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
     var onDismissSheet: (() -> Void)? = nil
+
+    private var toolbarPosition: EditorToolbarPosition {
+        EditorToolbarPosition(rawValue: toolbarPositionRaw) ?? .top
+    }
+
+    private var undoRedoPosition: EditorUndoRedoPosition {
+        EditorUndoRedoPosition(rawValue: undoRedoPositionRaw) ?? .leading
+    }
 
     var body: some View {
         GoodnotesModalContainer(
@@ -733,6 +744,8 @@ struct GoodnotesActionRow: View {
                 GoodnotesToggleRow(title: "Statusleiste", isOn: $settings.state.statusBarVisible)
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Ziehen, um Seite hinzuzufügen", isOn: $settings.state.pullToAddPage)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Seitenzahl anzeigen", isOn: $showPageNumber)
                 GoodnotesCardDivider()
                 GoodnotesMenuPickerRow(
                     title: "Scrollrichtung",
@@ -752,6 +765,42 @@ struct GoodnotesActionRow: View {
                 }
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Dokumente als neue Tabs öffnen", isOn: $settings.state.openDocumentsAsTabs)
+            }
+
+            GoodnotesModalSection(header: "Werkzeugleiste") {
+                GoodnotesMenuPickerRow(
+                    title: "Werkzeugposition",
+                    selectionLabel: toolbarPosition.rawValue
+                ) {
+                    ForEach(EditorToolbarPosition.allCases, id: \.self) { pos in
+                        Button {
+                            toolbarPositionRaw = pos.rawValue
+                        } label: {
+                            if toolbarPosition == pos {
+                                Label(pos.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(pos.rawValue)
+                            }
+                        }
+                    }
+                }
+                GoodnotesCardDivider()
+                GoodnotesMenuPickerRow(
+                    title: "Position widerrufen und wiederholen",
+                    selectionLabel: undoRedoPosition.rawValue
+                ) {
+                    ForEach(EditorUndoRedoPosition.allCases, id: \.self) { pos in
+                        Button {
+                            undoRedoPositionRaw = pos.rawValue
+                        } label: {
+                            if undoRedoPosition == pos {
+                                Label(pos.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(pos.rawValue)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

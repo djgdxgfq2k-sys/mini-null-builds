@@ -2,22 +2,160 @@ import SwiftUI
 
 struct ShapeContextToolbar: View {
     @Binding var settings: ToolSettings
+    var showsChrome: Bool = true
     @State private var strokeOptions = false
     @State private var colorOptions = false
+
+    private static let drawModeShapes: [GeometricShape] = [.freehand, .elbow, .curve]
+    private static let quickShapes: [GeometricShape] = [.rectangle, .ellipse, .triangle, .diamond, .roundedRectangle]
+
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(GeometricShape.allCases.enumerated()), id: \.element) { index, shape in
-                Button { settings.geometricShape = shape } label: {
-                    OriginalIcon(name: shape.asset, size: 24).frame(width: 36, height: 36).background(settings.geometricShape == shape ? Color(referenceHex: "#484A4D") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 45)
-                }.accessibilityLabel(shape.label).accessibilityAddTraits(settings.geometricShape == shape ? .isSelected : [])
-                if index == 2 || index == 7 { Rectangle().fill(Theme.border).frame(width: 0.5, height: 28).padding(.horizontal, 3.75) }
+        let content = HStack(spacing: 2) {
+            // Left group: [Shape/Freehand | Elbow arrow | Curve arrow]
+            HStack(spacing: 2) {
+                ForEach(Self.drawModeShapes, id: \.self) { shape in
+                    shapeButton(shape)
+                }
             }
-            Button { strokeOptions = true } label: {
-                VStack(spacing: 5) { Capsule().frame(width: 17, height: 1); Capsule().frame(width: 17, height: 2); Capsule().frame(width: 11, height: 3) }.frame(width: 44, height: 45)
-            }.accessibilityLabel("Stricheinstellungen").goodnotesPopover(isPresented: $strokeOptions) { StrokeOptionsPopover(settings: $settings) }
-            Button { colorOptions = true } label: { Circle().fill(Color(hex: settings.color)).frame(width: 20, height: 20).overlay { Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(UIColor(hex: settings.color).isLight ? .gray : .white) }.frame(width: 44, height: 45) }.accessibilityLabel("Farbe und Füllung")
+
+            FloatingSubBarDivider(height: 24, horizontalPadding: 4)
+
+            // Center group: 5 crisp white outline quick-shape buttons
+            HStack(spacing: 2) {
+                ForEach(Self.quickShapes, id: \.self) { shape in
+                    shapeButton(shape)
+                }
+            }
+
+            FloatingSubBarDivider(height: 24, horizontalPadding: 4)
+
+            // Right group: [Line thickness/style | Color dot + chevron.down]
+            HStack(spacing: 2) {
+                Button { strokeOptions = true } label: {
+                    VStack(spacing: 4) {
+                        Capsule().fill(.white).frame(width: 16, height: 1.5)
+                        Capsule().fill(.white).frame(width: 16, height: 2.5)
+                        Capsule().fill(.white).frame(width: 13, height: 3.5)
+                    }
+                    .frame(width: 36, height: 36)
+                    .background {
+                        if strokeOptions {
+                            Circle()
+                                .fill(Color(hex: "#3A3A3D"))
+                                .overlay {
+                                    Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                                }
+                        }
+                    }
+                    .frame(width: 38, height: 40)
+                }
+                .accessibilityLabel("Stricheinstellungen")
+                .goodnotesPopover(isPresented: $strokeOptions) { StrokeOptionsPopover(settings: $settings) }
+
+                Button { colorOptions = true } label: {
+                    InkColorSwatch(
+                        color: settings.color,
+                        selected: colorOptions,
+                        diameter: 24,
+                        showChevron: true
+                    )
+                    .frame(width: 38, height: 40)
+                }
+                .accessibilityLabel("Farbe und Füllung")
                 .goodnotesPopover(isPresented: $colorOptions) { InkColorPalette(settings: $settings) }
-        }.padding(.horizontal, 1.5).foregroundStyle(.white)
+            }
+        }
+        .padding(.horizontal, 8)
+        .foregroundStyle(.white)
+        .buttonStyle(.solidPlain)
+
+        if showsChrome {
+            content.floatingSubBarCapsule(height: 48)
+        } else {
+            content.frame(height: 48)
+        }
+    }
+
+    private func shapeButton(_ shape: GeometricShape) -> some View {
+        let isSelected = settings.geometricShape == shape
+        return Button { settings.geometricShape = shape } label: {
+            shapeGlyph(shape)
+                .frame(width: 36, height: 36)
+                .background {
+                    if isSelected {
+                        Circle()
+                            .fill(Color(hex: "#3A3A3D"))
+                            .overlay {
+                                Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                            }
+                    }
+                }
+                .frame(width: 38, height: 40)
+        }
+        .accessibilityLabel(shape.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func shapeGlyph(_ shape: GeometricShape) -> some View {
+        if OriginalAssets.image(shape.asset, in: OriginalAssets.toolbar) != nil {
+            OriginalIcon(name: shape.asset, size: 22)
+        } else {
+            switch shape {
+            case .freehand:
+                Image(systemName: "square.on.circle")
+                    .font(.system(size: 16, weight: .regular))
+            case .elbow:
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.system(size: 15, weight: .medium))
+            case .curve:
+                Image(systemName: "scribble")
+                    .font(.system(size: 16, weight: .medium))
+            case .rectangle:
+                Rectangle()
+                    .stroke(Color.white, lineWidth: 1.6)
+                    .frame(width: 17, height: 17)
+            case .ellipse:
+                Circle()
+                    .stroke(Color.white, lineWidth: 1.6)
+                    .frame(width: 18, height: 18)
+            case .triangle:
+                ShapeOutlineTriangle()
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    .frame(width: 18, height: 16)
+            case .diamond:
+                ShapeOutlineDiamond()
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    .frame(width: 18, height: 18)
+            case .roundedRectangle:
+                Capsule()
+                    .stroke(Color.white, lineWidth: 1.6)
+                    .frame(width: 20, height: 15)
+            }
+        }
+    }
+}
+
+private struct ShapeOutlineTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ShapeOutlineDiamond: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.closeSubpath()
+        return path
     }
 }
 

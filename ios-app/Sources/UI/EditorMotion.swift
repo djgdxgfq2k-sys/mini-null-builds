@@ -30,6 +30,22 @@ enum EditorChromeLabels {
     static let fillBucket = "Fülleimer"
     static let drawShape = "Formen zeichnen"
     static let tape = "Klebeband"
+    static let moreTools = "Weitere Werkzeuge"
+    static let audioRecording = "Audioaufnahme"
+}
+
+/// Position of the editor drawing toolbar (`Oben` / `Unten`).
+enum EditorToolbarPosition: String, CaseIterable, Codable, Equatable, Identifiable {
+    case top = "Oben"
+    case bottom = "Unten"
+    var id: String { rawValue }
+}
+
+/// Horizontal placement of the floating Undo/Redo capsule (`Links` / `Rechts`).
+enum EditorUndoRedoPosition: String, CaseIterable, Codable, Equatable, Identifiable {
+    case leading = "Links"
+    case trailing = "Rechts"
+    var id: String { rawValue }
 }
 
 /// Pure state-transition model for toggling Goodnotes `Bearbeitungsmodus` (edit vs. read-only mode).

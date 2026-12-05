@@ -1,6 +1,7 @@
 import SwiftUI
 import PencilKit
 import UIKit
+import Combine
 
 /// One continuous zooming surface (vertical scroll, horizontal swipe/paging, or single infinite whiteboard); every page keeps its own authoritative coordinator.
 @MainActor struct NotebookCanvas: UIViewRepresentable {
@@ -152,6 +153,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private static let whiteboardMinZoom: CGFloat = 0.2
     private static let whiteboardMaxZoom: CGFloat = 6.0
     private static let whiteboardInitialZoom: CGFloat = 1.0
+    private static let whiteboardEdgeThreshold: CGFloat = 800
+    private static let whiteboardExpansionStep: CGFloat = 4000
+    private static let whiteboardMaxDimension: CGFloat = 32000
+    private var whiteboardLogicalSize: CGSize = .zero
+    private var whiteboardOrigin: CGPoint = .zero
+    private let whiteboardRecenterPill = UIButton(type: .system)
+    private var lastPillZoomPercent: Int = -1
+    private var lastPillShowIcon: Bool = false
+    private var drawingRevisionCancellable: AnyCancellable?
     private let directory: URL
     private let commands: CanvasCommands
     private var selectedID: String?
@@ -193,6 +203,35 @@ private final class InfiniteWhiteboardPatternView: UIView {
         pullIndicator.alpha = 0
         pullIndicator.isUserInteractionEnabled = false
         addSubview(pullIndicator)
+
+        var pillConfig = UIButton.Configuration.plain()
+        pillConfig.baseForegroundColor = UIColor.white.withAlphaComponent(0.94)
+        pillConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+        whiteboardRecenterPill.configuration = pillConfig
+        whiteboardRecenterPill.backgroundColor = UIColor(hex: "#1C1C1E").withAlphaComponent(0.88)
+        whiteboardRecenterPill.layer.cornerRadius = 16
+        whiteboardRecenterPill.layer.cornerCurve = .continuous
+        whiteboardRecenterPill.layer.borderWidth = 0.75
+        whiteboardRecenterPill.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+        whiteboardRecenterPill.layer.shadowColor = UIColor.black.cgColor
+        whiteboardRecenterPill.layer.shadowOpacity = 0.28
+        whiteboardRecenterPill.layer.shadowRadius = 8
+        whiteboardRecenterPill.layer.shadowOffset = CGSize(width: 0, height: 3)
+        whiteboardRecenterPill.accessibilityIdentifier = "whiteboard-recenter-pill"
+        whiteboardRecenterPill.accessibilityLabel = "Zoom zurücksetzen und zentrieren"
+        whiteboardRecenterPill.isHidden = true
+        whiteboardRecenterPill.addTarget(self, action: #selector(handleRecenterWhiteboard), for: .touchUpInside)
+        whiteboardRecenterPill.addTarget(self, action: #selector(handleRecenterPillTouchDown), for: .touchDown)
+        whiteboardRecenterPill.addTarget(self, action: #selector(handleRecenterPillTouchUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        addSubview(whiteboardRecenterPill)
+
+        drawingRevisionCancellable = commands.$drawingRevision
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.handleWhiteboardDrawingChanged()
+                }
+            }
 
         zoomTargetOverlay.isHidden = true
         zoomTargetOverlay.onMoveOrigin = { [weak self] origin in
@@ -274,13 +313,25 @@ private final class InfiniteWhiteboardPatternView: UIView {
         }
         for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
         let layoutChanged = flowChanged || self.pages.count != activePages.count || zip(self.pages, activePages).contains { before, after in before.id != after.id || before.size != after.size }
+        let boardChanged = modeChanged || self.pages.first?.id != activePages.first?.id
         if self.pages.map(\.id) != activePages.map(\.id) { retainedRange = nil }
         self.pages = activePages
-        if isInfiniteWhiteboard {
-            let boardBG = UIColor(hex: activePages.first?.paperColor ?? "#FFFFFF")
+        if isInfiniteWhiteboard, let board = activePages.first {
+            if boardChanged || whiteboardLogicalSize.width <= 0 || whiteboardLogicalSize.height <= 0 {
+                whiteboardLogicalSize = board.size
+                whiteboardOrigin = CGPoint(x: board.size.width / 2, y: board.size.height / 2)
+            } else {
+                whiteboardLogicalSize = CGSize(
+                    width: max(whiteboardLogicalSize.width, board.size.width),
+                    height: max(whiteboardLogicalSize.height, board.size.height)
+                )
+            }
+            let boardBG = UIColor(hex: board.paperColor ?? "#FFFFFF")
             backgroundColor = boardBG
             scroll.backgroundColor = boardBG
         } else {
+            whiteboardLogicalSize = .zero
+            whiteboardOrigin = .zero
             backgroundColor = UIColor(hex: "#1B1C1C")
             scroll.backgroundColor = nil
         }
@@ -292,7 +343,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
             placeholders[page.id]?.backgroundColor = UIColor(hex: page.paperColor ?? "#FFFFFF")
             if var entry = entries[page.id], entry.page != page || modeChanged {
                 entry.page = page; entries[page.id] = entry
-                entry.viewport.updatePage(page)
+                entry.viewport.updatePage(effectivePage(page))
                 configureWhiteboardSurface(for: entry)
             }
         }
@@ -331,6 +382,20 @@ private final class InfiniteWhiteboardPatternView: UIView {
         for entry in entries.values { entry.coordinator.configure(settings) }
         if let selectedID { commands.target = entries[selectedID]?.coordinator }
         attachZoomTargetOverlay()
+        updateWhiteboardPill()
+    }
+
+    private func effectivePage(_ page: NotebookPage) -> NotebookPage {
+        guard isInfiniteWhiteboard, whiteboardLogicalSize.width > 0, whiteboardLogicalSize.height > 0 else { return page }
+        var expanded = page
+        if expanded.quarterTurns % 2 == 0 {
+            expanded.width = Double(whiteboardLogicalSize.width)
+            expanded.height = Double(whiteboardLogicalSize.height)
+        } else {
+            expanded.width = Double(whiteboardLogicalSize.height)
+            expanded.height = Double(whiteboardLogicalSize.width)
+        }
+        return expanded
     }
 
     private func configureWhiteboardSurface(for entry: Entry) {
@@ -386,15 +451,16 @@ private final class InfiniteWhiteboardPatternView: UIView {
             whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
         }
         for page in pages[lower...upper] where entries[page.id] == nil {
+            let buildPage = effectivePage(page)
             let (viewport, coordinator) = HangMonitor.measure("build page") { () -> (PageViewport, CanvasSurface.Coordinator) in
-                let viewport = PageViewport(page: page, directory: directory)
-                let coordinator = CanvasSurface.Coordinator(page: page, directory: directory, commands: commands)
+                let viewport = PageViewport(page: buildPage, directory: directory)
+                let coordinator = CanvasSurface.Coordinator(page: buildPage, directory: directory, commands: commands)
                 coordinator.attach(viewport)
                 return (viewport, coordinator)
             }
             coordinator.onActivate = { [weak self] in self?.select(page.id, notify: true) }
             stack.addSubview(viewport.content)
-            viewport.content.frame = pageFrames[page.id] ?? CGRect(origin: .zero, size: page.size)
+            viewport.content.frame = pageFrames[page.id] ?? CGRect(origin: .zero, size: buildPage.size)
             let visible = stack.convert(scroll.bounds, from: scroll)
             viewport.outerZoom = pageFrames[page.id]?.intersects(visible) == true ? scroll.zoomScale : 1
             coordinator.configure(currentSettings)
@@ -404,8 +470,14 @@ private final class InfiniteWhiteboardPatternView: UIView {
         }
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        layoutWhiteboardPill()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews(); scroll.frame = bounds
+        layoutWhiteboardPill()
         guard bounds.width > 0, bounds.height > 0, bounds.size != lastSize, let first = pages.first else { return }
         lastSize = bounds.size
         changingLayout = true
@@ -440,17 +512,19 @@ private final class InfiniteWhiteboardPatternView: UIView {
         }
         changingLayout = false
         updateVisiblePage()
+        updateWhiteboardPill()
     }
     private func layoutPages() {
         pageFrames = [:]; orderedFrames = []
         let totalSize: CGSize
         if isInfiniteWhiteboard, let board = pages.first {
-            let frame = CGRect(origin: .zero, size: board.size)
+            let logicalSize = whiteboardLogicalSize.width > 0 && whiteboardLogicalSize.height > 0 ? whiteboardLogicalSize : board.size
+            let frame = CGRect(origin: .zero, size: logicalSize)
             pageFrames[board.id] = frame
             orderedFrames.append(frame)
             placeholders[board.id]?.frame = frame
             entries[board.id]?.viewport.content.frame = frame
-            totalSize = board.size
+            totalSize = logicalSize
         } else if currentSettings.horizontalPaging {
             let maxHeight = pages.map { $0.size.height }.max() ?? 0
             var x: CGFloat = 0
@@ -637,6 +711,228 @@ private final class InfiniteWhiteboardPatternView: UIView {
         }
     }
 
+    // MARK: Infinite Whiteboard Expansion & Recenter Pill
+
+    private func handleWhiteboardDrawingChanged() {
+        guard isInfiniteWhiteboard, fitted, !changingLayout,
+              let board = pages.first, let entry = entries[board.id],
+              !entry.coordinator.usingTool else { return }
+        let lastStrokeBounds = entry.coordinator.drawing.strokes.last?.renderBounds
+        expandWhiteboardIfNeeded(extraRect: lastStrokeBounds)
+        updateWhiteboardPill()
+    }
+
+    private func expandWhiteboardIfNeeded(extraRect: CGRect? = nil) {
+        guard isInfiniteWhiteboard, fitted, !changingLayout, !scroll.isZooming,
+              let board = pages.first,
+              let entry = entries[board.id],
+              !entry.coordinator.usingTool else { return }
+
+        let currentSize = whiteboardLogicalSize.width > 0 && whiteboardLogicalSize.height > 0 ? whiteboardLogicalSize : board.size
+        let visible = stack.convert(scroll.bounds, from: scroll)
+        let probe: CGRect
+        if let extraRect, !extraRect.isNull, !extraRect.isEmpty {
+            probe = visible.union(extraRect)
+        } else {
+            probe = visible
+        }
+
+        let threshold = Self.whiteboardEdgeThreshold
+        let step = Self.whiteboardExpansionStep
+        let maxDim = Self.whiteboardMaxDimension
+
+        var growLeft: CGFloat = 0
+        var growRight: CGFloat = 0
+        var growTop: CGFloat = 0
+        var growBottom: CGFloat = 0
+
+        if probe.minX < threshold && currentSize.width < maxDim {
+            growLeft = min(step, maxDim - currentSize.width)
+        }
+        let widthAfterLeft = currentSize.width + growLeft
+        if probe.maxX > currentSize.width - threshold && widthAfterLeft < maxDim {
+            growRight = min(step, maxDim - widthAfterLeft)
+        }
+
+        if probe.minY < threshold && currentSize.height < maxDim {
+            growTop = min(step, maxDim - currentSize.height)
+        }
+        let heightAfterTop = currentSize.height + growTop
+        if probe.maxY > currentSize.height - threshold && heightAfterTop < maxDim {
+            growBottom = min(step, maxDim - heightAfterTop)
+        }
+
+        guard growLeft > 0 || growRight > 0 || growTop > 0 || growBottom > 0 else { return }
+
+        let newSize = CGSize(
+            width: currentSize.width + growLeft + growRight,
+            height: currentSize.height + growTop + growBottom
+        )
+        let scale = scroll.zoomScale
+        let oldOffset = scroll.contentOffset
+
+        changingLayout = true
+        defer { changingLayout = false }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        whiteboardLogicalSize = newSize
+        whiteboardOrigin = CGPoint(x: whiteboardOrigin.x + growLeft, y: whiteboardOrigin.y + growTop)
+
+        if growLeft > 0 || growTop > 0 {
+            let shift = CGAffineTransform(translationX: growLeft, y: growTop)
+            if let canvas = entry.coordinator.canvas, !canvas.drawing.strokes.isEmpty {
+                canvas.drawing = canvas.drawing.transformed(using: shift)
+            }
+            if !entry.viewport.pageShapes.isEmpty {
+                let shiftedShapes = entry.viewport.pageShapes.map { shape -> PageShape in
+                    var copy = shape
+                    copy.vertices = copy.vertices.map { PageShapePoint(x: $0.x + Double(growLeft), y: $0.y + Double(growTop)) }
+                    return copy
+                }
+                entry.viewport.replaceShapesDirectly(shiftedShapes)
+            }
+            let existingTexts = entry.viewport.snapshotTexts()
+            if !existingTexts.isEmpty {
+                let shiftedTexts = existingTexts.map { box -> TextBox in
+                    var copy = box
+                    copy.x += Double(growLeft)
+                    copy.y += Double(growTop)
+                    return copy
+                }
+                entry.viewport.replaceTextsDirectly(shiftedTexts)
+            }
+        }
+
+        entry.viewport.updatePage(effectivePage(board))
+        configureWhiteboardSurface(for: entry)
+        layoutPages()
+
+        let minX = -scroll.contentInset.left
+        let maxX = max(minX, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
+        let minY = -scroll.contentInset.top
+        let maxY = max(minY, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
+        let preservedOffset = CGPoint(
+            x: min(max(minX, oldOffset.x + growLeft * scale), maxX),
+            y: min(max(minY, oldOffset.y + growTop * scale), maxY)
+        )
+        if scroll.contentOffset != preservedOffset {
+            scroll.contentOffset = preservedOffset
+        }
+
+        CATransaction.commit()
+    }
+
+    private func whiteboardRecenterTarget() -> CGPoint {
+        let size = whiteboardLogicalSize.width > 0 && whiteboardLogicalSize.height > 0
+            ? whiteboardLogicalSize
+            : (pages.first?.size ?? PageSize.infiniteWhiteboard)
+        let fallback = whiteboardOrigin != .zero
+            ? whiteboardOrigin
+            : CGPoint(x: size.width / 2, y: size.height / 2)
+        if let board = pages.first, let entry = entries[board.id] {
+            let strokeBounds = entry.coordinator.drawing.bounds
+            if !strokeBounds.isEmpty {
+                return CGPoint(x: strokeBounds.midX, y: strokeBounds.midY)
+            }
+        }
+        return fallback
+    }
+
+    private func layoutWhiteboardPill() {
+        guard isInfiniteWhiteboard, bounds.width > 0, bounds.height > 0 else { return }
+        let fitting = whiteboardRecenterPill.sizeThatFits(CGSize(width: 220, height: 32))
+        let pillWidth = max(56, ceil(fitting.width))
+        let pillHeight: CGFloat = 32
+        let x = bounds.width - safeAreaInsets.right - 16 - pillWidth
+        let y = bounds.height - safeAreaInsets.bottom - 16 - pillHeight
+        whiteboardRecenterPill.frame = CGRect(x: x, y: y, width: pillWidth, height: pillHeight)
+        bringSubviewToFront(whiteboardRecenterPill)
+    }
+
+    private func updateWhiteboardPill() {
+        whiteboardRecenterPill.isHidden = !isInfiniteWhiteboard
+        guard isInfiniteWhiteboard else {
+            lastPillZoomPercent = -1
+            lastPillShowIcon = false
+            return
+        }
+        let percent = max(1, Int((scroll.zoomScale * 100).rounded()))
+        let showIcon: Bool
+        if fitted, bounds.width > 0, bounds.height > 0 {
+            let visible = stack.convert(scroll.bounds, from: scroll)
+            let target = whiteboardRecenterTarget()
+            let pannedAway = hypot(visible.midX - target.x, visible.midY - target.y) > 40
+            let zoomedAway = abs(scroll.zoomScale - Self.whiteboardInitialZoom) > 0.015
+            showIcon = pannedAway || zoomedAway
+        } else {
+            showIcon = false
+        }
+        if percent != lastPillZoomPercent || showIcon != lastPillShowIcon {
+            lastPillZoomPercent = percent
+            lastPillShowIcon = showIcon
+            var config = whiteboardRecenterPill.configuration ?? UIButton.Configuration.plain()
+            config.baseForegroundColor = UIColor.white.withAlphaComponent(0.94)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: showIcon ? 10 : 12, bottom: 0, trailing: 12)
+            config.imagePadding = showIcon ? 5 : 0
+            config.image = showIcon
+                ? UIImage(systemName: "scope", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+                : nil
+            var titleAttr = AttributedString("\(percent)%")
+            titleAttr.uiKit.font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+            config.attributedTitle = titleAttr
+            whiteboardRecenterPill.configuration = config
+            layoutWhiteboardPill()
+        }
+    }
+
+    @objc private func handleRecenterPillTouchDown() {
+        UIView.animate(withDuration: 0.1) {
+            self.whiteboardRecenterPill.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+            self.whiteboardRecenterPill.alpha = 0.82
+        }
+    }
+
+    @objc private func handleRecenterPillTouchUp() {
+        UIView.animate(withDuration: 0.16) {
+            self.whiteboardRecenterPill.transform = .identity
+            self.whiteboardRecenterPill.alpha = 1.0
+        }
+    }
+
+    @objc private func handleRecenterWhiteboard() {
+        guard isInfiniteWhiteboard, fitted, !pages.isEmpty else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let targetScale = Self.whiteboardInitialZoom
+        let target = whiteboardRecenterTarget()
+        UIView.animate(
+            withDuration: 0.3,
+            delay: 0,
+            options: [.curveEaseInOut, .beginFromCurrentState]
+        ) {
+            self.changingLayout = true
+            self.scroll.zoomScale = targetScale
+            self.centerContent()
+            let rawX = target.x * targetScale - self.bounds.width / 2
+            let rawY = target.y * targetScale - self.bounds.height / 2
+            let minX = -self.scroll.contentInset.left
+            let maxX = max(minX, self.scroll.contentSize.width + self.scroll.contentInset.right - self.bounds.width)
+            let minY = -self.scroll.contentInset.top
+            let maxY = max(minY, self.scroll.contentSize.height + self.scroll.contentInset.bottom - self.bounds.height)
+            self.scroll.contentOffset = CGPoint(
+                x: min(max(minX, rawX), maxX),
+                y: min(max(minY, rawY), maxY)
+            )
+            self.changingLayout = false
+            self.updateWhiteboardPill()
+        } completion: { _ in
+            self.userZoomed = false
+            self.applyRenderZoom()
+            self.updateWhiteboardPill()
+        }
+    }
+
     // MARK: UIScrollViewDelegate
 
     var livePageCount: Int { entries.count }
@@ -644,10 +940,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
     func flush() { for entry in entries.values { entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerContent(); updateVisiblePage() }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerContent()
+        updateVisiblePage()
+        updateWhiteboardPill()
+    }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         userZoomed = !DefaultZoom.isAtFit(scale, fit: fittedZoomScale)
         applyRenderZoom()
+        updateWhiteboardPill()
     }
     private func applyRenderZoom() {
         let visible = stack.convert(scroll.bounds, from: scroll)
@@ -659,6 +960,10 @@ private final class InfiniteWhiteboardPatternView: UIView {
         HangMonitor.shared.lastScroll = CACurrentMediaTime()
         updateVisiblePage()
         updatePullToAdd()
+        if isInfiniteWhiteboard {
+            expandWhiteboardIfNeeded()
+            updateWhiteboardPill()
+        }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard !isInfiniteWhiteboard, currentSettings.horizontalPaging, !orderedFrames.isEmpty, scroll.zoomScale <= fittedZoomScale * 1.1 else { return }

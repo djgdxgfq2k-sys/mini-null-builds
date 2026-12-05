@@ -85,6 +85,10 @@ struct ArchiveManifest: Codable {
     var item: LibraryItem
 }
 
+extension Notification.Name {
+    static let nullMiniItemDidSave = Notification.Name("studio.nullmini.itemDidSave")
+}
+
 @MainActor final class LibraryStore: ObservableObject {
     @Published private(set) var items: [LibraryItem] = [] {
         didSet { itemIndices = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first }); trashCache.removeAll(keepingCapacity: true) }
@@ -96,6 +100,8 @@ struct ArchiveManifest: Codable {
     private var saveGeneration = 0
     @Published var opened: [String] = []
     @Published var active: String?
+    /// Requested 0-based page index when opening a notebook from a search result.
+    @Published var pendingOpenPageIndex: Int?
     /// Where on screen the notebook being opened was tapped; the editor zooms out of that point.
     var openAnchor: UnitPoint = .center
     /// A quick recording opens its new notebook with the recorder showing.
@@ -126,11 +132,26 @@ struct ArchiveManifest: Codable {
         // deferred UI saves so an older snapshot can never overwrite a newer checkpoint.
         try saveQueue.sync { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }
     }
-    private func scheduleSave() {
+    private func notifyItemDidSave(_ item: LibraryItem) {
+        NotificationCenter.default.post(
+            name: .nullMiniItemDidSave,
+            object: item.id,
+            userInfo: ["item": item, "directory": directory(item.id)]
+        )
+    }
+    private func scheduleSave(savedItem: LibraryItem? = nil) {
         pendingSave?.cancel(); saveGeneration += 1
         let generation = saveGeneration, snapshot = items, url = root.appendingPathComponent("library.json")
         let task = DispatchWorkItem { [weak self] in
-            do { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }
+            do {
+                try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+                if let savedItem {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.notifyItemDidSave(savedItem)
+                    }
+                }
+            }
             catch {
                 let message = error.localizedDescription
                 DispatchQueue.main.async { [weak self] in
@@ -171,8 +192,11 @@ struct ArchiveManifest: Codable {
         let normalized = item.normalizedInfiniteWhiteboard()
         guard writable, let i = itemIndices[normalized.id], items[i] != normalized else { return }
         let old = items[i]; items[i] = normalized
-        if deferred { scheduleSave(); return }
-        do { try save() } catch { items[i] = old; self.error = error.localizedDescription }
+        if deferred { scheduleSave(savedItem: normalized); return }
+        do {
+            try save()
+            notifyItemDidSave(normalized)
+        } catch { items[i] = old; self.error = error.localizedDescription }
     }
     func move(_ id: String, into parent: String?) {
         guard var it = item(id), id != parent else { return }
@@ -257,8 +281,25 @@ struct ArchiveManifest: Codable {
             return []
         }
     }
-    func open(_ id: String) { guard let it = item(id), !it.folder, !isTrashed(id) else { return }; if !opened.contains(id) { opened.append(id) }; if active != id { active = id } }
-    func close(_ id: String) { opened.removeAll { $0 == id }; if active == id { active = opened.last } }
+    func open(_ id: String, pageIndex: Int? = nil) {
+        guard let it = item(id), !it.folder, !isTrashed(id) else { return }
+        if let pageIndex, !it.pages.isEmpty {
+            let clamped = min(max(0, pageIndex), it.pages.count - 1)
+            pendingOpenPageIndex = clamped
+            UserDefaults.standard.set(clamped, forKey: "nullmini.lastPage." + id)
+        } else {
+            pendingOpenPageIndex = nil
+        }
+        if !opened.contains(id) { opened.append(id) }
+        if active != id { active = id }
+    }
+    func close(_ id: String) {
+        opened.removeAll { $0 == id }
+        if active == id {
+            active = opened.last
+            if active == nil { pendingOpenPageIndex = nil }
+        }
+    }
     func addPage(_ id: String, paper: String = "lined") {
         guard var it = item(id), !it.isInfiniteWhiteboard else { return }; var page = NotebookPage(); page.paper = paper
         it.pages.append(page); it.modified = Date(); update(it)

@@ -63,6 +63,58 @@ import UIKit
         }
     }
 
+    private struct NotebookDiskMetrics: Sendable {
+        var totalDirectoryBytes: Int64 = 0
+        var pageAnnotationBytes: [String: Int64] = [:]
+        var pdfFileBytes: [String: Int64] = [:]
+        var sharedAssetBytes: Int64 = 0
+
+        nonisolated static func measure(item: LibraryItem, directory: URL) -> NotebookDiskMetrics {
+            var metrics = NotebookDiskMetrics()
+            let fm = FileManager.default
+            guard let urls = try? fm.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return metrics
+            }
+
+            let pdfNames = Set(item.pages.compactMap(\.pdf))
+            let pageIDs = Set(item.pages.map(\.id))
+            let pageSuffixes = [".drawing", ".texts.json", ".shapes.json", ".images.json"]
+
+            for url in urls {
+                let name = url.lastPathComponent
+                guard name != "library.json",
+                      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                      values.isRegularFile == true,
+                      let size = values.fileSize else { continue }
+                let bytes = Int64(size)
+                metrics.totalDirectoryBytes += bytes
+
+                if pdfNames.contains(name) {
+                    metrics.pdfFileBytes[name] = bytes
+                    continue
+                }
+
+                var matchedPage = false
+                for suffix in pageSuffixes where name.hasSuffix(suffix) {
+                    let prefix = String(name.dropLast(suffix.count))
+                    if pageIDs.contains(prefix) {
+                        metrics.pageAnnotationBytes[prefix, default: 0] += bytes
+                        matchedPage = true
+                        break
+                    }
+                }
+                if !matchedPage {
+                    metrics.sharedAssetBytes += bytes
+                }
+            }
+            return metrics
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: LibraryStore
     let request: ExportRequest
@@ -83,6 +135,7 @@ import UIKit
     @State private var shareItems: [Any] = []
     @State private var shareURLs: [URL] = []
     @State private var sharing = false
+    @State private var diskMetrics: [String: NotebookDiskMetrics] = [:]
 
     init(store: LibraryStore, request: ExportRequest) {
         self.store = store
@@ -142,6 +195,9 @@ import UIKit
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
                         formatCards
+                        if !notebooks.isEmpty {
+                            sizeEstimatePill
+                        }
                         optionsDisclosure
                         if showOptions {
                             if let item = single {
@@ -187,6 +243,7 @@ import UIKit
             if newScope == .selection, selection.isEmpty { pickingPages = true }
         }
         .onAppear {
+            loadDiskMetrics()
             // "Seiten auswählen …" opens straight into the page picker once the sheet has settled.
             guard request.scope == .selection, selection.isEmpty, single != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pickingPages = true }
@@ -307,6 +364,143 @@ import UIKit
                 .buttonStyle(.plain)
                 .accessibilityLabel(candidate.title)
             }
+        }
+    }
+
+    // MARK: - Live Size Estimate
+
+    private static let germanDecimalFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.numberStyle = .decimal
+        formatter.minimumFractionDigits = 1
+        formatter.maximumFractionDigits = 1
+        return formatter
+    }()
+
+    private var estimatedOutputBytes: Int64 {
+        guard !notebooks.isEmpty else { return 0 }
+        var total: Int64 = 0
+
+        for item in notebooks {
+            let metrics = diskMetrics[item.id] ?? NotebookDiskMetrics()
+            let totalPages = max(1, item.pages.count)
+            let selectedIndices: [Int]
+            if format == .native {
+                selectedIndices = Array(0..<item.pages.count)
+            } else if let chosen = chosenIndices(item) {
+                selectedIndices = chosen
+            } else {
+                selectedIndices = Array(0..<item.pages.count)
+            }
+            guard !selectedIndices.isEmpty else { continue }
+
+            switch format {
+            case .native:
+                // ZIP of the full notebook directory + manifest.json.
+                let estimated = Int64(Double(metrics.totalDirectoryBytes) * 0.85) + 4_096
+                total += max(16_384, estimated)
+
+            case .pdf:
+                var pdfUsageCount: [String: Int] = [:]
+                for page in item.pages {
+                    if let pdf = page.pdf { pdfUsageCount[pdf, default: 0] += 1 }
+                }
+                let sharedImageShare = metrics.sharedAssetBytes / Int64(totalPages)
+                var docBytes: Int64 = 8_192 // PDF header + xref overhead
+                for idx in selectedIndices where item.pages.indices.contains(idx) {
+                    let page = item.pages[idx]
+                    let annotationBytes = metrics.pageAnnotationBytes[page.id] ?? 0
+                    if let pdfName = page.pdf, let pdfSize = metrics.pdfFileBytes[pdfName] {
+                        docBytes += pdfSize / Int64(max(1, pdfUsageCount[pdfName] ?? 1))
+                    } else {
+                        docBytes += includeBackground ? 18_432 : 6_144
+                    }
+                    if includeAnnotations {
+                        if pdfMode == .flattened {
+                            // Flattened PDF rasterizes ink/drawings into the page bitmap.
+                            let rasterBase: Int64 = annotationBytes > 0 ? 98_304 : 12_288
+                            docBytes += rasterBase + Int64(Double(annotationBytes) * 1.8) + sharedImageShare
+                        } else {
+                            // Editable PDF keeps ink as compact vector PDF annotations.
+                            let vectorBase: Int64 = annotationBytes > 0 ? 16_384 : 4_096
+                            docBytes += vectorBase + Int64(Double(annotationBytes) * 1.15) + sharedImageShare
+                        }
+                    }
+                }
+                total += max(12_288, docBytes)
+
+            case .image:
+                let sharedImageShare = metrics.sharedAssetBytes / Int64(totalPages)
+                var imagesBytes: Int64 = 0
+                for idx in selectedIndices where item.pages.indices.contains(idx) {
+                    let page = item.pages[idx]
+                    let annotationBytes = metrics.pageAnnotationBytes[page.id] ?? 0
+                    // Scale relative to A4 (595 x 842 pt) rendered at 3x PNG.
+                    let areaRatio = min(6.0, max(0.35, Double(page.size.width * page.size.height) / (595.0 * 842.0)))
+                    let basePerPage = Int64(420_000.0 * areaRatio)
+                    let bgFactor = includeBackground ? 1.0 : 0.55
+                    let inkContribution = includeAnnotations ? Int64(Double(annotationBytes) * 1.5) + sharedImageShare : 0
+                    imagesBytes += Int64(Double(basePerPage) * bgFactor) + inkContribution
+                }
+                if zipImages && selectedIndices.count > 1 {
+                    imagesBytes = Int64(Double(imagesBytes) * 0.97) + 2_048
+                }
+                total += max(24_576, imagesBytes)
+            }
+        }
+        return total
+    }
+
+    private func formattedByteEstimate(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "–" }
+        let kb = Double(bytes) / 1024.0
+        if kb < 1024.0 {
+            return "~\(max(1, Int(kb.rounded()))) KB"
+        }
+        let mb = kb / 1024.0
+        if mb < 1024.0 {
+            let formatted = Self.germanDecimalFormatter.string(from: NSNumber(value: mb)) ?? String(format: "%.1f", mb)
+            return "~\(formatted) MB"
+        }
+        let gb = mb / 1024.0
+        let formatted = Self.germanDecimalFormatter.string(from: NSNumber(value: gb)) ?? String(format: "%.1f", gb)
+        return "~\(formatted) GB"
+    }
+
+    private var sizeEstimatePill: some View {
+        let pages = totalExportedPages
+        let pageLabel = pages == 1 ? "1 Seite" : "\(pages) Seiten"
+        let sizeText = pages > 0 ? formattedByteEstimate(estimatedOutputBytes) : "–"
+        return HStack(spacing: 6) {
+            Image(systemName: "internaldrive")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Palette.selectedAccent.opacity(0.9))
+            Text("Geschätzte Größe: \(sizeText) · \(pageLabel)")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(Palette.subtitleGray)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Palette.fieldFill.opacity(0.85), in: Capsule())
+        .frame(maxWidth: .infinity, alignment: .center)
+        .animation(.easeInOut(duration: 0.15), value: estimatedOutputBytes)
+    }
+
+    private func loadDiskMetrics() {
+        let pairs = notebooks.map { ($0, store.directory($0.id)) }
+        guard !pairs.isEmpty else { return }
+        Task {
+            let measured = await Task.detached(priority: .userInitiated) { () -> [String: NotebookDiskMetrics] in
+                var result: [String: NotebookDiskMetrics] = [:]
+                for (item, dir) in pairs {
+                    result[item.id] = NotebookDiskMetrics.measure(item: item, directory: dir)
+                }
+                return result
+            }.value
+            diskMetrics = measured
         }
     }
 

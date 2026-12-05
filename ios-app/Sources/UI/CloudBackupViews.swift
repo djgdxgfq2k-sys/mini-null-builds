@@ -290,6 +290,134 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Auto-Backup Coordinator
+
+/// Observes `.nullMiniItemDidSave` notifications and writes debounced/throttled `.nullmini` backup copies
+/// into `Documents/NullMini-Backups/<AutoBackupFolder>/` on a background utility task.
+@MainActor final class AutoBackupCoordinator: ObservableObject {
+    static let shared = AutoBackupCoordinator()
+
+    /// Minimum interval between automatic backups of the same notebook (seconds).
+    let minimumInterval: TimeInterval
+    /// Short coalesce delay for bursts of saves on the same notebook (seconds).
+    let debounceInterval: TimeInterval
+
+    @Published private(set) var isBackingUp = false
+    @Published private(set) var lastError: String?
+
+    private let settings: GoodnotesSettingsStore
+    private let backupBaseDirectory: () -> URL
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
+    private var lastBackupByItemID: [String: Date] = [:]
+    private var pendingTasks: [String: Task<Void, Never>] = [:]
+    private var activeBackups = 0
+
+    init(
+        settings: GoodnotesSettingsStore = .shared,
+        minimumInterval: TimeInterval = 30,
+        debounceInterval: TimeInterval = 2,
+        backupBaseDirectory: @escaping () -> URL = {
+            FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("NullMini-Backups", isDirectory: true)
+        }
+    ) {
+        self.settings = settings
+        self.minimumInterval = minimumInterval
+        self.debounceInterval = debounceInterval
+        self.backupBaseDirectory = backupBaseDirectory
+        start()
+    }
+
+    deinit {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: .nullMiniItemDidSave,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let item = notification.userInfo?["item"] as? LibraryItem
+            let directory = notification.userInfo?["directory"] as? URL
+            Task { @MainActor [weak self] in
+                guard let self, let item, let directory else { return }
+                self.scheduleBackup(for: item, directory: directory)
+            }
+        }
+    }
+
+    func stop() {
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
+            self.observer = nil
+        }
+        for task in pendingTasks.values {
+            task.cancel()
+        }
+        pendingTasks.removeAll()
+    }
+
+    func scheduleBackup(for item: LibraryItem, directory: URL) {
+        guard settings.state.autoBackupEnabled, !item.folder, item.trashed != true else { return }
+
+        pendingTasks[item.id]?.cancel()
+
+        let now = Date()
+        let delay: TimeInterval
+        if let last = lastBackupByItemID[item.id] {
+            let elapsed = now.timeIntervalSince(last)
+            delay = elapsed >= minimumInterval ? debounceInterval : max(debounceInterval, minimumInterval - elapsed)
+        } else {
+            delay = debounceInterval
+        }
+
+        let itemID = item.id
+        pendingTasks[itemID] = Task { @MainActor [weak self] in
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.pendingTasks[itemID] = nil
+            await self.performBackup(item: item, directory: directory)
+        }
+    }
+
+    private func performBackup(item: LibraryItem, directory: URL) async {
+        guard settings.state.autoBackupEnabled, !item.folder, item.trashed != true else { return }
+
+        let rawFolder = settings.state.autoBackupFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folderName = ExportNaming.sanitize(rawFolder.isEmpty ? "NullMini Backups" : rawFolder, fallback: "NullMini Backups")
+        let targetFolder = backupBaseDirectory().appendingPathComponent(folderName, isDirectory: true)
+        let safeTitle = ExportNaming.sanitize(item.title, fallback: "Notizbuch")
+        let destination = targetFolder.appendingPathComponent("\(safeTitle)-\(item.id.prefix(6)).nullmini")
+        let snapshot = item
+
+        activeBackups += 1
+        isBackingUp = true
+        defer {
+            activeBackups = max(0, activeBackups - 1)
+            isBackingUp = activeBackups > 0
+        }
+
+        do {
+            try await Task.detached(priority: .utility) {
+                try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+                try NotebookArchive.exportNative(item: snapshot, directory: directory, to: destination)
+            }.value
+            let completedAt = Date()
+            lastBackupByItemID[snapshot.id] = completedAt
+            settings.state.lastAutoBackupDate = completedAt
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+}
+
 // MARK: - Auto-Backup (auto_backup)
 
 @MainActor struct AutoBackupSettingsView: View {
@@ -354,7 +482,15 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                     isOn: $settings.state.autoBackupWifiOnly,
                     disabled: !settings.state.autoBackupEnabled
                 )
+                GoodnotesCardDivider()
+                GoodnotesValueRow(
+                    title: "Letztes Auto-Backup",
+                    value: settings.state.lastAutoBackupDate.map { Theme.libraryDate.string(from: $0) } ?? "Noch keines"
+                )
             }
+        }
+        .onAppear {
+            AutoBackupCoordinator.shared.start()
         }
     }
 }

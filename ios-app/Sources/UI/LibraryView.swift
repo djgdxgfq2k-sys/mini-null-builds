@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 import UniformTypeIdentifiers
 import PhotosUI
 
@@ -19,6 +20,7 @@ import PhotosUI
     @State private var trash = false
     @State private var query = ""
     @State private var contentMatchSnippets: [String: String] = [:]
+    @State private var contentMatchPageIndices: [String: Int] = [:]
     @State private var contentSearchTask: Task<Void, Never>?
     @State private var searchShown = false
     @State private var importing = false
@@ -43,6 +45,9 @@ import PhotosUI
     @State private var forward = true
     @State private var thumbnailRevision = 0
     @State private var librarySize = CGSize.zero
+    @State private var lastTapLocation: CGPoint?
+    @State private var heroZoomingItemID: String?
+    @State private var isHeroZoomed = false
     @State private var navigationGeneration = 0
     @StateObject private var librarySync = LibrarySyncService()
     @State private var syncPopover = false
@@ -118,7 +123,10 @@ import PhotosUI
     }
     private var libraryBody: some View {
         ZStack {
-            libraryContent.blur(radius: creatingFolder ? 30 : 0).allowsHitTesting(!creatingFolder).accessibilityHidden(creatingFolder)
+            libraryContent
+                .scaleEffect(isHeroZoomed ? 1.08 : 1.0, anchor: store.openAnchor)
+                .animation(.spring(response: 0.42, dampingFraction: 0.88), value: isHeroZoomed)
+                .blur(radius: creatingFolder ? 30 : 0).allowsHitTesting(!creatingFolder).accessibilityHidden(creatingFolder)
             if creatingFolder {
                 FolderCreationView(onDismiss: { creatingFolder = false }) { name, color, symbol in
                     if var item = store.add(title: name, parent: folder, folder: true, color: color) { item.symbol = symbol; store.update(item, deferred: true) }
@@ -181,7 +189,20 @@ import PhotosUI
         }
         .fullScreenCover(isPresented: $takingPhoto) { DocumentCamera { images in takingPhoto = false; Task { await importImages(images, title: "Foto") } }.ignoresSafeArea() }
         .sheet(item: $editing) { action in editSheet(action) }
-        .onChange(of: store.active) { _, active in if active == nil { thumbnailRevision += 1 } }
+        .onAppear { AutoBackupCoordinator.shared.start() }
+        .onChange(of: store.active) { _, active in
+            if active == nil {
+                thumbnailRevision += 1
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                    isHeroZoomed = false
+                }
+                heroZoomingItemID = nil
+            } else {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                    isHeroZoomed = true
+                }
+            }
+        }
     }
     private func menuOverlay(_ anchors: [LibraryMenuKind: Anchor<CGRect>]) -> some View {
         GeometryReader { geometry in
@@ -403,6 +424,7 @@ import PhotosUI
         }
     }
     private func remember(_ location: CGPoint) {
+        lastTapLocation = location
         let size = librarySize
         guard size.width > 0, size.height > 0 else { return }
         store.openAnchor = UnitPoint(x: min(1, max(0, location.x / size.width)), y: min(1, max(0, location.y / size.height)))
@@ -473,7 +495,32 @@ import PhotosUI
     }
     private func open(_ item: LibraryItem) {
         if selecting { if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }; return }
-        if trash { return }; if item.folder { go(to: item.id, forward: true) } else { store.open(item.id) }
+        if trash { return }
+        if item.folder {
+            go(to: item.id, forward: true)
+            return
+        }
+        let targetPageIndex: Int?
+        if !query.isEmpty {
+            if let matchedPage = contentMatchPageIndices[item.id] {
+                targetPageIndex = matchedPage
+            } else {
+                let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                targetPageIndex = needle.isEmpty ? nil : item.pages.firstIndex {
+                    $0.outlineTitle?.localizedCaseInsensitiveContains(needle) == true
+                }
+            }
+        } else {
+            targetPageIndex = nil
+        }
+        if let tapLocation = lastTapLocation {
+            remember(tapLocation)
+        }
+        heroZoomingItemID = item.id
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+            isHeroZoomed = true
+            store.open(item.id, pageIndex: targetPageIndex)
+        }
     }
     private func itemCard(_ item: LibraryItem) -> some View {
         VStack(spacing: 0) {
@@ -496,6 +543,9 @@ import PhotosUI
             }
             Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 10)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1)
         }
+        .scaleEffect(heroZoomingItemID == item.id && isHeroZoomed ? 1.06 : 1.0)
+        .opacity(heroZoomingItemID == item.id && isHeroZoomed ? 0.65 : 1.0)
+        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: isHeroZoomed)
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
         .contextMenu { if !selecting { contextActions(item) } }
     }
@@ -675,15 +725,59 @@ import PhotosUI
     private func scheduleContentSearch(for text: String) {
         contentSearchTask?.cancel()
         contentMatchSnippets = [:]
+        contentMatchPageIndices = [:]
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else { contentMatchSnippets = [:]; return }
+        guard trimmed.count >= 2 else { return }
         let itemsSnapshot = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
         let root = store.root
         contentSearchTask = Task {
             try? await Task.sleep(nanoseconds: 150_000_000)
             guard !Task.isCancelled else { return }
-            let found = await LibraryOperations.searchNotebookContent(items: itemsSnapshot, root: root, query: trimmed)
-            if !Task.isCancelled { contentMatchSnippets = found }
+            let found = await Task.detached(priority: .utility) { () -> (snippets: [String: String], pageIndices: [String: Int]) in
+                var snippets: [String: String] = [:]
+                var pageIndices: [String: Int] = [:]
+                let fm = FileManager.default
+                let decoder = JSONDecoder()
+                for item in itemsSnapshot {
+                    if Task.isCancelled { break }
+                    let directory = root.appendingPathComponent(item.id, isDirectory: true)
+                    var pdfCache: [String: PDFDocument] = [:]
+                    pageLoop: for (index, page) in item.pages.enumerated() {
+                        if Task.isCancelled { break }
+                        if let outline = page.outlineTitle, outline.localizedCaseInsensitiveContains(trimmed) {
+                            snippets[item.id] = "S. \(index + 1) · \(LibraryOperations.excerpt(in: outline, matching: trimmed))"
+                            pageIndices[item.id] = index
+                            break pageLoop
+                        }
+                        let textURL = directory.appendingPathComponent(page.id + ".texts.json")
+                        if fm.fileExists(atPath: textURL.path),
+                           let data = try? Data(contentsOf: textURL),
+                           let boxes = try? decoder.decode([TextBox].self, from: data) {
+                            for box in boxes where box.text.localizedCaseInsensitiveContains(trimmed) {
+                                snippets[item.id] = "S. \(index + 1) · \(LibraryOperations.excerpt(in: box.text, matching: trimmed))"
+                                pageIndices[item.id] = index
+                                break pageLoop
+                            }
+                        }
+                        if let pdfName = page.pdf {
+                            if pdfCache[pdfName] == nil {
+                                pdfCache[pdfName] = PDFDocument(url: directory.appendingPathComponent(pdfName))
+                            }
+                            if let pdfText = pdfCache[pdfName]?.page(at: page.pdfPage)?.string,
+                               pdfText.localizedCaseInsensitiveContains(trimmed) {
+                                snippets[item.id] = "S. \(index + 1) · \(LibraryOperations.excerpt(in: pdfText, matching: trimmed))"
+                                pageIndices[item.id] = index
+                                break pageLoop
+                            }
+                        }
+                    }
+                }
+                return (snippets, pageIndices)
+            }.value
+            if !Task.isCancelled {
+                contentMatchSnippets = found.snippets
+                contentMatchPageIndices = found.pageIndices
+            }
         }
     }
     @ViewBuilder
