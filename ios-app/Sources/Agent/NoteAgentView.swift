@@ -8,6 +8,13 @@ import UIKit
 @MainActor final class NoteAgentController: ObservableObject {
     enum Phase: Equatable { case idle, loadingModel, listening, transcribing, waiting, writing }
 
+    struct Turn: Identifiable, Equatable {
+        let id: UUID
+        let prompt: String
+        var answer: String
+        var route: String
+    }
+
     @Published private(set) var phase: Phase = .idle
     @Published var typed = ""
     @Published private(set) var transcript = ""
@@ -15,6 +22,7 @@ import UIKit
     @Published private(set) var route = ""
     @Published private(set) var message = ""
     @Published private(set) var level: Float = 0
+    @Published private(set) var history: [Turn] = []
     @Published var attachPage = false
     @Published var useTrainedHandwriting = true
 
@@ -65,6 +73,14 @@ import UIKit
         phase = .idle; level = 0
     }
 
+    func clearHistory() {
+        history.removeAll()
+        transcript = ""
+        answer = ""
+        route = ""
+        message = ""
+    }
+
     private static func map(_ phase: M3WhisperTranscriber.Phase) -> Phase {
         switch phase { case .loadingModel: return .loadingModel; case .listening: return .listening; case .transcribing: return .transcribing }
     }
@@ -80,6 +96,8 @@ import UIKit
         let request = AgentRequest(transcript: text,
                                    canvasImageBase64: attachPage ? Self.pageImage(drawing, size: size) : nil,
                                    cursor: anchor, pageText: String(pageText.prefix(8000)))
+        let turnID = UUID()
+        history.append(Turn(id: turnID, prompt: text, answer: "", route: ""))
         phase = .waiting; answer = ""; route = ""
         var firstInk = true
         func put(_ strokes: [PKStroke]) {
@@ -92,7 +110,11 @@ import UIKit
                 case .status(let status): message = status
                 case .route(let r, let backend, _, let ms):
                     route = "\(r) · \(backend)" + (ms > 0 ? " · Triage \(ms) ms" : ""); phase = .writing; message = ""
-                case .token(let token): answer += token; put(writer.write(token))
+                    if let idx = history.firstIndex(where: { $0.id == turnID }) { history[idx].route = route }
+                case .token(let token):
+                    answer += token
+                    if let idx = history.firstIndex(where: { $0.id == turnID }) { history[idx].answer = answer }
+                    put(writer.write(token))
                 case .done: put(writer.finish())
                 case .failed(let failure): message = failure
                 }
@@ -123,53 +145,370 @@ import UIKit
     let page: NotebookPage
     let directory: URL
     let pageText: String
+    var onClose: (() -> Void)? = nil
+    var onToggleDock: (() -> Void)? = nil
+
+    @Environment(\.dismiss) private var dismiss
     @StateObject private var agent = NoteAgentController()
+    @State private var dockedLeading = true
+
+    private enum Palette {
+        static let drawer = Color(hex: "#1C1C1E")
+        static let border = Color(hex: "#323235")
+        static let composer = Color(hex: "#121214")
+        static let composerBorder = Color(hex: "#2E2E32")
+        static let pill = Color(hex: "#1C1C1E")
+        static let pillBorder = Color(hex: "#3A3A3D")
+        static let controlFill = Color(hex: "#2C2C2E")
+        static let sparkleFill = Color(hex: "#1A2B45")
+        static let sparkleBorder = Color(hex: "#243B5E")
+        static let accentBlue = Color(hex: "#3DA6FF")
+        static let secondary = Color(hex: "#8E8E93")
+        static let label = Color(hex: "#E5E5EA")
+        static let subtleIcon = Color(hex: "#C7C7CC")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(connectionColor).frame(width: 8, height: 8)
-                Text("Notiz-Agent").font(.headline)
-                Text(connectionText).font(.caption).foregroundStyle(Theme.secondary)
-                Spacer()
-                if agent.busy { Button("Abbrechen", role: .cancel) { agent.cancel() }.font(.caption) }
+        VStack(alignment: .leading, spacing: 0) {
+            headerBar
+            Rectangle()
+                .fill(Palette.border)
+                .frame(height: 0.5)
+
+            VStack(alignment: .leading, spacing: 12) {
+                if shouldShowStatusBanner {
+                    statusBanner
+                }
+
+                if hasConversation {
+                    conversationFeed
+                }
+
+                composerCard
+
+                Text("KI-generierte Inhalte können unzuverlässig sein")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
             }
-            HStack(spacing: 12) {
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+        }
+        .background(Palette.drawer)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Palette.border)
+                .frame(width: 0.5)
+        }
+        .onAppear { agent.socket.connect() }
+        .onDisappear { agent.cancel(); agent.socket.disconnect() }
+    }
+
+    // MARK: - Top Header Bar
+
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Section("Verbindung: \(connectionText)") {
+                    Toggle("Seite als Bild mitsenden", isOn: $agent.attachPage)
+                    Toggle("In meiner trainierten Handschrift schreiben", isOn: $agent.useTrainedHandwriting)
+                }
+                if agent.busy {
+                    Button("Abbrechen", role: .cancel) { agent.cancel() }
+                }
+                Button("Verlauf leeren", role: .destructive) { agent.clearHistory() }
+                    .disabled(!hasConversation && agent.message.isEmpty)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.subtleIcon)
+                    .frame(width: 28, height: 28)
+                    .overlay {
+                        Circle().stroke(Palette.secondary.opacity(0.8), lineWidth: 1.2)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Optionen")
+
+            Button {
+                if let onToggleDock { onToggleDock() }
+                else { dockedLeading.toggle() }
+            } label: {
+                Image(systemName: dockedLeading ? "sidebar.left" : "sidebar.right")
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(Palette.subtleIcon)
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Seitenleiste andocken")
+
+            Spacer(minLength: 0)
+
+            Button {
+                if let onClose { onClose() }
+                else { dismiss() }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.subtleIcon)
+                    .frame(width: 32, height: 32)
+                    .background(Palette.controlFill, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Schließen")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Status Banner
+
+    private var statusBanner: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if agent.busy {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Palette.accentBlue)
+                } else {
+                    Circle()
+                        .fill(connectionColor)
+                        .frame(width: 7, height: 7)
+                }
+
+                Text(statusBannerText)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(agent.message.isEmpty ? Palette.label : Color.orange)
+                    .lineLimit(2)
+
+                Spacer(minLength: 4)
+
+                if agent.busy {
+                    Button("Abbrechen") { agent.cancel() }
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Palette.accentBlue)
+                        .buttonStyle(.plain)
+                } else {
+                    Text(connectionText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.secondary)
+                }
+            }
+
+            if agent.phase == .listening {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(Palette.accentBlue)
+                        .frame(width: max(4, geo.size.width * CGFloat(agent.level)))
+                }
+                .frame(height: 4)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Palette.composer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Palette.composerBorder, lineWidth: 1)
+        }
+    }
+
+    // MARK: - Conversation Feed
+
+    private var conversationFeed: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(agent.history) { turn in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Spacer(minLength: 24)
+                                Text(turn.prompt)
+                                    .font(.system(size: 13.5))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(Palette.controlFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+
+                            if !turn.answer.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(turn.answer)
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(Palette.label)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .textSelection(.enabled)
+
+                                    if !turn.route.isEmpty {
+                                        Text(turn.route)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(Palette.secondary)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(Palette.composer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(Palette.composerBorder, lineWidth: 0.75)
+                                }
+                            }
+                        }
+                        .id(turn.id)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 240)
+            .onChange(of: agent.answer) { _, _ in
+                if let lastID = agent.history.last?.id {
+                    proxy.scrollTo(lastID, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    // MARK: - Prompt Composer Card
+
+    private var composerCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ZStack(alignment: .topLeading) {
+                if agent.typed.isEmpty {
+                    Text("Beginne mit einer Idee …")
+                        .font(.system(size: 15))
+                        .foregroundStyle(Palette.secondary)
+                        .padding(.top, 2)
+                        .allowsHitTesting(false)
+                }
+                TextField("", text: $agent.typed, axis: .vertical)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.white)
+                    .tint(Palette.accentBlue)
+                    .lineLimit(2 ... 6)
+                    .onSubmit { sendPrompt() }
+            }
+            .frame(minHeight: 44, alignment: .topLeading)
+
+            HStack(spacing: 8) {
+                Button { agent.attachPage.toggle() } label: {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.accentBlue)
+                        .frame(width: 30, height: 30)
+                        .background(Palette.sparkleFill, in: Circle())
+                        .overlay {
+                            Circle().stroke(
+                                agent.attachPage ? Palette.accentBlue : Palette.sparkleBorder,
+                                lineWidth: agent.attachPage ? 1.5 : 1
+                            )
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Seite als Bild mitsenden")
+
+                Button { agent.useTrainedHandwriting.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "pencil.and.scribble")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Palette.subtleIcon)
+                        Text("Erstellen")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.label)
+                        Image(systemName: agent.useTrainedHandwriting ? "checkmark" : "pencil")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(agent.useTrainedHandwriting ? Palette.accentBlue : Palette.secondary)
+                            .frame(width: 18, height: 18)
+                            .background(
+                                agent.useTrainedHandwriting ? Palette.sparkleFill : Palette.controlFill,
+                                in: Circle()
+                            )
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 6)
+                    .frame(height: 30)
+                    .background(Palette.pill, in: Capsule())
+                    .overlay {
+                        Capsule().stroke(Palette.pillBorder, lineWidth: 1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("In meiner trainierten Handschrift schreiben")
+
                 Button { micTapped() } label: {
                     Image(systemName: agent.phase == .listening ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(agent.phase == .listening ? Color.red : Theme.accent, in: Circle())
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(agent.phase == .listening ? .white : Palette.subtleIcon)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            agent.phase == .listening ? Color.red : Palette.pill,
+                            in: Circle()
+                        )
+                        .overlay {
+                            Circle().stroke(
+                                agent.phase == .listening ? Color.red : Palette.pillBorder,
+                                lineWidth: 1
+                            )
+                        }
                 }
                 .buttonStyle(.plain)
                 .disabled(agent.busy && agent.phase != .listening)
                 .accessibilityLabel(agent.phase == .listening ? "Aufnahme beenden" : "Frage sprechen")
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(phaseText).font(.subheadline)
-                    if agent.phase == .listening {
-                        GeometryReader { geo in Capsule().fill(Theme.accent).frame(width: max(4, geo.size.width * CGFloat(agent.level))) }.frame(height: 4)
-                    }
+
+                Spacer(minLength: 4)
+
+                Button { sendPrompt() } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(canSend ? .white : Palette.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            hasTypedText ? Palette.accentBlue : Palette.controlFill,
+                            in: Circle()
+                        )
                 }
-            }
-            HStack {
-                TextField("Oder Anfrage tippen", text: $agent.typed).textFieldStyle(.roundedBorder)
-                    .onSubmit { agent.send(commands: commands, page: page, directory: directory, pageText: pageText) }
-                Button("Senden") { agent.send(commands: commands, page: page, directory: directory, pageText: pageText) }
-                    .disabled(agent.busy || agent.typed.isEmpty)
-            }
-            Toggle("Seite als Bild mitsenden (Skizzen, Formeln)", isOn: $agent.attachPage).font(.footnote)
-            Toggle("In meiner trainierten Handschrift schreiben", isOn: $agent.useTrainedHandwriting).font(.footnote)
-            if !agent.transcript.isEmpty { Text("„\(agent.transcript)“").font(.footnote).italic() }
-            if !agent.route.isEmpty { Text(agent.route).font(.caption2).foregroundStyle(Theme.secondary) }
-            if !agent.message.isEmpty { Text(agent.message).font(.caption).foregroundStyle(.orange) }
-            if !agent.answer.isEmpty {
-                ScrollView { Text(agent.answer).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                    .frame(maxHeight: 140)
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel("Senden")
             }
         }
-        .padding(12).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 10))
-        .onAppear { agent.socket.connect() }
-        .onDisappear { agent.cancel(); agent.socket.disconnect() }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .background(Palette.composer, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Palette.composerBorder, lineWidth: 1)
+        }
+    }
+
+    // MARK: - Actions & Derived State
+
+    private var hasTypedText: Bool {
+        !agent.typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var canSend: Bool {
+        !agent.busy && hasTypedText
+    }
+
+    private var hasConversation: Bool {
+        !agent.history.isEmpty
+    }
+
+    private var shouldShowStatusBanner: Bool {
+        agent.busy || !agent.message.isEmpty || agent.socket.state != .connected
+    }
+
+    private var statusBannerText: String {
+        if !agent.message.isEmpty { return agent.message }
+        if agent.busy { return phaseText }
+        return "Notiz-Agent"
+    }
+
+    private func sendPrompt() {
+        agent.send(commands: commands, page: page, directory: directory, pageText: pageText)
     }
 
     private func micTapped() {
@@ -180,13 +519,14 @@ import UIKit
     private var phaseText: String {
         switch agent.phase {
         case .idle: return "Tippen und sprechen – die Antwort erscheint als Tinte unter deiner letzten Zeile."
-        case .loadingModel: return "Spracherkennung wird geladen (beim ersten Mal ca. 470 MB) …"
-        case .listening: return "Ich höre zu … (endet nach einer kurzen Pause)"
+        case .loadingModel: return "Vorbereitung läuft …"
+        case .listening: return "Ich höre zu …"
         case .transcribing: return "Wird transkribiert …"
         case .waiting: return "Warte auf den Server …"
         case .writing: return "Schreibt auf die Seite …"
         }
     }
+
     private var connectionText: String {
         switch agent.socket.state {
         case .idle: return "getrennt"
@@ -196,6 +536,7 @@ import UIKit
         case .failed(let m): return m
         }
     }
+
     private var connectionColor: Color {
         switch agent.socket.state {
         case .connected: return .green

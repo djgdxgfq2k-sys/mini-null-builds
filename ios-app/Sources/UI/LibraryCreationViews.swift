@@ -79,7 +79,23 @@ enum PaperColorNaming {
         "palette": "Kunst",
         "scales": "Waage",
         "settings": "Einstellungen",
-        "smile": "Smiley"
+        "smile": "Smiley",
+        // Additional SF Symbol names for the 7x3 Goodnotes symbol grid
+        "apple.logo": "Apfel",
+        "plus.forwardslash.minus": "Taschenrechner",
+        "chart.bar": "Diagramm",
+        "chevron.left.forwardslash.chevron.right": "Code",
+        "gearshape": "Einstellungen",
+        "building.columns": "Gebäude",
+        "flask": "Labor",
+        "graduationcap": "Studium",
+        "scalemass": "Waage",
+        "music.note": "Musik",
+        "moon.stars": "Nacht",
+        "doc.text": "Dokument",
+        "paintpalette": "Kunst",
+        "face.smiling": "Smiley",
+        "compass.drawing": "Kompass"
     ]
 
     static func normalizedHex(from raw: String) -> String {
@@ -120,23 +136,138 @@ enum PaperColorNaming {
 
 struct FolderColorGrid: View {
     let selected: String
+    let colors: [String]
+    let showCustomPicker: Bool
     let action: (String) -> Void
     @State private var custom = Color.blue
+
+    init(
+        selected: String,
+        colors: [String] = ReferenceLayout.folderPalette,
+        showCustomPicker: Bool = true,
+        action: @escaping (String) -> Void
+    ) {
+        self.selected = selected
+        self.colors = colors
+        self.showCustomPicker = showCustomPicker
+        self.action = action
+    }
+
+    private func isMatch(_ color: String) -> Bool {
+        PaperColorNaming.normalizedHex(from: color) == PaperColorNaming.normalizedHex(from: selected)
+    }
+
+    private func isLightSwatch(_ color: String) -> Bool {
+        PaperColorNaming.normalizedHex(from: color) == "#FFFFFF"
+    }
+
+    private func isDarkSwatch(_ color: String) -> Bool {
+        PaperColorNaming.normalizedHex(from: color) == "#1D1B1B"
+    }
+
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(26), spacing: 12), count: 9), spacing: 12) {
-            ForEach(ReferenceLayout.folderPalette, id: \.self) { color in
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 9), spacing: 18) {
+            ForEach(colors, id: \.self) { color in
+                let matched = isMatch(color)
                 Button { action(color) } label: {
-                    Circle().fill(Color(hex: color)).frame(width: 23, height: 23)
-                        .overlay { if color == selected { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white) } }
-                        .background { if color == selected { Circle().fill(.white.opacity(0.08)).frame(width: 37, height: 37) } }
+                    Circle()
+                        .fill(Color(hex: color))
+                        .frame(width: 26, height: 26)
+                        .overlay {
+                            if isDarkSwatch(color) {
+                                Circle().stroke(.white.opacity(0.1), lineWidth: 0.5)
+                            }
+                        }
+                        .overlay {
+                            if matched {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(isLightSwatch(color) ? Color.black.opacity(0.85) : .white)
+                            }
+                        }
                 }
                 .accessibilityLabel(PaperColorNaming.folderColorLabel(for: color))
-                .accessibilityAddTraits(color == selected ? .isSelected : [])
+                .accessibilityAddTraits(matched ? .isSelected : [])
             }
-            ColorPicker("Eigene Farbe", selection: $custom, supportsOpacity: false).labelsHidden().frame(width: 26, height: 26).opacity(0.02)
-                .overlay { OriginalIcon(name: "folder-palette/rainbow", catalog: OriginalAssets.library, size: 23, original: true).allowsHitTesting(false) }
-                .onChange(of: custom) { _, value in action(UIColor(value).displayP3Hex) }
-        }.frame(width: 330).padding(.vertical, 10).buttonStyle(.solidPlain)
+            if showCustomPicker {
+                ColorPicker("Eigene Farbe", selection: $custom, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 26, height: 26)
+                    .opacity(0.02)
+                    .overlay {
+                        OriginalIcon(name: "folder-palette/rainbow", catalog: OriginalAssets.library, size: 26, original: true)
+                            .allowsHitTesting(false)
+                    }
+                    .onChange(of: custom) { _, value in
+                        action(UIColor(value).displayP3Hex)
+                    }
+            }
+        }
+        .buttonStyle(.solidPlain)
+    }
+}
+
+struct FolderSymbolGrid: View {
+    static let curatedSymbols: [String] = [
+        // Row 1 (7 icons)
+        "apple.logo", "atom", "book", "briefcase", "plus.forwardslash.minus", "chart.bar", "chevron.left.forwardslash.chevron.right",
+        // Row 2 (7 icons)
+        "gearshape", "building.columns", "banknote", "flask", "graduationcap", "scalemass", "music.note",
+        // Row 3 (6 icons + bottom-right "Kein Symbol" tile)
+        "moon.stars", "doc.text", "paintpalette", "face.smiling", "compass.drawing", "globe"
+    ]
+
+    let selected: String?
+    let action: (String?) -> Void
+
+    init(selected: String?, action: @escaping (String?) -> Void) {
+        self.selected = selected
+        self.action = action
+    }
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 10) {
+            ForEach(Self.curatedSymbols, id: \.self) { symbol in
+                let isSelected = selected == symbol
+                Button { action(symbol) } label: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .frame(width: 40, height: 40)
+                        .background(isSelected ? Color(hex: "#2A2A2D") : .clear, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .stroke(Color(hex: "#1D9BF0"), lineWidth: 1.5)
+                            }
+                        }
+                }
+                .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: symbol))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+
+            let isNoneSelected = selected == nil
+            Button { action(nil) } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(hex: "#2A2A2D").opacity(isNoneSelected ? 1.0 : 0.45))
+                    Capsule()
+                        .fill(Color(hex: "#FF453A"))
+                        .frame(width: 22, height: 1.75)
+                        .rotationEffect(.degrees(45))
+                }
+                .frame(width: 40, height: 40)
+                .overlay {
+                    if isNoneSelected {
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color(hex: "#1D9BF0"), lineWidth: 1.5)
+                    }
+                }
+            }
+            .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: nil))
+            .accessibilityAddTraits(isNoneSelected ? .isSelected : [])
+        }
+        .buttonStyle(.solidPlain)
     }
 }
 
@@ -150,7 +281,6 @@ struct FolderCreationView: View {
     @State private var tab = 0
     init(onDismiss: (() -> Void)? = nil, create: @escaping (String, String, String?) -> Void) { self.onDismiss = onDismiss; self.create = create }
     private func close() { if let onDismiss { onDismiss() } else { dismiss() } }
-    private let symbols = ["atom", "apple", "banknote", "beaker", "book", "briefcase", "building", "calculator", "codesnippet", "compass", "file", "globe", "graduation", "moonstar", "musicnote", "palette", "scales", "settings", "smile"]
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
@@ -167,21 +297,18 @@ struct FolderCreationView: View {
                     .accessibilityLabel("Ordnername")
                 Picker("Ordner anpassen", selection: $tab) { Text("Farbe").tag(0); Text("Icon").tag(1) }.pickerStyle(.segmented).frame(width: 358).padding(.bottom, 7).offset(y: -12)
                 Group {
-                    if tab == 0 { FolderColorGrid(selected: color) { selectedColor in withAnimation(.easeInOut(duration: 0.15)) { color = selectedColor } } }
-                    else {
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(36)), count: 8), spacing: 8) {
-                            Button { withAnimation(.easeInOut(duration: 0.15)) { symbol = nil } } label: { Image(systemName: "nosign").frame(width: 30, height: 30) }
-                                .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: nil))
-                                .accessibilityAddTraits(symbol == nil ? .isSelected : [])
-                            ForEach(symbols, id: \.self) { value in
-                                let name = "folder-symbols/folder_icon_" + value
-                                Button { withAnimation(.easeInOut(duration: 0.15)) { symbol = name } } label: { OriginalIcon(name: name, catalog: OriginalAssets.library, size: 25).frame(width: 36, height: 36).background(symbol == name ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 7)) }
-                                    .accessibilityLabel(PaperColorNaming.folderSymbolLabel(for: value))
-                                    .accessibilityAddTraits(symbol == name ? .isSelected : [])
-                            }
+                    if tab == 0 {
+                        FolderColorGrid(selected: color) { selectedColor in
+                            withAnimation(.easeInOut(duration: 0.15)) { color = selectedColor }
                         }
+                        .frame(width: 352)
+                    } else {
+                        FolderSymbolGrid(selected: symbol) { selectedSymbol in
+                            withAnimation(.easeInOut(duration: 0.15)) { symbol = selectedSymbol }
+                        }
+                        .frame(width: 312)
                     }
-                }.frame(height: 116).offset(y: -12)
+                }.frame(minHeight: 140).offset(y: -12)
                 Spacer(minLength: 30)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)

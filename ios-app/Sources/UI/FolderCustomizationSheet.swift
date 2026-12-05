@@ -191,8 +191,61 @@ enum FolderWindowLauncher {
     }
 }
 
-/// Goodnotes-style `Farbe anpassen` sheet with live folder preview, curated Goodnotes palette,
-/// and custom color picker.
+/// Persists recently selected folder colors in `UserDefaults` for the `Vorherige` tab.
+private enum FolderRecentColorStorage {
+    static let defaultsKey = "nullmini.recentFolderColors.v1"
+    static let maxCount = 27
+
+    static func load(defaults: UserDefaults = .standard) -> [String] {
+        defaults.stringArray(forKey: defaultsKey) ?? []
+    }
+
+    @discardableResult
+    static func record(_ colorHex: String, defaults: UserDefaults = .standard) -> [String] {
+        let targetNormalized = PaperColorNaming.normalizedHex(from: colorHex)
+        var list = load(defaults: defaults).filter {
+            PaperColorNaming.normalizedHex(from: $0) != targetNormalized
+        }
+        list.insert(colorHex, at: 0)
+        if list.count > maxCount {
+            list = Array(list.prefix(maxCount))
+        }
+        defaults.set(list, forKey: defaultsKey)
+        return list
+    }
+}
+
+/// Fits compact Goodnotes popovers/sheets cleanly on iOS 18+ and iOS 17.
+private struct FolderPopoverPresentationSizing: ViewModifier {
+    let fallbackHeight: CGFloat
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 18.0, macCatalyst 18.0, *) {
+            content.presentationSizing(.fitted)
+        } else {
+            content.presentationDetents([.height(fallbackHeight)])
+        }
+    }
+}
+
+private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
+    case presets
+    case custom
+    case recent
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .presets: return "Voreinstellungen"
+        case .custom: return "Angepasst"
+        case .recent: return "Vorherige"
+        }
+    }
+}
+
+/// Goodnotes-style `Farben` popover with 3-segment glass capsule (`Voreinstellungen` / `Angepasst` / `Vorherige`),
+/// 9x3 circular swatch grid, custom color picker + hex preview, and persisted recent colors.
 @MainActor struct FolderColorCustomizationSheet: View {
     let folderID: String
     let folderTitle: String
@@ -202,8 +255,12 @@ enum FolderWindowLauncher {
     var onSave: ((String) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
+    @Namespace private var segmentNamespace
+    @State private var activeTab: FolderColorPopoverTab = .presets
     @State private var selectedColor: String
     @State private var customColor: Color
+    @State private var hexInput: String
+    @State private var recentColors: [String]
 
     init(
         folderID: String,
@@ -222,126 +279,186 @@ enum FolderWindowLauncher {
         let resolved = appearanceStore.effectiveColor(for: folderID, fallback: fallbackColor)
         _selectedColor = State(initialValue: resolved)
         _customColor = State(initialValue: Color(hex: resolved))
+        _hexInput = State(initialValue: PaperColorNaming.normalizedHex(from: resolved))
+        _recentColors = State(initialValue: FolderRecentColorStorage.load())
     }
 
-    private var previewSymbol: String? {
-        appearanceStore.effectiveSymbol(for: folderID, fallback: fallbackSymbol)
+    private func applyColor(_ hex: String) {
+        selectedColor = hex
+        customColor = Color(hex: hex)
+        hexInput = PaperColorNaming.normalizedHex(from: hex)
+        recentColors = FolderRecentColorStorage.record(hex)
+        appearanceStore.setColor(hex, for: folderID)
+        onSave?(hex)
+    }
+
+    private func applyHexInput() {
+        let cleaned = hexInput
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .uppercased()
+        guard cleaned.count == 6,
+              cleaned.allSatisfy({ ("0"..."9").contains($0) || ("A"..."F").contains($0) }) else {
+            hexInput = PaperColorNaming.normalizedHex(from: selectedColor)
+            return
+        }
+        applyColor("display-p3:#" + cleaned)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 22) {
-                    VStack(spacing: 10) {
-                        FolderThumbnailView(
-                            folderID: folderID,
-                            defaultColor: selectedColor,
-                            defaultSymbol: previewSymbol,
-                            overrideColor: selectedColor,
-                            overrideSymbol: previewSymbol,
-                            appearanceStore: appearanceStore
-                        )
-                        .frame(width: 146, height: 126)
+        VStack(spacing: 0) {
+            Text("Farben")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 20)
+                .padding(.bottom, 18)
 
-                        Text(folderTitle)
-                            .font(.system(size: 16, weight: .semibold))
+            // 3-segment glass capsule: Voreinstellungen | Angepasst | Vorherige
+            HStack(spacing: 0) {
+                ForEach(FolderColorPopoverTab.allCases) { tab in
+                    let isSelected = activeTab == tab
+                    Button {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                            activeTab = tab
+                        }
+                    } label: {
+                        Text(tab.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
                             .lineLimit(1)
-                    }
-                    .padding(.top, 10)
-
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Farbpalette")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.secondary)
-                            .padding(.horizontal, 4)
-
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 9), spacing: 14) {
-                            ForEach(FolderColorPreset.curated) { preset in
-                                let isSelected = preset.hex == selectedColor
-                                Button {
-                                    selectedColor = preset.hex
-                                } label: {
-                                    Circle()
-                                        .fill(Color(hex: preset.hex))
-                                        .frame(width: 28, height: 28)
-                                        .overlay {
-                                            if isSelected {
-                                                Image(systemName: "checkmark")
-                                                    .font(.system(size: 12, weight: .bold))
-                                                    .foregroundStyle(preset.hex.hasSuffix("#FFFFFF") ? .black : .white)
-                                            }
-                                        }
-                                        .background {
-                                            if isSelected {
-                                                Circle()
-                                                    .stroke(Theme.accent, lineWidth: 2)
-                                                    .frame(width: 36, height: 36)
-                                            }
-                                        }
+                            .minimumScaleFactor(0.9)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                            .background {
+                                if isSelected {
+                                    Capsule()
+                                        .fill(Color(hex: "#636366"))
+                                        .matchedGeometryEffect(id: "folderColorSegment", in: segmentNamespace)
                                 }
-                                .accessibilityLabel(preset.name)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                            }
-                        }
-                        .padding(16)
-                        .background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
-                    }
-
-                    HStack {
-                        Label("Eigene Farbe", systemImage: "eyedropper.halffull")
-                            .font(.system(size: 15, weight: .medium))
-                        Spacer()
-                        ColorPicker("Eigene Farbe", selection: $customColor, supportsOpacity: false)
-                            .labelsHidden()
-                            .onChange(of: customColor) { _, next in
-                                selectedColor = UIColor(next).displayP3Hex
                             }
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 50)
-                    .background(Theme.pill, in: RoundedRectangle(cornerRadius: 14))
-
-                    if appearanceStore.appearance(for: folderID)?.colorHex != nil {
-                        Button(role: .destructive) {
-                            appearanceStore.setColor(nil, for: folderID)
-                            selectedColor = fallbackColor
-                            onSave?(fallbackColor)
-                            dismiss()
-                        } label: {
-                            Text("Standardfarbe wiederherstellen")
-                                .font(.system(size: 14, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 44)
-                                .background(Theme.pill, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
+                    .buttonStyle(.solidPlain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
             }
-            .goodnotesSheet()
-            .navigationTitle("Farbe anpassen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Abbrechen") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") {
-                        appearanceStore.setColor(selectedColor, for: folderID)
-                        onSave?(selectedColor)
-                        dismiss()
+            .padding(3)
+            .background(Color(hex: "#2A2A2D"), in: Capsule())
+            .overlay {
+                Capsule().stroke(.white.opacity(0.08), lineWidth: 0.5)
+            }
+            .padding(.horizontal, 22)
+
+            Group {
+                switch activeTab {
+                case .presets:
+                    FolderColorGrid(selected: selectedColor, showCustomPicker: false) { hex in
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            applyColor(hex)
+                        }
                     }
-                    .fontWeight(.semibold)
+                case .custom:
+                    customColorTab
+                case .recent:
+                    recentColorsTab
+                }
+            }
+            .frame(minHeight: 118, alignment: .top)
+            .padding(.horizontal, 22)
+            .padding(.top, 22)
+            .padding(.bottom, 26)
+        }
+        .frame(width: 396)
+        .background(Color(hex: "#1C1C1E"))
+        .presentationBackground(Color(hex: "#1C1C1E"))
+        .presentationCornerRadius(28)
+        .modifier(FolderPopoverPresentationSizing(fallbackHeight: 266))
+        .preferredColorScheme(.dark)
+    }
+
+    private var customColorTab: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(Color(hex: selectedColor))
+                    .frame(width: 32, height: 32)
+                    .overlay {
+                        Circle().stroke(.white.opacity(0.18), lineWidth: 1)
+                    }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Eigene Farbe")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text(PaperColorNaming.normalizedHex(from: selectedColor))
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                }
+
+                Spacer()
+
+                ColorPicker("Eigene Farbe", selection: $customColor, supportsOpacity: false)
+                    .labelsHidden()
+                    .onChange(of: customColor) { _, next in
+                        applyColor(UIColor(next).displayP3Hex)
+                    }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 54)
+            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 14))
+
+            HStack(spacing: 10) {
+                Text("Hex")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
+
+                TextField("#8EBFFA", text: $hexInput)
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.characters)
+                    #endif
+                    .onSubmit { applyHexInput() }
+
+                Button("Übernehmen") {
+                    applyHexInput()
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(hex: "#1D9BF0"))
+                .buttonStyle(.solidPlain)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 42)
+            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    @ViewBuilder
+    private var recentColorsTab: some View {
+        if recentColors.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 20, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.45))
+                Text("Noch keine vorherigen Farben")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 114)
+        } else {
+            FolderColorGrid(selected: selectedColor, colors: recentColors, showCustomPicker: false) { hex in
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    applyColor(hex)
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .preferredColorScheme(.dark)
     }
 }
 
-/// Goodnotes-style `Symbol festlegen` sheet with live folder preview and categorized SF Symbols.
+/// Goodnotes-style `Symbole` popover with a 7x3 grid of crisp white thin-stroke SF Symbols
+/// and a bottom-right "Kein Symbol" red diagonal slash tile.
 @MainActor struct FolderSymbolCustomizationSheet: View {
     let folderID: String
     let folderTitle: String
@@ -370,109 +487,34 @@ enum FolderWindowLauncher {
         _selectedSymbol = State(initialValue: appearanceStore.effectiveSymbol(for: folderID, fallback: fallbackSymbol))
     }
 
-    private var previewColor: String {
-        appearanceStore.effectiveColor(for: folderID, fallback: fallbackColor)
+    private func applySymbol(_ symbol: String?) {
+        selectedSymbol = symbol
+        appearanceStore.setSymbol(symbol, for: folderID)
+        onSave?(symbol)
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    VStack(spacing: 10) {
-                        FolderThumbnailView(
-                            folderID: folderID,
-                            defaultColor: previewColor,
-                            defaultSymbol: selectedSymbol,
-                            overrideColor: previewColor,
-                            overrideSymbol: selectedSymbol,
-                            appearanceStore: appearanceStore
-                        )
-                        .frame(width: 146, height: 126)
+        VStack(spacing: 0) {
+            Text("Symbole")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.top, 20)
+                .padding(.bottom, 22)
 
-                        Text(folderTitle)
-                            .font(.system(size: 16, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-
-                    Button {
-                        selectedSymbol = nil
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "nosign")
-                                .font(.system(size: 18))
-                                .foregroundStyle(selectedSymbol == nil ? Theme.accent : Theme.secondary)
-                                .frame(width: 30)
-                            Text("Kein Symbol")
-                                .font(.system(size: 15, weight: .medium))
-                            Spacer()
-                            if selectedSymbol == nil {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Theme.accent)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 46)
-                        .background(selectedSymbol == nil ? Theme.selectedRow : Theme.pill, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .buttonStyle(.solidPlain)
-
-                    ForEach(FolderSymbolCategory.all) { category in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(category.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.secondary)
-                                .padding(.horizontal, 4)
-
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 52, maximum: 64), spacing: 12)], spacing: 12) {
-                                ForEach(category.symbols, id: \.self) { symbol in
-                                    let isSelected = selectedSymbol == symbol
-                                    Button {
-                                        selectedSymbol = symbol
-                                    } label: {
-                                        Image(systemName: symbol)
-                                            .font(.system(size: 22, weight: .medium))
-                                            .foregroundStyle(isSelected ? .white : Theme.accent)
-                                            .frame(width: 50, height: 50)
-                                            .background(isSelected ? Theme.libraryAccent : Theme.pill, in: RoundedRectangle(cornerRadius: 12))
-                                            .overlay {
-                                                if isSelected {
-                                                    RoundedRectangle(cornerRadius: 12)
-                                                        .stroke(.white.opacity(0.25), lineWidth: 1)
-                                                }
-                                            }
-                                    }
-                                    .buttonStyle(.solidPlain)
-                                    .accessibilityLabel(symbol)
-                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
-            }
-            .goodnotesSheet()
-            .navigationTitle("Symbol festlegen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Abbrechen") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") {
-                        appearanceStore.setSymbol(selectedSymbol, for: folderID)
-                        onSave?(selectedSymbol)
-                        dismiss()
-                    }
-                    .fontWeight(.semibold)
+            FolderSymbolGrid(selected: selectedSymbol) { symbol in
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    applySymbol(symbol)
                 }
             }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 22)
         }
-        .presentationDetents([.medium, .large])
+        .frame(width: 340)
+        .background(Color(hex: "#1C1C1E"))
+        .presentationBackground(Color(hex: "#1C1C1E"))
+        .presentationCornerRadius(28)
+        .modifier(FolderPopoverPresentationSizing(fallbackHeight: 232))
         .preferredColorScheme(.dark)
     }
 }
