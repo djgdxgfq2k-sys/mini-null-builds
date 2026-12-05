@@ -523,7 +523,7 @@ import PhotosUI
                             menuRow("Symbol festlegen", symbol: "star.square") { edit(item, action: .symbol) }
                             menuRow("In neuem Fenster öffnen", symbol: "uiwindow.split.2x1") {
                                 contextID = nil
-                                FolderWindowLauncher.openInNewWindow(folderID: item.id.uuidString, title: item.title)
+                                FolderWindowLauncher.openInNewWindow(folderID: item.id, title: item.title)
                             }
                             Divider().overlay(Theme.border)
                         }
