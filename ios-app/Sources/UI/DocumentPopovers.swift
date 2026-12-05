@@ -42,6 +42,19 @@ struct PageAddPopover: View {
     }
 }
 
+private enum PopoverPalette {
+    static let surface = Color(hex: "#1C1C1E")
+    static let card = Color(hex: "#2A2A2D")
+    static let divider = Color(hex: "#3A3A3D")
+    static let secondaryText = Color(hex: "#8E8E93")
+    static let chevron = Color(hex: "#6E6E73")
+    static let checkmark = Color(hex: "#3DA6FF")
+    static let destructive = Color(hex: "#FF453A")
+    static let width: CGFloat = 336
+    static let cardRadius: CGFloat = 20
+    static let rowHeight: CGFloat = 50
+}
+
 struct ExportPopover: View {
     static let title = EditorChromeLabels.shareAndExport
     static let exportSectionTitle = "Exportieren"
@@ -57,28 +70,178 @@ struct ExportPopover: View {
     var printPage: (() -> Void)? = nil
     /// No server-side collaboration exists: shares the notebook file (.nullmini) so others get their own copy.
     var shareLink: (() -> Void)? = nil
+
+    @State private var mirrorPageOnly = true
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(Self.title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).padding(.top, 6)
-            Text(Self.exportSectionTitle).font(.system(size: 13)).foregroundStyle(Theme.secondary)
-            ReferenceActionGroup {
-                ReferenceActionRow("Diese Seite exportieren", asset: "files/file-download-01", action: exportPage)
-                if let exportRange { ReferenceActionRow("Seiten auswählen …", system: "doc.on.doc", action: exportRange) }
-                ReferenceActionRow("Alle exportieren", asset: "documentActionPopover/export-document", action: exportAll)
-                if let printPage {
-                    ReferenceActionRow("Diese Seite drucken", system: "printer", action: printPage)
-                    ReferenceActionRow("Alles drucken", system: "printer.filled.and.paper", action: printDocument)
-                } else {
-                    ReferenceActionRow("Drucken", system: "printer", action: printDocument)
+        VStack(spacing: 0) {
+            Text(Self.title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    section(title: "Zusammenarbeit") {
+                        if shareLink != nil || exportOriginal != nil || exportRange != nil {
+                            Menu {
+                                Button("Als NullMini-Notizbuch teilen", action: exportNative)
+                                if let shareLink {
+                                    Button("Link/Kopie teilen", action: shareLink)
+                                }
+                                if let exportRange {
+                                    Button("Seiten auswählen …", action: exportRange)
+                                }
+                                if let exportOriginal {
+                                    Button("Unverändertes Goodnotes-Original", action: exportOriginal)
+                                }
+                            } label: {
+                                subtitleRow(
+                                    icon: "person.2",
+                                    title: "Teilen …",
+                                    subtitle: "Arbeitspartner anzeigen\nund einladen"
+                                )
+                            }
+                        } else {
+                            Button(action: exportNative) {
+                                subtitleRow(
+                                    icon: "person.2",
+                                    title: "Teilen …",
+                                    subtitle: "Arbeitspartner anzeigen\nund einladen"
+                                )
+                            }
+                        }
+                    }
+
+                    section(title: "Export") {
+                        Button(action: exportPage) {
+                            actionRow(icon: "arrow.up.doc", title: "Diese Seite exportieren")
+                        }
+                        insetDivider
+                        Button(action: exportAll) {
+                            actionRow(icon: "arrow.up.square", title: "Alle exportieren")
+                        }
+                        insetDivider
+                        if let printPage {
+                            Menu {
+                                Button("Diese Seite drucken", action: printPage)
+                                Button("Alles drucken", action: printDocument)
+                            } label: {
+                                actionRow(icon: "printer", title: "Drucken", chevron: true)
+                            }
+                        } else {
+                            Button(action: printDocument) {
+                                actionRow(icon: "printer", title: "Drucken", chevron: true)
+                            }
+                        }
+                    }
+
+                    section(title: "Präsentationsmodus") {
+                        Button { mirrorPageOnly = false } label: {
+                            subtitleRow(
+                                icon: "display",
+                                title: "Gesamten Bildschirm spiegeln",
+                                subtitle: "Publikum sieht, was der Präsentierende sieht",
+                                checked: !mirrorPageOnly
+                            )
+                        }
+                        insetDivider
+                        Button { mirrorPageOnly = true } label: {
+                            subtitleRow(
+                                icon: "display",
+                                title: "Seitenausschnitt spiegeln",
+                                subtitle: "Publikum sieht die Benutzeroberfläche nicht",
+                                checked: mirrorPageOnly
+                            )
+                        }
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 18)
             }
-            Text(Self.notebookSectionTitle).font(.system(size: 13)).foregroundStyle(Theme.secondary)
-            ReferenceActionGroup {
-                ReferenceActionRow("Als NullMini-Notizbuch teilen", asset: "files/file-06", action: exportNative)
-                if let shareLink { ReferenceActionRow("Link/Kopie teilen (Notizbuch-Datei)", system: "link", action: shareLink) }
-                if let exportOriginal { ReferenceActionRow("Unverändertes Goodnotes-Original", asset: "files/file-02", action: exportOriginal) }
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: PopoverPalette.width, idealHeight: 572, maxHeight: 590)
+        .foregroundStyle(.white)
+        .background(PopoverPalette.surface)
+        .presentationBackground(PopoverPalette.surface)
+        .presentationCompactAdaptation(.popover)
+        .buttonStyle(.solidPlain)
+    }
+
+    private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(PopoverPalette.secondaryText)
+                .padding(.leading, 14)
+            VStack(spacing: 0) {
+                content()
             }
-        }.padding(17).frame(width: 320).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)
+            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+        }
+    }
+
+    private var insetDivider: some View {
+        Rectangle()
+            .fill(PopoverPalette.divider)
+            .frame(height: 0.5)
+            .padding(.leading, 52)
+            .padding(.trailing, 16)
+    }
+
+    private func actionRow(icon: String, title: String, chevron: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .light))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+            Text(title)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.88)
+            Spacer(minLength: 0)
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.chevron)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: PopoverPalette.rowHeight)
+        .contentShape(Rectangle())
+    }
+
+    private func subtitleRow(icon: String, title: String, subtitle: String, checked: Bool = false) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .light))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.leading)
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(PopoverPalette.secondaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if checked {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.checkmark)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
     }
 }
 
@@ -109,72 +272,281 @@ struct DocumentMorePopover: View {
     var horizontalPaging: Binding<Bool>? = nil
     @State private var goingToPage = false
     @State private var pageInput = ""
+
+    private var canDeletePage: Bool { pageCount > 1 }
+
     var body: some View {
         VStack(spacing: 0) {
-            Text(Self.title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
+            Text(Self.title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
+                    Button { pageAction(.after) } label: {
+                        systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
+                    }
+                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+
                     VStack(spacing: 0) {
-                        HStack {
-                            Text("Seite „\(pageNumber)“").font(.system(size: 17, weight: .medium)); Spacer()
-                            Group { if let page, let directory { NotebookPreview(page: page, directory: directory) } else { PaperTemplatePreview(paper: "blank") } }.frame(width: 35, height: 48)
-                        }.padding(.horizontal, 16).frame(height: 66)
+                        HStack(spacing: 12) {
+                            Text("Seite „\(pageNumber)“")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(.white)
+                            Spacer(minLength: 0)
+                            pageThumbnailPreview
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 68)
+
                         divider(full: true)
-                        Button(action: bookmark) { rowLabel(bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen", asset: "general/bookmark", catalog: OriginalAssets.icons) }
+
+                        Button(action: bookmark) {
+                            systemRow(
+                                icon: bookmarked ? "bookmark.fill" : "bookmark",
+                                title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"
+                            )
+                        }
                         divider()
-                        Button { pageAction(.copy) } label: { rowLabel("Seite kopieren", asset: "thumbnails/copy") }
+
+                        Button { pageAction(.copy) } label: {
+                            systemRow(icon: "doc.on.doc", title: "Seite kopieren")
+                        }
                         divider()
-                        Menu { Button("90° nach rechts") { rotatePage(1) }; Button("180°") { rotatePage(2) }; Button("90° nach links") { rotatePage(-1) } } label: { rowLabel("Seite drehen", asset: "thumbnails/rotate", chevron: true) }
+
+                        Menu {
+                            Button("90° nach rechts") { rotatePage(1) }
+                            Button("180°") { rotatePage(2) }
+                            Button("90° nach links") { rotatePage(-1) }
+                        } label: {
+                            systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true)
+                        }
                         divider()
-                        Button { pageAction(.outline) } label: { rowLabel("Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline") }
+
+                        Button { pageAction(.outline) } label: {
+                            systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen")
+                        }
                         divider()
+
                         if let openTemplatePicker {
-                            Button(action: openTemplatePicker) { rowLabel("Vorlage wechseln", asset: "documentActionPopover/palette", catalog: OriginalAssets.icons, chevron: true) }
+                            Button(action: openTemplatePicker) {
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln")
+                            }
                         } else {
-                            Menu { Button("Leer") { changeTemplate("blank") }; Button("Kariert") { changeTemplate("grid") }; Button("Gepunktet") { changeTemplate("dotted") }; Button("Liniert schmal") { changeTemplate("lined") }; Button("Liniert breit") { changeTemplate("wide") } } label: { rowLabel("Vorlage wechseln", asset: "documentActionPopover/palette", catalog: OriginalAssets.icons) }
+                            Menu {
+                                Button("Leer") { changeTemplate("blank") }
+                                Button("Kariert") { changeTemplate("grid") }
+                                Button("Gepunktet") { changeTemplate("dotted") }
+                                Button("Liniert schmal") { changeTemplate("lined") }
+                                Button("Liniert breit") { changeTemplate("wide") }
+                            } label: {
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln")
+                            }
                         }
                         divider()
-                        Button { pageInput = "\(pageNumber)"; goingToPage = true } label: {
-                            HStack(spacing: 12) { OriginalIcon(name: "arrows/arrow-square-right", catalog: OriginalAssets.icons, size: 24); Text("Gehe zu Seite"); Spacer(); Text("(1 – \(pageCount))").foregroundStyle(Theme.secondary).font(.system(size: 13)) }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52)
+
+                        Button {
+                            pageInput = "\(pageNumber)"
+                            goingToPage = true
+                        } label: {
+                            systemRow(
+                                icon: "arrow.right.square",
+                                title: "Gehe zu Seite",
+                                trailingText: "(1 – \(pageCount))"
+                            )
                         }
-                    }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26))
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(Self.clearSectionTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 15)
+                    }
+                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(Self.clearSectionTitle)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(PopoverPalette.secondaryText)
+                            .padding(.leading, 14)
+
                         VStack(spacing: 0) {
-                            Menu { ForEach(ClearKind.allCases) { kind in Button(kind.rawValue, role: .destructive) { clearObjects(kind) } } } label: { rowLabel("Bestimmte Objekte löschen", asset: "object-clear", chevron: true) }
-                            divider()
-                            Button { pageAction(.clear) } label: { rowLabel("Seite leeren", asset: "files/file-x-03", catalog: OriginalAssets.icons) }.foregroundStyle(Color(hex: Theme.inks[0]))
-                            divider()
-                            Button { pageAction(.trash) } label: { rowLabel("Seite in den Papierkorb legen", asset: "thumbnails/trash") }.foregroundStyle(Color(hex: Theme.inks[0]))
-                        }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26))
-                    }
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(Self.documentOptionsSectionTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).padding(.horizontal, 15)
-                        ReferenceActionGroup {
-                            ReferenceActionRow("Umbenennen", asset: "general/edit-01", action: rename)
-                            if let study { ReferenceActionRow("Lernen", asset: "general/edit-01", action: study) }
-                            if let present { ReferenceActionRow("Präsentieren", system: "play.rectangle", action: present) }
-                            ReferenceActionRow("Werkzeugleiste anpassen", asset: "general/settings-02", action: customizeToolbar)
-                            Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
-                            Toggle("Mit Finger zeichnen", isOn: finger).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
-                            if let horizontalPaging {
-                                Toggle("Horizontales Blättern", isOn: horizontalPaging).font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44.5)
+                            Menu {
+                                ForEach(ClearKind.allCases) { kind in
+                                    Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    ObjectClearIcon()
+                                        .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                        .frame(width: 20, height: 20)
+                                        .frame(width: 24, height: 24)
+                                    Text("Bestimmte Objekte löschen")
+                                        .font(.system(size: 15, weight: .regular))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.88)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(PopoverPalette.chevron)
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(height: PopoverPalette.rowHeight)
+                                .contentShape(Rectangle())
                             }
-                            ReferenceActionRow("Importbericht", asset: "general/info-circle", action: report)
+
+                            divider()
+
+                            Button { pageAction(.clear) } label: {
+                                systemRow(
+                                    icon: "eraser",
+                                    title: "Seite leeren",
+                                    tint: PopoverPalette.destructive
+                                )
+                            }
+
+                            if canDeletePage {
+                                divider()
+                                Button { pageAction(.trash) } label: {
+                                    systemRow(
+                                        icon: "trash",
+                                        title: "Seite löschen",
+                                        tint: PopoverPalette.destructive
+                                    )
+                                }
+                            }
                         }
+                        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
                     }
-                }.padding(.horizontal, 17).padding(.top, 15).padding(.bottom, 17)
-            }.scrollIndicators(.hidden)
-        }.frame(width: 320, height: 665).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
-            .alert("Gehe zu Seite", isPresented: $goingToPage) { TextField("1 – \(pageCount)", text: $pageInput).keyboardType(.numberPad); Button("Abbrechen", role: .cancel) {}; Button("Öffnen") { if let number = Int(pageInput), (1...max(1, pageCount)).contains(number) { goToPage(number - 1) } } }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(Self.documentOptionsSectionTitle)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(PopoverPalette.secondaryText)
+                            .padding(.leading, 14)
+
+                        VStack(spacing: 0) {
+                            Button(action: rename) {
+                                systemRow(icon: "pencil", title: "Umbenennen")
+                            }
+                            if let study {
+                                divider()
+                                Button(action: study) {
+                                    systemRow(icon: "rectangle.stack", title: "Lernen")
+                                }
+                            }
+                            if let present {
+                                divider()
+                                Button(action: present) {
+                                    systemRow(icon: "play.rectangle", title: "Präsentieren")
+                                }
+                            }
+                            divider()
+                            Button(action: customizeToolbar) {
+                                systemRow(icon: "slider.horizontal.3", title: "Werkzeugleiste anpassen")
+                            }
+                            divider()
+                            Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly)
+                                .font(.system(size: 15, weight: .regular))
+                                .padding(.horizontal, 16)
+                                .frame(height: PopoverPalette.rowHeight)
+                            divider()
+                            Toggle("Mit Finger zeichnen", isOn: finger)
+                                .font(.system(size: 15, weight: .regular))
+                                .padding(.horizontal, 16)
+                                .frame(height: PopoverPalette.rowHeight)
+                            if let horizontalPaging {
+                                divider()
+                                Toggle("Horizontales Blättern", isOn: horizontalPaging)
+                                    .font(.system(size: 15, weight: .regular))
+                                    .padding(.horizontal, 16)
+                                    .frame(height: PopoverPalette.rowHeight)
+                            }
+                            divider()
+                            Button(action: report) {
+                                systemRow(icon: "info.circle", title: "Importbericht")
+                            }
+                        }
+                        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 18)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: PopoverPalette.width, height: 665)
+        .foregroundStyle(.white)
+        .background(PopoverPalette.surface)
+        .presentationBackground(PopoverPalette.surface)
+        .presentationCompactAdaptation(.popover)
+        .buttonStyle(.solidPlain)
+        .alert("Gehe zu Seite", isPresented: $goingToPage) {
+            TextField("1 – \(pageCount)", text: $pageInput).keyboardType(.numberPad)
+            Button("Abbrechen", role: .cancel) {}
+            Button("Öffnen") {
+                if let number = Int(pageInput), (1...max(1, pageCount)).contains(number) {
+                    goToPage(number - 1)
+                }
+            }
+        }
     }
-    private func divider(full: Bool = false) -> some View { Divider().overlay(Theme.border.opacity(0.45)).padding(.leading, full ? 16 : 55).padding(.trailing, 16) }
-    private func rowLabel(_ title: String, asset: String, catalog: Bundle? = OriginalAssets.toolbar, chevron: Bool = false) -> some View {
+
+    private var pageThumbnailPreview: some View {
+        Group {
+            if let page, let directory {
+                NotebookPreview(page: page, directory: directory)
+            } else {
+                PaperTemplatePreview(paper: "blank")
+            }
+        }
+        .frame(width: 34, height: 46)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+        )
+    }
+
+    private func divider(full: Bool = false) -> some View {
+        Rectangle()
+            .fill(PopoverPalette.divider)
+            .frame(height: 0.5)
+            .padding(.leading, full ? 16 : 52)
+            .padding(.trailing, 16)
+    }
+
+    private func systemRow(
+        icon: String,
+        title: String,
+        trailingText: String? = nil,
+        chevron: Bool = false,
+        tint: Color = .white
+    ) -> some View {
         HStack(spacing: 12) {
-            if asset == "object-clear" { ObjectClearIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round)).frame(width: 24, height: 24) }
-            else { OriginalIcon(name: asset, catalog: catalog, size: 24) }
-            Text(title).lineLimit(1).minimumScaleFactor(0.85); Spacer(minLength: 0); if chevron { Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.secondary) }
-        }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle())
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .light))
+                .foregroundStyle(tint)
+                .frame(width: 24, height: 24)
+            Text(title)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.88)
+            Spacer(minLength: 0)
+            if let trailingText {
+                Text(trailingText)
+                    .font(.system(size: 14, weight: .regular))
+                    .foregroundStyle(PopoverPalette.secondaryText)
+            }
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(PopoverPalette.chevron)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: PopoverPalette.rowHeight)
+        .contentShape(Rectangle())
     }
 }
 

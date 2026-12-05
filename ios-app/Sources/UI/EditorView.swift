@@ -52,7 +52,7 @@ import PDFKit
         self.bookID = bookID; self.separateWindow = separateWindow; self.initialPageID = initialPageID
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
     }
-    private static let row1 = Color(hex: "#16335B"), row2 = Color(hex: "#255799")
+    private static let row1 = Color(hex: "#12213F"), row2 = Color(hex: "#1D3561")
     private var item: LibraryItem? { store.item(bookID) }
     private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); studying = true } : nil }
     private var page: NotebookPage? { guard let pages = item?.pages, pages.indices.contains(pageIndex) else { return nil }; return pages[pageIndex] }
@@ -214,7 +214,7 @@ import PDFKit
         }
         .onChange(of: settings.color) { _, color in InkPaletteStore().remember(color) }
         .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new) }
-        .onChange(of: settings.readOnly) { _, value in if value { pencilPalette = nil } }
+        .onChange(of: settings.readOnly) { _, value in if value { pencilPalette = nil; addingPage = false } }
         .onChange(of: settings) { _, value in ToolSettingsStore.save(value) }
     }
     private func handlePencilAction(_ action: UIPencilPreferredAction, point: CGPoint?) {
@@ -292,37 +292,48 @@ import PDFKit
                         iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { sidebar = sidebar == .search ? nil : .search }
                         Button { sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
                         iconButton("nexus/agent", EditorChromeLabels.assistant, selected: panel == .assistant) { commands.flush(); panel = .assistant }
-                        Spacer(minLength: 0)
                         Button { toggleEditMode() } label: {
                             let asset = OriginalAssets.image(editMode.toolbarAssetName, in: OriginalAssets.toolbar) != nil ? editMode.toolbarAssetName : "navbar/pen"
-                            OriginalIcon(name: asset, size: 24, original: !editMode.readOnly && asset == "navbar/pen_selected")
-                                .frame(width: 36, height: 36)
-                                .background(editMode.showsDrawingTools ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11))
-                                .frame(width: 44, height: 44)
-                        }.buttonStyle(ToolbarPressStyle())
+                            if editMode.readOnly {
+                                HStack(spacing: 6) {
+                                    OriginalIcon(name: asset, size: 20)
+                                    Text(EditorChromeLabels.readOnlyMode)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(.white)
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 34)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                                }
+                                .padding(.leading, 4)
+                                .frame(height: 44)
+                            } else {
+                                OriginalIcon(name: asset, size: 24, original: asset == "navbar/pen_selected")
+                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
+                            }
+                        }
                             .accessibilityLabel(editMode.accessibilityLabel)
                             .accessibilityValue(editMode.accessibilityValue)
                             .accessibilityAddTraits(editMode.showsDrawingTools ? .isSelected : [])
-                        Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
-                            .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
+                        Spacer(minLength: 0)
+                        if !settings.readOnly {
+                            Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
+                                .goodnotesPopover(isPresented: $addingPage) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        }
                         Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.share)
                             .goodnotesPopover(isPresented: $sharing) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
                         Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.more)
                             .goodnotesPopover(isPresented: $moreDocument) {
                                 DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
-                        Button { commands.toggleKnight?() } label: { BucketIcon().stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)).frame(width: 17, height: 20).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.fillBucket)
                     }
-                    if settings.readOnly {
-                        // Read-only mode folds the tools away, like the original: only a way back to editing remains.
-                        HStack(spacing: 10) {
-                            Image(systemName: "eye").font(.system(size: 15))
-                            Text(EditorChromeLabels.readOnlyMode).font(.system(size: 15, weight: .semibold))
-                            Button { toggleEditMode() } label: {
-                                Text("Bearbeiten").font(.system(size: 14, weight: .semibold)).padding(.horizontal, 14).frame(height: 30).background(Color(referenceHex: "#263A60"), in: Capsule())
-                            }.accessibilityLabel(EditorChromeLabels.enableEditing)
-                        }.transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    } else {
+                    if !settings.readOnly {
                     HStack(spacing: 0) {
                         // Order and artwork of the original iPad toolbar: hand | lasso, pen, eraser, text, objects, image, shapes, sticky note, laser | audio.
                         mainTool(.hand, name: "newToolbar/selection"); toolbarDivider
@@ -368,6 +379,7 @@ import PDFKit
             colorPopover = false
             widthPopover = nil
             accessories = false
+            addingPage = false
             pencilPalette = nil
         }
         withAnimation(EditorMotion.editMode) {

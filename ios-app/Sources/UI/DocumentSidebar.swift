@@ -31,13 +31,31 @@ import UniformTypeIdentifiers
     static let moreMenuLabel = EditorChromeLabels.more
     static let closeSidebarLabel = "Seitenleiste schließen"
 
+    private static let drawerBackground = Color(hex: "#1C1C1E")
+    private static let drawerBorder = Color(hex: "#323235")
+    private static let segmentedBackground = Color(hex: "#2A2A2D")
+    private static let segmentedActivePill = Color(hex: "#3F3F44")
+    private static let filterPillBackground = Color(hex: "#2C2C2E").opacity(0.92)
+    private static let filterPillAccent = Color(hex: "#6BB8F7")
+    private static let activePageBlue = Color(hex: "#1D9BF0")
+    private static let secondaryLabel = Color(hex: "#AEAEB2")
+
+    private var headerTitle: String {
+        if mode == .search { return "Suchen" }
+        if selectedTab == 1 { return "Gliederung" }
+        if mode == .bookmarks { return "Lesezeichen" }
+        return "Seiten"
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             ZStack {
-                Text(mode == .search ? "Suchen" : "Seiten").font(.system(size: 15, weight: .semibold))
+                Text(headerTitle)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
                 HStack {
                     Menu {
-                        Toggle("Nur Lesezeichen", isOn: $bookmarksOnly)
+                        Toggle("Nur Favoriten", isOn: $bookmarksOnly)
                         if canPastePage, let pastePage {
                             Button("Kopierte Seite einfügen", systemImage: "doc.on.clipboard", action: pastePage)
                         }
@@ -46,35 +64,69 @@ import UniformTypeIdentifiers
                             let deletedCount = item.deletedPages?.count ?? 0
                             Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
                         }
-                    } label: { Image(systemName: "ellipsis").frame(width: 50, height: 44) }
-                        .accessibilityLabel(Self.moreMenuLabel)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Self.moreMenuLabel)
                     Spacer()
-                    Button(action: close) { Image(systemName: "xmark").font(.system(size: 19, weight: .light)).frame(width: 44, height: 44) }.accessibilityLabel(Self.closeSidebarLabel)
+                    Button(action: close) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .regular))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Self.closeSidebarLabel)
                 }
-            }.frame(height: 44).padding(.top, 10)
+            }
+            .frame(height: 44)
+            .padding(.top, 8)
             if mode == .search {
-                HStack { Image(systemName: "magnifyingglass"); TextField("Suchen", text: $query).textFieldStyle(.plain).onSubmit { search() } }.font(.system(size: 13)).padding(8).background(Theme.pill, in: Capsule())
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Self.secondaryLabel)
+                    TextField("Suchen", text: $query)
+                        .textFieldStyle(.plain)
+                        .onSubmit { search() }
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Self.segmentedBackground, in: Capsule())
                 Picker("Suchen in", selection: $searchScope) { Text("Notizen").tag(0); Text("Gliederungen").tag(1) }.pickerStyle(.segmented).onChange(of: searchScope) { _, _ in search() }
                 if query.isEmpty {
                     Spacer()
                     OriginalIcon(name: "files/file-search-02", catalog: OriginalAssets.icons, size: 108).foregroundStyle(Color(hex: "#A3B7DF"))
                     Text("Finde alles, was du brauchst").font(.system(size: 14, weight: .semibold)).padding(.top, 16)
-                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(width: 230)
+                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.system(size: 12)).foregroundStyle(Self.secondaryLabel).multilineTextAlignment(.center).frame(width: 230)
                     Spacer(); Spacer()
                 } else {
                     if searching {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Suche läuft …").font(.caption).foregroundStyle(Theme.secondary) }
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Suche läuft …").font(.caption).foregroundStyle(Self.secondaryLabel) }
                     }
-                    ScrollView { VStack(alignment: .leading, spacing: 12) { ForEach(Array(results.enumerated()), id: \.offset) { _, result in Button { flush(); pageIndex = result.0 } label: { VStack(alignment: .leading, spacing: 5) { Text("Seite \(result.0 + 1)").font(.caption); Text(result.1).font(.system(size: 13)).lineLimit(4) }.padding(12).background(Theme.pill, in: RoundedRectangle(cornerRadius: 10)) } } } }
-                    if !searching && results.isEmpty { Text("Keine Ergebnisse").foregroundStyle(Theme.secondary); Spacer() }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(Array(results.enumerated()), id: \.offset) { _, result in
+                                Button { flush(); pageIndex = result.0 } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text("Seite \(result.0 + 1)").font(.caption).foregroundStyle(Self.secondaryLabel)
+                                        Text(result.1).font(.system(size: 13)).foregroundStyle(.white).lineLimit(4)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                                    .background(Self.segmentedBackground, in: RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                        }
+                    }
+                    if !searching && results.isEmpty { Text("Keine Ergebnisse").foregroundStyle(Self.secondaryLabel); Spacer() }
                 }
             } else {
-                HStack(spacing: 0) {
-                    Button { selectedTab = 0 } label: { OriginalIcon(name: "segmentedControl/file-04", catalog: OriginalAssets.icons, size: 20).frame(maxWidth: .infinity).frame(height: 32).background(selectedTab == 0 ? Color(hex: "#656569") : .clear, in: Capsule()) }.accessibilityLabel("Seiten")
-                    Button { selectedTab = 1 } label: { OriginalIcon(name: "segmentedControl/document-outline", catalog: OriginalAssets.icons, size: 20).frame(maxWidth: .infinity).frame(height: 32).background(selectedTab == 1 ? Color(hex: "#656569") : .clear, in: Capsule()) }.accessibilityLabel("Gliederung")
-                    Button(action: showRecordings) { OriginalIcon(name: "segmentedControl/Transcripts", catalog: OriginalAssets.icons, size: 20).frame(maxWidth: .infinity).frame(height: 32) }.accessibilityLabel("Aufnahmen")
-                }.background(Color(hex: "#393B3E"), in: Capsule())
-                HStack { Menu { Button("Alle Seiten") { bookmarksOnly = false }; Button("Lesezeichen") { bookmarksOnly = true } } label: { HStack { Text(bookmarksOnly ? "Lesezeichen" : "Alle Seiten"); Image(systemName: "chevron.down").font(.system(size: 10)) }.font(.system(size: 15)).padding(.horizontal, 10).padding(.vertical, 5).background(Color(referenceHex: "#354554"), in: Capsule()) }.foregroundStyle(Color(referenceHex: "#6DB6F9")); Spacer() }
+                segmentedTabBar
                 if selectedTab == 1 {
                     ScrollView {
                         VStack(spacing: 0) {
@@ -85,14 +137,14 @@ import UniformTypeIdentifiers
                             ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                                 Button { flush(); pageIndex = entry.0 } label: {
                                     HStack {
-                                        Text(entry.1).multilineTextAlignment(.leading)
+                                        Text(entry.1).multilineTextAlignment(.leading).foregroundStyle(.white)
                                         Spacer()
-                                        Text("\(entry.0 + 1)").foregroundStyle(Theme.secondary)
+                                        Text("\(entry.0 + 1)").foregroundStyle(Self.secondaryLabel)
                                     }.font(.system(size: 15)).padding(.vertical, 14)
                                 }
-                                Divider().overlay(Theme.border)
+                                Divider().overlay(Self.drawerBorder)
                             }
-                            if entries.isEmpty { Text("Keine Gliederung").foregroundStyle(Theme.secondary).padding(.top, 40) }
+                            if entries.isEmpty { Text("Keine Gliederung").foregroundStyle(Self.secondaryLabel).padding(.top, 40) }
                         }
                     }
                     .task(id: "\(item.id)-\(item.pages.count)-\(selectedTab)") {
@@ -112,54 +164,194 @@ import UniformTypeIdentifiers
                         }.value
                     }
                 } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 23, alignment: .top), GridItem(.flexible(), alignment: .top)], spacing: 64) {
-                        ForEach(Array(item.pages.enumerated()), id: \.element.id) { index, page in
-                            if !(bookmarksOnly || mode == .bookmarks) || page.bookmarked {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Button { flush(); pageIndex = index } label: {
-                                        pageThumbnail(page, active: index == pageIndex)
-                                    }.accessibilityLabel("Seite \(index + 1)")
-                                    HStack { Text("\(index + 1)"); Spacer(); Button { flush(); contextPage = page.id } label: { Image(systemName: "chevron.down").frame(width: 20, height: 14) }.accessibilityLabel("Optionen für Seite \(index + 1)")
-                                        .goodnotesPopover(isPresented: Binding(get: { contextPage == page.id }, set: { if !$0 { contextPage = nil } }), arrowEdge: .leading) { PageContextPopover { action in contextPage = nil; pageAction(action, index) } }
-                                    }.font(.system(size: 11)).frame(width: min(135, 175 * page.size.width / page.size.height)).frame(width: 135)
-                                }
-                                .frame(width: 135)
-                                .opacity(draggedPageID == page.id ? 0.55 : 1)
-                                .onDrag {
-                                    draggedPageID = page.id
-                                    return NSItemProvider(object: page.id as NSString)
-                                }
-                                .onDrop(of: [.text], delegate: PageReorderDropDelegate(
-                                    targetPageID: page.id,
-                                    targetIndex: index,
-                                    draggedPageID: $draggedPageID,
-                                    onMove: { sourceID, destIndex in
-                                        flush()
-                                        onReorderPage?(sourceID, destIndex)
+                    ZStack(alignment: .topLeading) {
+                        ScrollView {
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.flexible(), spacing: 20, alignment: .top),
+                                    GridItem(.flexible(), alignment: .top)
+                                ],
+                                spacing: 32
+                            ) {
+                                ForEach(Array(item.pages.enumerated()), id: \.element.id) { index, page in
+                                    if !(bookmarksOnly || mode == .bookmarks) || page.bookmarked {
+                                        let thumbWidth = thumbnailSize(for: page).width
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            Button { flush(); pageIndex = index } label: {
+                                                pageThumbnail(page, active: index == pageIndex)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .accessibilityLabel("Seite \(index + 1)")
+                                            HStack(spacing: 4) {
+                                                Text("\(index + 1)")
+                                                    .font(.system(size: 12, weight: .regular))
+                                                    .foregroundStyle(Self.secondaryLabel)
+                                                Spacer()
+                                                Button { flush(); contextPage = page.id } label: {
+                                                    Image(systemName: "chevron.down")
+                                                        .font(.system(size: 12, weight: .medium))
+                                                        .foregroundStyle(Self.secondaryLabel)
+                                                        .frame(width: 24, height: 18, alignment: .trailing)
+                                                        .contentShape(Rectangle())
+                                                }
+                                                .buttonStyle(.plain)
+                                                .accessibilityLabel("Optionen für Seite \(index + 1)")
+                                                .goodnotesPopover(isPresented: Binding(get: { contextPage == page.id }, set: { if !$0 { contextPage = nil } }), arrowEdge: .leading) {
+                                                    PageContextPopover { action in contextPage = nil; pageAction(action, index) }
+                                                }
+                                            }
+                                            .frame(width: thumbWidth)
+                                            .frame(width: 135)
+                                        }
+                                        .frame(width: 135)
+                                        .opacity(draggedPageID == page.id ? 0.55 : 1)
+                                        .onDrag {
+                                            draggedPageID = page.id
+                                            return NSItemProvider(object: page.id as NSString)
+                                        }
+                                        .onDrop(of: [.text], delegate: PageReorderDropDelegate(
+                                            targetPageID: page.id,
+                                            targetIndex: index,
+                                            draggedPageID: $draggedPageID,
+                                            onMove: { sourceID, destIndex in
+                                                flush()
+                                                onReorderPage?(sourceID, destIndex)
+                                            }
+                                        ))
                                     }
-                                ))
+                                }
+                                Button(action: addPage) {
+                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                        .stroke(Self.activePageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                                        .frame(width: 130, height: 175)
+                                        .overlay {
+                                            Image(systemName: "plus")
+                                                .font(.system(size: 25, weight: .light))
+                                                .foregroundStyle(Self.activePageBlue)
+                                        }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Seite hinzufügen")
                             }
+                            .padding(.top, 46)
+                            .padding(.bottom, 30)
                         }
-                        Button(action: addPage) { RoundedRectangle(cornerRadius: 4).stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4])).frame(width: 130, height: 175).overlay { Image(systemName: "plus").font(.system(size: 25, weight: .light)).foregroundStyle(Theme.accent) } }.accessibilityLabel("Seite hinzufügen")
-                    }.padding(.top, 14).padding(.bottom, 30)
-                }.scrollIndicators(.hidden)
+                        .scrollIndicators(.hidden)
+
+                        floatingFilterPill
+                            .padding(.top, 2)
+                    }
                 }
             }
-        }.padding(.horizontal, 17).foregroundStyle(.white).frame(maxHeight: .infinity).background(mode == .search ? Color(hex: "#140E0E") : Theme.pill)
-            .overlay(alignment: .trailing) { Rectangle().fill(Theme.border).frame(width: 0.5) }
-            .onChange(of: query) { _, _ in searchTask?.cancel(); searching = false; results = [] }
-            .onDisappear { searchTask?.cancel(); searching = false }
-            .confirmationDialog("\(item.deletedPages?.count ?? 0) entfernte Seiten endgültig löschen?", isPresented: $confirmingPurge, titleVisibility: .visible) {
-                Button("Endgültig löschen", role: .destructive) { purgeDeletedPages?() }
-                Button("Abbrechen", role: .cancel) {}
-            } message: { Text("Das lässt sich nicht rückgängig machen.") }
+        }
+        .padding(.horizontal, 16)
+        .foregroundStyle(.white)
+        .frame(maxHeight: .infinity)
+        .background(Self.drawerBackground)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(Self.drawerBorder)
+                .frame(width: 0.5)
+        }
+        .onChange(of: query) { _, _ in searchTask?.cancel(); searching = false; results = [] }
+        .onDisappear { searchTask?.cancel(); searching = false }
+        .confirmationDialog("\(item.deletedPages?.count ?? 0) entfernte Seiten endgültig löschen?", isPresented: $confirmingPurge, titleVisibility: .visible) {
+            Button("Endgültig löschen", role: .destructive) { purgeDeletedPages?() }
+            Button("Abbrechen", role: .cancel) {}
+        } message: { Text("Das lässt sich nicht rückgängig machen.") }
     }
+
+    private var segmentedTabBar: some View {
+        HStack(spacing: 2) {
+            segmentButton(systemName: "doc", label: "Seiten", isSelected: selectedTab == 0) {
+                selectedTab = 0
+            }
+            segmentButton(systemName: "list.bullet", label: "Gliederung", isSelected: selectedTab == 1) {
+                selectedTab = 1
+            }
+            segmentButton(systemName: "mic", label: "Aufnahmen", isSelected: false, action: showRecordings)
+        }
+        .padding(2)
+        .frame(height: 36)
+        .background(
+            Capsule()
+                .fill(Self.segmentedBackground)
+                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+        )
+    }
+
+    private func segmentButton(systemName: String, label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(isSelected ? .white : Color.white.opacity(0.75))
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .background {
+                    if isSelected {
+                        Capsule()
+                            .fill(Self.segmentedActivePill)
+                            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
+                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var floatingFilterPill: some View {
+        Menu {
+            Button("Alle Seiten") { bookmarksOnly = false }
+            Button("Favoriten") { bookmarksOnly = true }
+        } label: {
+            HStack(spacing: 6) {
+                Text(bookmarksOnly ? "Favoriten" : "Alle Seiten")
+                    .font(.system(size: 14, weight: .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(Self.filterPillAccent)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(
+                Capsule()
+                    .fill(Self.filterPillBackground)
+                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
+            )
+        }
+    }
+
+    private func thumbnailSize(for page: NotebookPage) -> CGSize {
+        let width = max(page.size.width, 1)
+        let height = max(page.size.height, 1)
+        let scale = min(135 / width, 175 / height)
+        return CGSize(width: width * scale, height: height * scale)
+    }
+
     private func pageThumbnail(_ page: NotebookPage, active: Bool) -> some View {
-        let scale = min(135 / page.size.width, 175 / page.size.height)
-        return NotebookPreview(page: page, directory: directory).frame(width: page.size.width * scale, height: page.size.height * scale)
-            .overlay(alignment: .topTrailing) { OriginalIcon(name: page.bookmarked ? "thumbnails/bookmark-active" : "thumbnails/bookmark", size: 19).foregroundStyle(page.bookmarked ? Theme.accent : .gray) }
-            .overlay { Rectangle().stroke(active ? Theme.accent : .clear, lineWidth: 2) }.frame(width: 135, height: 175, alignment: .bottom)
+        let size = thumbnailSize(for: page)
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        return ZStack(alignment: .topTrailing) {
+            NotebookPreview(page: page, directory: directory)
+                .frame(width: size.width, height: size.height)
+                .background(Color.white)
+                .clipShape(shape)
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: page.bookmarked ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 16, weight: .regular))
+                        .foregroundStyle(page.bookmarked ? Self.activePageBlue : Color(hex: "#8E8E93"))
+                        .padding(.top, 4)
+                        .padding(.trailing, 5)
+                }
+                .overlay {
+                    shape.stroke(active ? Self.activePageBlue : Color.white.opacity(0.08), lineWidth: active ? 2.5 : 0.5)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+        }
+        .frame(width: 135, height: 175, alignment: .bottom)
     }
     private func search() {
         searchTask?.cancel()
