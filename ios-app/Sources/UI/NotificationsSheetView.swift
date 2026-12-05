@@ -9,7 +9,7 @@ enum NotificationCategory: String, Codable, CaseIterable, Hashable {
 
     var symbolName: String {
         switch self {
-        case .sync: return "arrow.triangle.2.circlepath.icloud"
+        case .sync: return "arrow.triangle.2.circlepath"
         case .document: return "doc.text"
         case .share: return "person.2"
         case .system: return "bell"
@@ -35,6 +35,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     var isRead: Bool
     var isArchived: Bool
     var category: NotificationCategory
+    var actionTitle: String?
 
     init(
         id: String = UUID().uuidString,
@@ -43,7 +44,8 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
         timestamp: Date = Date(),
         isRead: Bool = false,
         isArchived: Bool = false,
-        category: NotificationCategory = .system
+        category: NotificationCategory = .system,
+        actionTitle: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -52,6 +54,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
         self.isRead = isRead
         self.isArchived = isArchived
         self.category = category
+        self.actionTitle = actionTitle
     }
 }
 
@@ -251,14 +254,30 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     }
 }
 
-/// Goodnotes-parity `Benachrichtigungen` popover/sheet (`gn-0025`..`gn-0027`):
-/// - Header with `Schließen` and `Auswählen` (toggles multi-select -> `Alle auswählen` / `Auswahl aufheben` and `Fertig`)
-/// - Multi-select bottom action bar with `Gelesen`, `Ungelesen`, `Archivieren`
-/// - Clean empty and populated states with unread indicator dots and German labels.
+/// Goodnotes-parity `Benachrichtigungen` popover/sheet (`gn-0025`, `gn-0026`):
+/// - `#1C1C1E` surface (`350pt × 620pt`), seamless header with plain white `xmark`, centered
+///   `Benachrichtigungen` title, and `#2C2C2E` capsule `Auswählen` pill.
+/// - Selection mode header with `Alle auswählen` / `Auswahl aufheben` pill and sky-blue `Fertig` pill.
+/// - Flat dark notification list with crisp white outline icons, German timestamps (`dd.MM.yy 'um' HH:mm`),
+///   `#3DA6FF` `Mehr erfahren` action text, subtle unread dot, and centered `Keine weiteren Benachrichtigungen` footer.
+/// - Selection bottom bar on `#1C1C1E` with `#323235` divider and `Gelesen`, `Ungelesen`, `Archivieren`.
 @MainActor struct NotificationsSheetView: View {
     @ObservedObject var store: NotificationStore
     @Environment(\.dismiss) private var dismiss
     var onClose: (() -> Void)?
+
+    private static let surfaceBackground = Color(hex: "#1C1C1E")
+    private static let pillBackground = Color(hex: "#2C2C2E")
+    private static let dividerColor = Color(hex: "#323235")
+    private static let secondaryText = Color(hex: "#8E8E93")
+    private static let accentBlue = Color(hex: "#3DA6FF")
+
+    private static let timestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "de_DE")
+        formatter.dateFormat = "dd.MM.yy 'um' HH:mm"
+        return formatter
+    }()
 
     init(store: NotificationStore = .shared, onClose: (() -> Void)? = nil) {
         self.store = store
@@ -277,115 +296,136 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().overlay(Theme.border)
             contentBody
             if store.isSelecting {
-                Divider().overlay(Theme.border)
+                Rectangle()
+                    .fill(Self.dividerColor)
+                    .frame(height: 0.5)
                 selectionActionBar
             }
         }
-        .frame(width: 360, height: 540)
+        .frame(width: 350, height: 620)
         .foregroundStyle(.white)
-        .background(Theme.popover)
-        .presentationBackground(Theme.popover)
+        .background(Self.surfaceBackground)
+        .presentationBackground(Self.surfaceBackground)
         .presentationCompactAdaptation(.popover)
         .preferredColorScheme(.dark)
         .buttonStyle(.solidPlain)
     }
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             if store.isSelecting {
-                Button(store.allActiveSelected ? "Auswahl aufheben" : "Alle auswählen") {
+                Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         store.toggleSelectAll()
                     }
+                } label: {
+                    Text(store.allActiveSelected ? "Auswahl aufheben" : "Alle auswählen")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Self.pillBackground, in: Capsule())
                 }
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(Theme.accent)
             } else {
                 Button { close() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Theme.pill, in: Circle())
+                        .frame(width: 30, height: 34)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Schließen")
             }
 
             Spacer(minLength: 4)
 
-            VStack(spacing: 1) {
+            if !store.isSelecting {
                 Text("Benachrichtigungen")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                if store.isSelecting {
-                    Text("\(store.activeSelectedIDs.count) ausgewählt")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.secondary)
-                } else if store.unreadCount > 0 {
-                    Text("\(store.unreadCount) ungelesen")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.accent)
-                }
+                    .minimumScaleFactor(0.88)
+
+                Spacer(minLength: 4)
             }
 
-            Spacer(minLength: 4)
-
             if store.isSelecting {
-                Button("Fertig") {
+                Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         store.toggleSelectionMode()
                     }
+                } label: {
+                    Text("Fertig")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Self.accentBlue, in: Capsule())
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.accent)
+                .accessibilityLabel("Fertig")
             } else {
-                Button("Auswählen") {
+                Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         store.toggleSelectionMode()
                     }
+                } label: {
+                    Text("Auswählen")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(store.activeItems.isEmpty ? Color.white.opacity(0.35) : .white)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Self.pillBackground, in: Capsule())
                 }
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(store.activeItems.isEmpty ? Theme.secondary.opacity(0.5) : Theme.accent)
                 .disabled(store.activeItems.isEmpty)
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 54)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
     }
 
     @ViewBuilder
     private var contentBody: some View {
         if store.activeItems.isEmpty {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Spacer()
                 Image(systemName: "bell.slash")
-                    .font(.system(size: 40, weight: .light))
-                    .foregroundStyle(Theme.secondary)
-                Text("Keine neuen Benachrichtigungen")
-                    .font(.system(size: 15, weight: .semibold))
-                Text("Hinweise zu Synchronisation, Dokumenten und Änderungen erscheinen hier.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.secondary)
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(Self.secondaryText)
+                Text("Keine weiteren Benachrichtigungen")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Self.secondaryText)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 250)
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 24)
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(store.activeItems) { item in
                         notificationRow(item)
                         if item.id != store.activeItems.last?.id {
-                            Divider().overlay(Theme.border).padding(.leading, 54)
+                            Rectangle()
+                                .fill(Self.dividerColor.opacity(0.55))
+                                .frame(height: 0.5)
+                                .padding(.leading, store.isSelecting ? 86 : 56)
                         }
                     }
+
+                    Text("Keine weiteren Benachrichtigungen")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Self.secondaryText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 28)
+                        .padding(.bottom, 24)
                 }
-                .padding(.vertical, 6)
+                .padding(.top, 6)
             }
             .scrollIndicators(.hidden)
         }
@@ -393,6 +433,21 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 
     private func notificationRow(_ item: AppNotification) -> some View {
         let isSelected = store.selectedIDs.contains(item.id)
+        let trimmedMessage = item.message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let actionLabel: String? = {
+            if let explicit = item.actionTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                return explicit
+            }
+            if trimmedMessage == "Mehr erfahren" {
+                return "Mehr erfahren"
+            }
+            return nil
+        }()
+        let bodyMessage: String? = {
+            guard !trimmedMessage.isEmpty, trimmedMessage != "Mehr erfahren" else { return nil }
+            return trimmedMessage
+        }()
+
         return Button {
             if store.isSelecting {
                 store.toggleSelect(item.id)
@@ -400,58 +455,66 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 store.markItemRead(item.id)
             }
         } label: {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
                 if store.isSelecting {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20))
-                        .foregroundStyle(isSelected ? Theme.accent : Theme.secondary)
-                        .frame(width: 24, height: 34)
-                } else {
-                    ZStack(alignment: .topLeading) {
-                        Image(systemName: item.category.symbolName)
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(item.category.tintColor)
-                            .frame(width: 32, height: 32)
-                            .background(item.category.tintColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 8))
-                        if !item.isRead {
-                            Circle()
-                                .fill(Theme.accent)
-                                .frame(width: 9, height: 9)
-                                .overlay { Circle().stroke(Theme.popover, lineWidth: 1.5) }
-                                .offset(x: -2, y: -2)
-                                .accessibilityLabel("Ungelesen")
-                        }
-                    }
-                    .frame(width: 34, height: 34)
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(isSelected ? Self.accentBlue : Color(hex: "#636366"))
+                        .frame(width: 24, height: 24)
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.title)
-                            .font(.system(size: 14, weight: item.isRead ? .medium : .semibold))
-                            .foregroundStyle(item.isRead ? .white.opacity(0.82) : .white)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if !item.isRead && store.isSelecting {
-                            Circle()
-                                .fill(Theme.accent)
-                                .frame(width: 7, height: 7)
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: item.category.symbolName)
+                        .font(.system(size: 20, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 24, alignment: .center)
+                        .padding(.top, 1)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(item.title)
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            if !item.isRead {
+                                Spacer(minLength: 4)
+                                Circle()
+                                    .fill(Self.accentBlue)
+                                    .frame(width: 7, height: 7)
+                                    .padding(.top, 6)
+                                    .accessibilityLabel("Ungelesen")
+                            }
+                        }
+
+                        if let bodyMessage {
+                            Text(bodyMessage)
+                                .font(.system(size: 13.5))
+                                .foregroundStyle(Self.secondaryText)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+
+                        Text(Self.timestampFormatter.string(from: item.timestamp))
+                            .font(.system(size: 12))
+                            .foregroundStyle(Self.secondaryText)
+                            .padding(.top, 2)
+
+                        if let actionLabel {
+                            Text(actionLabel)
+                                .font(.system(size: 14, weight: .regular))
+                                .foregroundStyle(Self.accentBlue)
+                                .padding(.top, 2)
                         }
                     }
-                    Text(item.message)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Theme.secondary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Text(Theme.libraryDate.string(from: item.timestamp))
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.secondary.opacity(0.75))
+
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(isSelected && store.isSelecting ? Theme.selectedRow : .clear)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .background(isSelected && store.isSelecting ? Color.white.opacity(0.06) : .clear)
             .contentShape(Rectangle())
         }
         .contextMenu {
@@ -472,35 +535,31 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 
     private var selectionActionBar: some View {
         let hasSelection = !store.activeSelectedIDs.isEmpty
-        return HStack(spacing: 8) {
-            selectionActionButton(title: "Gelesen", symbol: "envelope.open", enabled: hasSelection) {
+        return HStack(spacing: 10) {
+            selectionActionButton(title: "Gelesen", enabled: hasSelection) {
                 store.markSelectedRead()
             }
-            selectionActionButton(title: "Ungelesen", symbol: "envelope.badge", enabled: hasSelection) {
+            selectionActionButton(title: "Ungelesen", enabled: hasSelection) {
                 store.markSelectedUnread()
             }
-            selectionActionButton(title: "Archivieren", symbol: "archivebox", enabled: hasSelection) {
+            selectionActionButton(title: "Archivieren", enabled: hasSelection) {
                 store.archiveSelected()
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Theme.sidebar)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(Self.surfaceBackground)
     }
 
-    private func selectionActionButton(title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func selectionActionButton(title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .medium))
-                Text(title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(enabled ? Theme.accent : Theme.secondary.opacity(0.45))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(enabled ? Theme.pill : Theme.pill.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+            Text(title)
+                .font(.system(size: 15, weight: .medium))
+                .lineLimit(1)
+                .foregroundStyle(enabled ? Self.accentBlue : Self.accentBlue.opacity(0.35))
+                .frame(maxWidth: .infinity)
+                .frame(height: 38)
+                .background(Self.pillBackground.opacity(enabled ? 1.0 : 0.6), in: Capsule())
         }
         .disabled(!enabled)
     }

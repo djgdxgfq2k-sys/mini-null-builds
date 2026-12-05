@@ -282,6 +282,350 @@ struct GoodnotesSettingsState: Codable, Equatable {
     }
 }
 
+// MARK: - Shared Goodnotes iPadOS 26 Dark Modal Chrome
+
+enum GoodnotesModalTheme {
+    static let background = Color(hex: "#1C1C1E")
+    static let card = Color(hex: "#2A2A2D")
+    static let divider = Color(hex: "#3A3A3D")
+    static let backCircle = Color(hex: "#2C2C2E")
+    static let doneBlue = Color(hex: "#6BB8F7")
+    static let chevron = Color(hex: "#6E6E73")
+    static let secondaryText = Color(hex: "#8E8E93")
+    static let sectionHeader = Color(hex: "#9A9AA0")
+    static let toggleGreen = Color(hex: "#30D158")
+    static let destructiveRed = Color(hex: "#FF453A")
+    static let cardCornerRadius: CGFloat = 24
+    static let rowHeight: CGFloat = 54
+}
+
+@MainActor struct GoodnotesModalContainer<Content: View>: View {
+    let title: String
+    var showBack: Bool = false
+    var onBack: (() -> Void)? = nil
+    let onDone: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Custom Goodnotes iPadOS 26 modal header bar
+            ZStack {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 68)
+
+                HStack {
+                    if showBack {
+                        Button {
+                            onBack?()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(GoodnotesModalTheme.backCircle, in: Circle())
+                                .overlay {
+                                    Circle().stroke(.white.opacity(0.10), lineWidth: 1)
+                                }
+                        }
+                        .buttonStyle(.solidPlain)
+                        .accessibilityLabel("Zurück")
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Button(action: onDone) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(GoodnotesModalTheme.doneBlue, in: Circle())
+                    }
+                    .buttonStyle(.solidPlain)
+                    .accessibilityLabel("Fertig")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 16)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    content()
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 32)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(GoodnotesModalTheme.background.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .preferredColorScheme(.dark)
+    }
+}
+
+@MainActor struct GoodnotesGroupedCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            GoodnotesModalTheme.card,
+            in: RoundedRectangle(cornerRadius: GoodnotesModalTheme.cardCornerRadius, style: .continuous)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: GoodnotesModalTheme.cardCornerRadius, style: .continuous))
+    }
+}
+
+@MainActor struct GoodnotesModalSection<Content: View>: View {
+    var header: String? = nil
+    var footer: String? = nil
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let header {
+                Text(header)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(GoodnotesModalTheme.sectionHeader)
+                    .padding(.horizontal, 18)
+            }
+
+            GoodnotesGroupedCard {
+                content()
+            }
+
+            if let footer {
+                Text(footer)
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 2)
+            }
+        }
+    }
+}
+
+struct GoodnotesCardDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(GoodnotesModalTheme.divider)
+            .frame(height: 0.5)
+            .padding(.leading, 18)
+    }
+}
+
+struct GoodnotesNavigationRowLabel: View {
+    let title: String
+    var detail: String? = nil
+    var detailColor: Color = GoodnotesModalTheme.secondaryText
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(detailColor)
+                    .lineLimit(1)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(GoodnotesModalTheme.chevron)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+        .contentShape(Rectangle())
+    }
+}
+
+struct GoodnotesToggleRow: View {
+    let title: String
+    @Binding var isOn: Bool
+    var disabled: Bool = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .tint(GoodnotesModalTheme.toggleGreen)
+                .disabled(disabled)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+    }
+}
+
+struct GoodnotesMenuPickerRow<MenuContent: View>: View {
+    let title: String
+    let selectionLabel: String
+    var disabled: Bool = false
+    @ViewBuilder let menuContent: () -> MenuContent
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Menu {
+                menuContent()
+            } label: {
+                HStack(spacing: 5) {
+                    Text(selectionLabel)
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(GoodnotesModalTheme.chevron)
+                }
+                .contentShape(Rectangle())
+            }
+            .disabled(disabled)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+    }
+}
+
+struct GoodnotesCheckmarkRow: View {
+    let title: String
+    let selected: Bool
+    var disabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(GoodnotesModalTheme.doneBlue)
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: GoodnotesModalTheme.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.solidPlain)
+        .disabled(disabled)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+struct GoodnotesValueRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+    }
+}
+
+struct GoodnotesTextFieldRow: View {
+    let title: String
+    let placeholder: String
+    @Binding var text: String
+    var secure: Bool = false
+    var keyboard: UIKeyboardType = .default
+    var disabled: Bool = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Group {
+                if secure {
+                    SecureField(placeholder, text: $text)
+                } else {
+                    TextField(placeholder, text: $text)
+                        .keyboardType(keyboard)
+                }
+            }
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
+            .multilineTextAlignment(.trailing)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .disabled(disabled)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+    }
+}
+
+struct GoodnotesActionRow: View {
+    let title: String
+    var destructive: Bool = false
+    var isLoading: Bool = false
+    var disabled: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                }
+                Text(title)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(
+                        disabled
+                            ? GoodnotesModalTheme.secondaryText
+                            : (destructive ? GoodnotesModalTheme.destructiveRed : GoodnotesModalTheme.doneBlue)
+                    )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: GoodnotesModalTheme.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.solidPlain)
+        .disabled(disabled)
+    }
+}
+
 // MARK: - Goodnotes Settings Sheet
 
 @MainActor struct GoodnotesSettingsSheet: View {
@@ -296,59 +640,72 @@ struct GoodnotesSettingsState: Codable, Equatable {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(GoodnotesSettingsSection.allCases) { section in
-                        NavigationLink(value: section) {
-                            HStack(spacing: 12) {
-                                Image(systemName: section.symbol)
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(Theme.accent)
-                                    .frame(width: 26)
-                                Text(section.rawValue)
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(.vertical, 3)
-                        }
-                        .listRowBackground(Theme.pill)
+            GoodnotesModalContainer(title: "Einstellungen", showBack: false, onDone: { dismiss() }) {
+                // Card 1: Dokumentbearbeitung, Datenschutz des Dokuments, Stylus- & Handballenerkennung
+                GoodnotesGroupedCard {
+                    settingsLink(.documentEditing)
+                    GoodnotesCardDivider()
+                    settingsLink(.documentPrivacy)
+                    GoodnotesCardDivider()
+                    settingsLink(.stylusAndPalmRejection)
+                }
+
+                // Card 2: Sprache, Handschrifterkennung, Schreibhilfen
+                GoodnotesGroupedCard {
+                    settingsLink(.language)
+                    GoodnotesCardDivider()
+                    settingsLink(.handwritingRecognition)
+                    GoodnotesCardDivider()
+                    settingsLink(.writingAids)
+                }
+
+                // Card 3: Benachrichtigungseinstellungen, Feedback und Umfragen, Problembehebung
+                GoodnotesGroupedCard {
+                    settingsLink(.notifications)
+                    GoodnotesCardDivider()
+                    NavigationLink {
+                        FeedbackSurveysSettingsView(onDismissSheet: { dismiss() })
+                    } label: {
+                        GoodnotesNavigationRowLabel(title: "Feedback und Umfragen")
                     }
+                    .buttonStyle(.solidPlain)
+                    GoodnotesCardDivider()
+                    settingsLink(.troubleshooting)
                 }
             }
-            .listStyle(.insetGrouped)
-            .goodnotesSheet()
-            .navigationTitle("Einstellungen")
-            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: GoodnotesSettingsSection.self) { section in
                 destinationView(for: section)
             }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
-                }
-            }
         }
         .presentationDetents([.large])
+        .presentationBackground(GoodnotesModalTheme.background)
+    }
+
+    private func settingsLink(_ section: GoodnotesSettingsSection) -> some View {
+        NavigationLink(value: section) {
+            GoodnotesNavigationRowLabel(title: section.rawValue)
+        }
+        .buttonStyle(.solidPlain)
     }
 
     @ViewBuilder private func destinationView(for section: GoodnotesSettingsSection) -> some View {
         switch section {
         case .documentEditing:
-            DocumentEditingSettingsView(settings: settings)
+            DocumentEditingSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .documentPrivacy:
-            DocumentPrivacySettingsView(settings: settings)
+            DocumentPrivacySettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .stylusAndPalmRejection:
-            StylusPalmRejectionSettingsView(settings: settings)
+            StylusPalmRejectionSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .language:
-            LanguageSettingsView(settings: settings)
+            LanguageSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .handwritingRecognition:
-            HandwritingRecognitionSettingsView(settings: settings)
+            HandwritingRecognitionSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .writingAids:
-            WritingAidsSettingsView(settings: settings)
+            WritingAidsSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .notifications:
-            NotificationSettingsView(settings: settings)
+            NotificationSettingsView(settings: settings, onDismissSheet: { dismiss() })
         case .troubleshooting:
-            TroubleshootingSettingsView(settings: settings, store: store)
+            TroubleshootingSettingsView(settings: settings, store: store, onDismissSheet: { dismiss() })
         }
     }
 }
@@ -358,40 +715,43 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct DocumentEditingSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Automatische Bildschirmsperre", isOn: $settings.state.autoLockEnabled)
-                    .listRowBackground(Theme.pill)
-                Toggle("Statusleiste", isOn: $settings.state.statusBarVisible)
-                    .listRowBackground(Theme.pill)
-                Toggle("Ziehen, um Seite hinzuzufügen", isOn: $settings.state.pullToAddPage)
-                    .listRowBackground(Theme.pill)
-                Toggle("Dokumente als neue Tabs öffnen", isOn: $settings.state.openDocumentsAsTabs)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Wenn „Ziehen, um Seite hinzuzufügen“ aktiviert ist, wird am Ende eines Dokuments durch Weiterziehen automatisch eine neue Seite erstellt.")
-                    .foregroundStyle(Theme.secondary)
-            }
-
-            Section("Scrollrichtung") {
-                Picker("Scrollrichtung", selection: $settings.state.scrollingDirection) {
+        GoodnotesModalContainer(
+            title: "Dokumentbearbeitung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                header: "Dokumentbearbeitung",
+                footer: "Wenn „Ziehen, um Seite hinzuzufügen“ aktiviert ist, wird am Ende eines Dokuments durch Weiterziehen automatisch eine neue Seite erstellt."
+            ) {
+                GoodnotesToggleRow(title: "Automatische Bildschirmsperre", isOn: $settings.state.autoLockEnabled)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Statusleiste", isOn: $settings.state.statusBarVisible)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Ziehen, um Seite hinzuzufügen", isOn: $settings.state.pullToAddPage)
+                GoodnotesCardDivider()
+                GoodnotesMenuPickerRow(
+                    title: "Scrollrichtung",
+                    selectionLabel: settings.state.scrollingDirection.rawValue
+                ) {
                     ForEach(DocumentScrollDirection.allCases) { direction in
-                        Text(direction.rawValue).tag(direction)
+                        Button {
+                            settings.state.scrollingDirection = direction
+                        } label: {
+                            if settings.state.scrollingDirection == direction {
+                                Label(direction.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(direction.rawValue)
+                            }
+                        }
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .listRowBackground(Theme.pill)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Dokumentbearbeitung")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Dokumente als neue Tabs öffnen", isOn: $settings.state.openDocumentsAsTabs)
             }
         }
     }
@@ -402,32 +762,26 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct DocumentPrivacySettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section("Zugriffsschutz") {
-                Toggle("Dokumente mit Code/Face ID schützen", isOn: $settings.state.documentPasscodeLockEnabled)
-                    .listRowBackground(Theme.pill)
-                Toggle("Vorschau im App-Umschalter ausblenden", isOn: $settings.state.hidePreviewsInAppSwitcher)
-                    .listRowBackground(Theme.pill)
+        GoodnotesModalContainer(
+            title: "Datenschutz des Dokuments",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Zugriffsschutz") {
+                GoodnotesToggleRow(title: "Dokumente mit Code/Face ID schützen", isOn: $settings.state.documentPasscodeLockEnabled)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Vorschau im App-Umschalter ausblenden", isOn: $settings.state.hidePreviewsInAppSwitcher)
             }
 
-            Section {
-                Toggle("Metadaten beim Export entfernen", isOn: $settings.state.stripMetadataOnExport)
-                    .listRowBackground(Theme.pill)
-            } header: {
-                Text("Export & Teilen")
-            } footer: {
-                Text("Alle Notizbücher werden lokal auf deinem Gerät mit iOS-Dateischutz gespeichert.")
-                    .foregroundStyle(Theme.secondary)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Datenschutz des Dokuments")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+            GoodnotesModalSection(
+                header: "Export & Teilen",
+                footer: "Alle Notizbücher werden lokal auf deinem Gerät mit iOS-Dateischutz gespeichert."
+            ) {
+                GoodnotesToggleRow(title: "Metadaten beim Export entfernen", isOn: $settings.state.stripMetadataOnExport)
             }
         }
     }
@@ -438,10 +792,16 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct StylusPalmRejectionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section("Schreibhaltung") {
+        GoodnotesModalContainer(
+            title: "Stylus- & Handballenerkennung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Schreibhaltung") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135), spacing: 10)], spacing: 10) {
                     ForEach(WritingPosture.allCases) { posture in
                         let selected = settings.state.writingPosture == posture
@@ -451,63 +811,85 @@ struct GoodnotesSettingsState: Codable, Equatable {
                             VStack(spacing: 6) {
                                 Image(systemName: posture.symbol)
                                     .font(.system(size: 22))
-                                    .foregroundStyle(selected ? Theme.accent : .white)
+                                    .foregroundStyle(selected ? GoodnotesModalTheme.doneBlue : .white)
                                 Text(posture.rawValue)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
-                            .background(selected ? Theme.libraryAccent.opacity(0.32) : Color(hex: "#232526"), in: RoundedRectangle(cornerRadius: 12))
+                            .background(
+                                selected ? GoodnotesModalTheme.doneBlue.opacity(0.22) : Color(hex: "#1C1C1E"),
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            )
                             .overlay {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .stroke(selected ? Theme.accent : Theme.border.opacity(0.4), lineWidth: selected ? 1.5 : 0.75)
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(selected ? GoodnotesModalTheme.doneBlue : GoodnotesModalTheme.divider, lineWidth: selected ? 1.5 : 0.75)
                             }
                         }
                         .buttonStyle(.solidPlain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.vertical, 6)
-                .listRowBackground(Theme.pill)
+                .padding(14)
             }
 
-            Section("Handballenerkennung") {
-                Picker("Empfindlichkeit", selection: $settings.state.palmRejectionSensitivity) {
+            GoodnotesModalSection(header: "Handballenerkennung") {
+                GoodnotesMenuPickerRow(
+                    title: "Empfindlichkeit",
+                    selectionLabel: settings.state.palmRejectionSensitivity.rawValue
+                ) {
                     ForEach(PalmRejectionSensitivity.allCases) { level in
-                        Text(level.rawValue).tag(level)
+                        Button {
+                            settings.state.palmRejectionSensitivity = level
+                        } label: {
+                            if settings.state.palmRejectionSensitivity == level {
+                                Label(level.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(level.rawValue)
+                            }
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Theme.pill)
-
-                Toggle("Mit einem Finger scrollen", isOn: $settings.state.singleFingerPanning)
-                    .listRowBackground(Theme.pill)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Mit einem Finger scrollen", isOn: $settings.state.singleFingerPanning)
             }
 
-            Section("Apple Pencil") {
-                Picker("Doppeltippen", selection: $settings.state.pencilDoubleTapAction) {
+            GoodnotesModalSection(header: "Apple Pencil") {
+                GoodnotesMenuPickerRow(
+                    title: "Doppeltippen",
+                    selectionLabel: settings.state.pencilDoubleTapAction.rawValue
+                ) {
                     ForEach(PencilGestureAction.allCases) { action in
-                        Text(action.rawValue).tag(action)
+                        Button {
+                            settings.state.pencilDoubleTapAction = action
+                        } label: {
+                            if settings.state.pencilDoubleTapAction == action {
+                                Label(action.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(action.rawValue)
+                            }
+                        }
                     }
                 }
-                .listRowBackground(Theme.pill)
-
-                Picker("Drücken (Apple Pencil Pro)", selection: $settings.state.pencilSqueezeAction) {
+                GoodnotesCardDivider()
+                GoodnotesMenuPickerRow(
+                    title: "Drücken (Apple Pencil Pro)",
+                    selectionLabel: settings.state.pencilSqueezeAction.rawValue
+                ) {
                     ForEach(PencilGestureAction.allCases) { action in
-                        Text(action.rawValue).tag(action)
+                        Button {
+                            settings.state.pencilSqueezeAction = action
+                        } label: {
+                            if settings.state.pencilSqueezeAction == action {
+                                Label(action.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(action.rawValue)
+                            }
+                        }
                     }
                 }
-                .listRowBackground(Theme.pill)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Stylus- & Handballenerkennung")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }
@@ -518,37 +900,37 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct LanguageSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section("Sprache der Handschrifterkennung") {
-                Picker("Sprache der Handschrifterkennung", selection: $settings.state.handwritingLanguage) {
-                    ForEach(GoodnotesSettingsStore.supportedHandwritingLanguages, id: \.code) { item in
-                        Text(item.label).tag(item.code)
+        GoodnotesModalContainer(
+            title: "Sprache",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Sprache der Handschrifterkennung") {
+                ForEach(Array(GoodnotesSettingsStore.supportedHandwritingLanguages.enumerated()), id: \.element.code) { index, item in
+                    if index > 0 { GoodnotesCardDivider() }
+                    GoodnotesCheckmarkRow(
+                        title: item.label,
+                        selected: settings.state.handwritingLanguage == item.code
+                    ) {
+                        settings.state.handwritingLanguage = item.code
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .listRowBackground(Theme.pill)
             }
 
-            Section("KI-Antwortsprache") {
-                Picker("KI-Antwortsprache", selection: $settings.state.aiResponseLanguage) {
-                    ForEach(GoodnotesSettingsStore.supportedAILanguages, id: \.code) { item in
-                        Text(item.label).tag(item.code)
+            GoodnotesModalSection(header: "KI-Antwortsprache") {
+                ForEach(Array(GoodnotesSettingsStore.supportedAILanguages.enumerated()), id: \.element.code) { index, item in
+                    if index > 0 { GoodnotesCardDivider() }
+                    GoodnotesCheckmarkRow(
+                        title: item.label,
+                        selected: settings.state.aiResponseLanguage == item.code
+                    ) {
+                        settings.state.aiResponseLanguage = item.code
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .listRowBackground(Theme.pill)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Sprache")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }
@@ -559,33 +941,27 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct HandwritingRecognitionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("PDF und handschriftliche Notizen indexieren", isOn: $settings.state.indexPDFAndHandwriting)
-                    .listRowBackground(Theme.pill)
-                Toggle("Mathematik automatisch erkennen", isOn: $settings.state.autoConvertMath)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Ermöglicht die Volltextsuche in handschriftlichen Seiten und importierten PDF-Dokumenten direkt auf dem Gerät.")
-                    .foregroundStyle(Theme.secondary)
+        GoodnotesModalContainer(
+            title: "Handschrifterkennung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Ermöglicht die Volltextsuche in handschriftlichen Seiten und importierten PDF-Dokumenten direkt auf dem Gerät."
+            ) {
+                GoodnotesToggleRow(title: "PDF und handschriftliche Notizen indexieren", isOn: $settings.state.indexPDFAndHandwriting)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Mathematik automatisch erkennen", isOn: $settings.state.autoConvertMath)
             }
 
-            Section {
-                Toggle("Handschrift beitragen", isOn: $settings.state.contributeHandwriting)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Optional: Hilf mit anonymisierten Schriftproben, die Erkennung zu verbessern. Standardmäßig deaktiviert.")
-                    .foregroundStyle(Theme.secondary)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Handschrifterkennung")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+            GoodnotesModalSection(
+                footer: "Optional: Hilf mit anonymisierten Schriftproben, die Erkennung zu verbessern. Standardmäßig deaktiviert."
+            ) {
+                GoodnotesToggleRow(title: "Handschrift beitragen", isOn: $settings.state.contributeHandwriting)
             }
         }
     }
@@ -596,81 +972,104 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct WritingAidsSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Rechtschreibprüfung für neue Dokumente aktivieren", isOn: $settings.state.spellcheckForNewDocuments)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Unterstreicht erkannte Rechtschreibfehler in handschriftlichen und getippten Texten.")
-                    .foregroundStyle(Theme.secondary)
+        GoodnotesModalContainer(
+            title: "Schreibhilfen",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Unterstreicht erkannte Rechtschreibfehler in handschriftlichen und getippten Texten."
+            ) {
+                GoodnotesToggleRow(title: "Rechtschreibprüfung für neue Dokumente aktivieren", isOn: $settings.state.spellcheckForNewDocuments)
             }
 
-            Section("Wörterbuch") {
+            GoodnotesModalSection(header: "Wörterbuch") {
                 NavigationLink {
-                    CustomWordsManagerView(settings: settings)
+                    CustomWordsManagerView(settings: settings, onDismissSheet: onDismissSheet)
                 } label: {
-                    HStack {
-                        Text("Eigene Wörter")
-                        Spacer()
-                        Text("\(settings.state.customWords.count)")
-                            .foregroundStyle(Theme.secondary)
-                    }
+                    GoodnotesNavigationRowLabel(
+                        title: "Eigene Wörter",
+                        detail: "\(settings.state.customWords.count)"
+                    )
                 }
-                .listRowBackground(Theme.pill)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Schreibhilfen")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+                .buttonStyle(.solidPlain)
             }
         }
     }
 }
 
 @MainActor struct CustomWordsManagerView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
     @State private var newWord = ""
 
     var body: some View {
-        Form {
-            Section("Wort hinzufügen") {
+        GoodnotesModalContainer(
+            title: "Eigene Wörter",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Wort hinzufügen") {
                 HStack(spacing: 10) {
                     TextField("Fachbegriff oder Name", text: $newWord)
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
                         .autocorrectionDisabled()
                     Button("Hinzufügen") {
                         if settings.addCustomWord(newWord) {
                             newWord = ""
                         }
                     }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(
+                        newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? GoodnotesModalTheme.secondaryText
+                            : GoodnotesModalTheme.doneBlue
+                    )
                     .disabled(newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(.solidPlain)
                 }
-                .listRowBackground(Theme.pill)
+                .padding(.horizontal, 18)
+                .frame(minHeight: GoodnotesModalTheme.rowHeight)
             }
 
-            Section("Gespeicherte Wörter (\(settings.state.customWords.count))") {
+            GoodnotesModalSection(header: "Gespeicherte Wörter (\(settings.state.customWords.count))") {
                 if settings.state.customWords.isEmpty {
                     Text("Noch keine eigenen Wörter hinterlegt.")
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.pill)
+                        .font(.system(size: 15))
+                        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: GoodnotesModalTheme.rowHeight, alignment: .leading)
                 } else {
-                    ForEach(settings.state.customWords, id: \.self) { word in
-                        Text(word)
-                            .listRowBackground(Theme.pill)
-                    }
-                    .onDelete { offsets in
-                        settings.removeCustomWords(at: offsets)
+                    ForEach(Array(settings.state.customWords.enumerated()), id: \.element) { index, word in
+                        if index > 0 { GoodnotesCardDivider() }
+                        HStack(spacing: 12) {
+                            Text(word)
+                                .font(.system(size: 16))
+                                .foregroundStyle(.white)
+                            Spacer(minLength: 8)
+                            Button {
+                                settings.removeCustomWord(word)
+                            } label: {
+                                Image(systemName: "minus.circle.fill")
+                                    .font(.system(size: 18))
+                                    .foregroundStyle(GoodnotesModalTheme.destructiveRed)
+                            }
+                            .buttonStyle(.solidPlain)
+                            .accessibilityLabel("\(word) entfernen")
+                        }
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: GoodnotesModalTheme.rowHeight)
                     }
                 }
             }
         }
-        .goodnotesSheet()
-        .navigationTitle("Eigene Wörter")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -679,32 +1078,60 @@ struct GoodnotesSettingsState: Codable, Equatable {
 @MainActor struct NotificationSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Benachrichtigungen erlauben", isOn: $settings.state.notificationsEnabled)
-                    .listRowBackground(Theme.pill)
+        GoodnotesModalContainer(
+            title: "Benachrichtigungseinstellungen",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection {
+                GoodnotesToggleRow(title: "Benachrichtigungen erlauben", isOn: $settings.state.notificationsEnabled)
             }
 
-            Section("Kategorien") {
-                Toggle("Änderungen an geteilten Dokumenten", isOn: $settings.state.sharedDocumentUpdates)
-                    .disabled(!settings.state.notificationsEnabled)
-                    .listRowBackground(Theme.pill)
-                Toggle("Backup- und Sync-Hinweise", isOn: $settings.state.backupAlerts)
-                    .disabled(!settings.state.notificationsEnabled)
-                    .listRowBackground(Theme.pill)
-                Toggle("Lernset-Erinnerungen", isOn: $settings.state.studyReminders)
-                    .disabled(!settings.state.notificationsEnabled)
-                    .listRowBackground(Theme.pill)
+            GoodnotesModalSection(header: "Kategorien") {
+                GoodnotesToggleRow(
+                    title: "Änderungen an geteilten Dokumenten",
+                    isOn: $settings.state.sharedDocumentUpdates,
+                    disabled: !settings.state.notificationsEnabled
+                )
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(
+                    title: "Backup- und Sync-Hinweise",
+                    isOn: $settings.state.backupAlerts,
+                    disabled: !settings.state.notificationsEnabled
+                )
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(
+                    title: "Lernset-Erinnerungen",
+                    isOn: $settings.state.studyReminders,
+                    disabled: !settings.state.notificationsEnabled
+                )
             }
         }
-        .goodnotesSheet()
-        .navigationTitle("Benachrichtigungseinstellungen")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+    }
+}
+
+// MARK: - Feedback und Umfragen
+
+@MainActor struct FeedbackSurveysSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+    var onDismissSheet: (() -> Void)? = nil
+    @State private var participateInSurveys = false
+
+    var body: some View {
+        GoodnotesModalContainer(
+            title: "Feedback und Umfragen",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "NullMini läuft vollständig lokal. Es werden keine Nutzungsdaten oder Umfragen ohne deine Zustimmung übertragen."
+            ) {
+                GoodnotesToggleRow(title: "An Produktumfragen teilnehmen", isOn: $participateInSurveys)
             }
         }
     }
@@ -716,6 +1143,7 @@ struct GoodnotesSettingsState: Codable, Equatable {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var store: LibraryStore? = nil
+    var onDismissSheet: (() -> Void)? = nil
 
     @State private var statusMessage: String?
     @State private var confirmingReset = false
@@ -729,60 +1157,49 @@ struct GoodnotesSettingsState: Codable, Equatable {
     }
 
     var body: some View {
-        Form {
-            Section("Diagnose") {
-                LabeledContent("Notizbücher", value: "\(notebookCount)")
-                    .listRowBackground(Theme.pill)
-                LabeledContent("Ordner", value: "\(folderCount)")
-                    .listRowBackground(Theme.pill)
-                LabeledContent("Eigene Vorlagen", value: "\(CustomTemplateStore.shared.templates.count)")
-                    .listRowBackground(Theme.pill)
-                LabeledContent("Server-Host", value: AgentSettings.load().host)
-                    .listRowBackground(Theme.pill)
+        GoodnotesModalContainer(
+            title: "Problembehebung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Diagnose") {
+                GoodnotesValueRow(title: "Notizbücher", value: "\(notebookCount)")
+                GoodnotesCardDivider()
+                GoodnotesValueRow(title: "Ordner", value: "\(folderCount)")
+                GoodnotesCardDivider()
+                GoodnotesValueRow(title: "Eigene Vorlagen", value: "\(CustomTemplateStore.shared.templates.count)")
+                GoodnotesCardDivider()
+                GoodnotesValueRow(title: "Server-Host", value: AgentSettings.load().host)
             }
 
-            Section("Wartung") {
-                Button {
+            GoodnotesModalSection(header: "Wartung") {
+                GoodnotesActionRow(title: "Temporären Cache leeren") {
                     let count = settings.clearTemporaryCache()
                     statusMessage = count == 0
                         ? "Temporärer Cache ist bereits leer."
                         : "\(count) temporäre Cache-Datei(en) entfernt."
-                } label: {
-                    Label("Temporären Cache leeren", systemImage: "trash.circle")
                 }
-                .listRowBackground(Theme.pill)
-
-                Button {
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Sync-Status zurücksetzen") {
                     settings.resetSyncTimestamp()
                     statusMessage = "Sync- & Backup-Zeitstempel wurden zurückgesetzt."
-                } label: {
-                    Label("Sync-Status zurücksetzen", systemImage: "arrow.counterclockwise.circle")
                 }
-                .listRowBackground(Theme.pill)
-
-                Button(role: .destructive) {
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Alle Einstellungen zurücksetzen", destructive: true) {
                     confirmingReset = true
-                } label: {
-                    Label("Alle Einstellungen zurücksetzen", systemImage: "exclamationmark.triangle")
                 }
-                .listRowBackground(Theme.pill)
             }
 
             if let statusMessage {
-                Section("Status") {
+                GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.pill)
+                        .font(.system(size: 14))
+                        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Problembehebung")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
         .confirmationDialog("Einstellungen zurücksetzen?", isPresented: $confirmingReset, titleVisibility: .visible) {
@@ -811,57 +1228,47 @@ struct GoodnotesSettingsState: Codable, Equatable {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
+            GoodnotesModalContainer(title: "Über", showBack: false, onDone: { dismiss() }) {
+                GoodnotesGroupedCard {
                     HStack(spacing: 14) {
-                        Image(systemName: "note.text")
-                            .font(.system(size: 28, weight: .semibold))
+                        Text("NM")
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 56, height: 56)
-                            .background(Theme.libraryAccent, in: RoundedRectangle(cornerRadius: 14))
-                        VStack(alignment: .leading, spacing: 4) {
+                            .frame(width: 48, height: 48)
+                            .background(Color(hex: "#30B666"), in: Circle())
+                        VStack(alignment: .leading, spacing: 3) {
                             Text("NullMini")
-                                .font(.system(size: 19, weight: .bold))
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(.white)
                             Text("Version \(appVersion)")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Theme.secondary)
+                                .font(.system(size: 14))
+                                .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         }
+                        Spacer(minLength: 0)
                     }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Theme.pill)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
                 }
 
-                Section("System & Diagnose") {
-                    LabeledContent("Gerät", value: UIDevice.current.model)
-                        .listRowBackground(Theme.pill)
-                    LabeledContent("Systemversion", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
-                        .listRowBackground(Theme.pill)
+                GoodnotesModalSection(
+                    header: "System & Diagnose",
+                    footer: "NullMini speichert Notizbücher lokal im .nullmini-Format und unterstützt Zwei-Wege-Synchronisation mit deinem eigenen Server."
+                ) {
+                    GoodnotesValueRow(title: "Gerät", value: UIDevice.current.model)
+                    GoodnotesCardDivider()
+                    GoodnotesValueRow(title: "Systemversion", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
                     if let store {
-                        LabeledContent("Dokumente", value: "\(store.items.filter { !$0.folder && $0.trashed != true }.count)")
-                            .listRowBackground(Theme.pill)
-                        LabeledContent("Ordner", value: "\(store.items.filter { $0.folder && $0.trashed != true }.count)")
-                            .listRowBackground(Theme.pill)
+                        GoodnotesCardDivider()
+                        GoodnotesValueRow(title: "Dokumente", value: "\(store.items.filter { !$0.folder && $0.trashed != true }.count)")
+                        GoodnotesCardDivider()
+                        GoodnotesValueRow(title: "Ordner", value: "\(store.items.filter { $0.folder && $0.trashed != true }.count)")
                     }
-                    LabeledContent("Eigene Vorlagen", value: "\(CustomTemplateStore.shared.templates.count)")
-                        .listRowBackground(Theme.pill)
-                }
-
-                Section("Hinweis") {
-                    Text("NullMini speichert Notizbücher lokal im .nullmini-Format und unterstützt Zwei-Wege-Synchronisation mit deinem eigenen Server.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.pill)
-                }
-            }
-            .goodnotesSheet()
-            .navigationTitle("Über")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
+                    GoodnotesCardDivider()
+                    GoodnotesValueRow(title: "Eigene Vorlagen", value: "\(CustomTemplateStore.shared.templates.count)")
                 }
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(GoodnotesModalTheme.background)
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Cloud & Backup
 
@@ -39,75 +40,64 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Synchronisation & Sicherung") {
+            GoodnotesModalContainer(title: "Cloud & Backup", showBack: false, onDone: { dismiss() }) {
+                // Card 1: Cloud-Synchronisierung
+                GoodnotesGroupedCard {
                     NavigationLink(value: CloudBackupSection.cloudStorage) {
-                        row(
-                            title: CloudBackupSection.cloudStorage.rawValue,
-                            symbol: CloudBackupSection.cloudStorage.symbol,
-                            badge: settings.state.cloudSyncEnabled ? "Ein" : "Aus"
+                        GoodnotesNavigationRowLabel(
+                            title: "Cloud-Synchronisierung",
+                            detail: settings.state.cloudSyncEnabled ? "iCloud aktiviert" : "Deaktiviert"
                         )
                     }
-                    .listRowBackground(Theme.pill)
+                    .buttonStyle(.solidPlain)
+                }
 
+                // Card 2: Manuelle Dokumentensicherung & Automatisches Backup + exact German footer
+                GoodnotesModalSection(
+                    footer: "Wenn diese Option aktiviert ist, wird automatisch eine Kopie vom Notizbuch erstellt und mit deinem bevorzugten Cloud-Dienst synchronisiert."
+                ) {
                     NavigationLink(value: CloudBackupSection.manualBackup) {
-                        row(
-                            title: CloudBackupSection.manualBackup.rawValue,
-                            symbol: CloudBackupSection.manualBackup.symbol,
-                            badge: settings.state.lastManualBackupDate.map { Theme.libraryDate.string(from: $0) } ?? "Nie"
-                        )
+                        GoodnotesNavigationRowLabel(title: "Manuelle Dokumentensicherung")
                     }
-                    .listRowBackground(Theme.pill)
+                    .buttonStyle(.solidPlain)
+
+                    GoodnotesCardDivider()
 
                     NavigationLink(value: CloudBackupSection.autoBackup) {
-                        row(
-                            title: CloudBackupSection.autoBackup.rawValue,
-                            symbol: CloudBackupSection.autoBackup.symbol,
-                            badge: settings.state.autoBackupEnabled ? settings.state.autoBackupProvider.rawValue : "Aus"
+                        GoodnotesNavigationRowLabel(
+                            title: "Automatisches Backup",
+                            detail: settings.state.autoBackupEnabled ? "Aktiviert" : "Deaktiviert"
                         )
                     }
-                    .listRowBackground(Theme.pill)
+                    .buttonStyle(.solidPlain)
                 }
             }
-            .listStyle(.insetGrouped)
-            .goodnotesSheet()
-            .navigationTitle("Cloud & Backup")
-            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: CloudBackupSection.self) { section in
                 switch section {
                 case .cloudStorage:
-                    CloudStorageSettingsView(settings: settings, store: store, sync: sync, onSynced: onSynced)
+                    CloudStorageSettingsView(
+                        settings: settings,
+                        store: store,
+                        sync: sync,
+                        onSynced: onSynced,
+                        onDismissSheet: { dismiss() }
+                    )
                 case .manualBackup:
-                    ManualBackupView(settings: settings, store: store)
+                    ManualBackupView(
+                        settings: settings,
+                        store: store,
+                        onDismissSheet: { dismiss() }
+                    )
                 case .autoBackup:
-                    AutoBackupSettingsView(settings: settings)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
+                    AutoBackupSettingsView(
+                        settings: settings,
+                        onDismissSheet: { dismiss() }
+                    )
                 }
             }
         }
         .presentationDetents([.large])
-    }
-
-    private func row(title: String, symbol: String, badge: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 26)
-            Text(title)
-                .font(.system(size: 15))
-                .foregroundStyle(.white)
-            Spacer()
-            Text(badge)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
-        }
-        .padding(.vertical, 3)
+        .presentationBackground(GoodnotesModalTheme.background)
     }
 }
 
@@ -119,6 +109,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     var store: LibraryStore? = nil
     var sync: LibrarySyncService? = nil
     var onSynced: () -> Void = {}
+    var onDismissSheet: (() -> Void)? = nil
 
     @State private var host = AgentSettings.load().host
     @State private var port = String(AgentSettings.load().port)
@@ -127,80 +118,49 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     @State private var statusMessage: String?
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("iCloud / Cloud-Sync verwenden", isOn: $settings.state.cloudSyncEnabled)
-                    .listRowBackground(Theme.pill)
-                Toggle("Mobile Daten für Sync verwenden", isOn: $settings.state.syncOverCellular)
-                    .disabled(!settings.state.cloudSyncEnabled)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Hält deine Ordner und .nullmini-Notizbücher automatisch zwischen deinen Geräten und deinem konfigurierten Server synchron.")
-                    .foregroundStyle(Theme.secondary)
+        GoodnotesModalContainer(
+            title: "Cloud-Synchronisierung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Hält deine Ordner und .nullmini-Notizbücher automatisch zwischen deinen Geräten und deinem konfigurierten Server synchron."
+            ) {
+                GoodnotesToggleRow(title: "iCloud / Cloud-Sync verwenden", isOn: $settings.state.cloudSyncEnabled)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(
+                    title: "Mobile Daten für Sync verwenden",
+                    isOn: $settings.state.syncOverCellular,
+                    disabled: !settings.state.cloudSyncEnabled
+                )
             }
 
-            Section("Server-Verbindung (Dell-Server / Tailscale)") {
-                HStack {
-                    Text("Host")
-                    Spacer()
-                    TextField("Host oder IP", text: $host)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                }
-                .listRowBackground(Theme.pill)
-
-                HStack {
-                    Text("Port")
-                    Spacer()
-                    TextField("8000", text: $port)
-                        .multilineTextAlignment(.trailing)
-                        .keyboardType(.numberPad)
-                }
-                .listRowBackground(Theme.pill)
-
-                HStack {
-                    Text("API-Token")
-                    Spacer()
-                    SecureField("Optional", text: $token)
-                        .multilineTextAlignment(.trailing)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                .listRowBackground(Theme.pill)
-
-                Button {
+            GoodnotesModalSection(header: "Server-Verbindung (Dell-Server / Tailscale)") {
+                GoodnotesTextFieldRow(title: "Host", placeholder: "Host oder IP", text: $host, keyboard: .URL)
+                GoodnotesCardDivider()
+                GoodnotesTextFieldRow(title: "Port", placeholder: "8000", text: $port, keyboard: .numberPad)
+                GoodnotesCardDivider()
+                GoodnotesTextFieldRow(title: "API-Token", placeholder: "Optional", text: $token, secure: true)
+                GoodnotesCardDivider()
+                GoodnotesActionRow(
+                    title: (isSyncing || sync?.isSyncing == true) ? "Synchronisiert …" : "Jetzt synchronisieren",
+                    isLoading: isSyncing || sync?.isSyncing == true,
+                    disabled: !settings.state.cloudSyncEnabled || isSyncing || sync?.isSyncing == true
+                ) {
                     saveServerAndSync()
-                } label: {
-                    HStack {
-                        if isSyncing || sync?.isSyncing == true {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                        }
-                        Text((isSyncing || sync?.isSyncing == true) ? "Synchronisiert …" : "Jetzt synchronisieren")
-                    }
                 }
-                .disabled(!settings.state.cloudSyncEnabled || isSyncing || sync?.isSyncing == true)
-                .listRowBackground(Theme.pill)
             }
 
             if let statusMessage {
-                Section("Status") {
+                GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.pill)
+                        .font(.system(size: 14))
+                        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Cloud-Speicher")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }
@@ -244,6 +204,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var store: LibraryStore? = nil
+    var onDismissSheet: (() -> Void)? = nil
 
     @State private var backingUp = false
     @State private var statusMessage: String?
@@ -254,52 +215,42 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     }
 
     var body: some View {
-        Form {
-            Section("Übersicht") {
-                LabeledContent("Notizbücher", value: "\(activeNotebooks.count)")
-                    .listRowBackground(Theme.pill)
-                LabeledContent(
-                    "Letztes Backup",
+        GoodnotesModalContainer(
+            title: "Manuelle Dokumentensicherung",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(header: "Übersicht") {
+                GoodnotesValueRow(title: "Notizbücher", value: "\(activeNotebooks.count)")
+                GoodnotesCardDivider()
+                GoodnotesValueRow(
+                    title: "Letztes Backup",
                     value: settings.state.lastManualBackupDate.map { Theme.libraryDate.string(from: $0) } ?? "Noch keines"
                 )
-                .listRowBackground(Theme.pill)
             }
 
-            Section {
-                Button {
+            GoodnotesModalSection(
+                footer: "Erstellt eine lokale Sicherung aller aktiven Notizbücher im Ordner „Documents/NullMini-Backups“."
+            ) {
+                GoodnotesActionRow(
+                    title: backingUp ? "Backup wird erstellt …" : "Jetzt sichern",
+                    isLoading: backingUp,
+                    disabled: backingUp
+                ) {
                     runManualBackup()
-                } label: {
-                    HStack(spacing: 8) {
-                        if backingUp {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.down.doc")
-                        }
-                        Text(backingUp ? "Backup wird erstellt …" : "Jetzt sichern")
-                    }
                 }
-                .disabled(backingUp)
-                .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Erstellt eine lokale Sicherung aller aktiven Notizbücher im Ordner „Documents/NullMini-Backups“.")
-                    .foregroundStyle(Theme.secondary)
             }
 
             if let statusMessage {
-                Section("Status") {
+                GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.pill)
+                        .font(.system(size: 14))
+                        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Manuelles Backup")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }
@@ -344,59 +295,65 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
 @MainActor struct AutoBackupSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Auto-Backup", isOn: $settings.state.autoBackupEnabled)
-                    .listRowBackground(Theme.pill)
-            } footer: {
-                Text("Sichert geänderte Notizbücher automatisch im ausgewählten Cloud-Speicher.")
-                    .foregroundStyle(Theme.secondary)
+        GoodnotesModalContainer(
+            title: "Automatisches Backup",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Sichert geänderte Notizbücher automatisch im ausgewählten Cloud-Speicher."
+            ) {
+                GoodnotesToggleRow(title: "Automatisches Backup", isOn: $settings.state.autoBackupEnabled)
             }
 
-            Section("Cloud-Speicher") {
-                Picker("Anbieter", selection: $settings.state.autoBackupProvider) {
-                    ForEach(CloudBackupProvider.allCases) { provider in
-                        Label(provider.rawValue, systemImage: provider.symbol).tag(provider)
+            GoodnotesModalSection(header: "Cloud-Speicher") {
+                ForEach(Array(CloudBackupProvider.allCases.enumerated()), id: \.element.id) { index, provider in
+                    if index > 0 { GoodnotesCardDivider() }
+                    GoodnotesCheckmarkRow(
+                        title: provider.rawValue,
+                        selected: settings.state.autoBackupProvider == provider,
+                        disabled: !settings.state.autoBackupEnabled
+                    ) {
+                        settings.state.autoBackupProvider = provider
                     }
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-                .disabled(!settings.state.autoBackupEnabled)
-                .listRowBackground(Theme.pill)
             }
 
-            Section("Optionen") {
-                HStack {
-                    Text("Zielordner")
-                    Spacer()
-                    TextField("NullMini Backups", text: $settings.state.autoBackupFolderName)
-                        .multilineTextAlignment(.trailing)
-                        .autocorrectionDisabled()
-                }
-                .disabled(!settings.state.autoBackupEnabled)
-                .listRowBackground(Theme.pill)
-
-                Picker("Dateiformat", selection: $settings.state.autoBackupFormat) {
+            GoodnotesModalSection(header: "Optionen") {
+                GoodnotesTextFieldRow(
+                    title: "Zielordner",
+                    placeholder: "NullMini Backups",
+                    text: $settings.state.autoBackupFolderName,
+                    disabled: !settings.state.autoBackupEnabled
+                )
+                GoodnotesCardDivider()
+                GoodnotesMenuPickerRow(
+                    title: "Dateiformat",
+                    selectionLabel: settings.state.autoBackupFormat.rawValue,
+                    disabled: !settings.state.autoBackupEnabled
+                ) {
                     ForEach(BackupFileFormat.allCases) { format in
-                        Text(format.rawValue).tag(format)
+                        Button {
+                            settings.state.autoBackupFormat = format
+                        } label: {
+                            if settings.state.autoBackupFormat == format {
+                                Label(format.rawValue, systemImage: "checkmark")
+                            } else {
+                                Text(format.rawValue)
+                            }
+                        }
                     }
                 }
-                .disabled(!settings.state.autoBackupEnabled)
-                .listRowBackground(Theme.pill)
-
-                Toggle("Nur über WLAN sichern", isOn: $settings.state.autoBackupWifiOnly)
-                    .disabled(!settings.state.autoBackupEnabled)
-                    .listRowBackground(Theme.pill)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Auto-Backup")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(
+                    title: "Nur über WLAN sichern",
+                    isOn: $settings.state.autoBackupWifiOnly,
+                    disabled: !settings.state.autoBackupEnabled
+                )
             }
         }
     }
@@ -428,101 +385,77 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Kalender-Integrationen") {
+            GoodnotesModalContainer(title: "Integrations", showBack: false, onDone: { dismiss() }) {
+                GoodnotesGroupedCard {
                     NavigationLink(value: IntegrationServiceKind.googleCalendar) {
-                        integrationRow(
+                        GoodnotesNavigationRowLabel(
                             title: IntegrationServiceKind.googleCalendar.rawValue,
-                            symbol: IntegrationServiceKind.googleCalendar.symbol,
-                            connected: settings.state.googleCalendarConnected
+                            detail: settings.state.googleCalendarConnected ? "Verbunden" : "Need Connect",
+                            detailColor: settings.state.googleCalendarConnected
+                                ? GoodnotesModalTheme.toggleGreen
+                                : GoodnotesModalTheme.secondaryText
                         )
                     }
-                    .listRowBackground(Theme.pill)
+                    .buttonStyle(.solidPlain)
+
+                    GoodnotesCardDivider()
 
                     NavigationLink(value: IntegrationServiceKind.outlookPersonal) {
-                        integrationRow(
+                        GoodnotesNavigationRowLabel(
                             title: IntegrationServiceKind.outlookPersonal.rawValue,
-                            symbol: IntegrationServiceKind.outlookPersonal.symbol,
-                            connected: settings.state.outlookConnected
+                            detail: settings.state.outlookConnected ? "Verbunden" : "Need Connect",
+                            detailColor: settings.state.outlookConnected
+                                ? GoodnotesModalTheme.toggleGreen
+                                : GoodnotesModalTheme.secondaryText
                         )
                     }
-                    .listRowBackground(Theme.pill)
+                    .buttonStyle(.solidPlain)
                 }
             }
-            .listStyle(.insetGrouped)
-            .goodnotesSheet()
-            .navigationTitle("Integrations")
-            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: IntegrationServiceKind.self) { service in
                 switch service {
                 case .googleCalendar:
-                    GoogleCalendarIntegrationView(settings: settings)
+                    GoogleCalendarIntegrationView(settings: settings, onDismissSheet: { dismiss() })
                 case .outlookPersonal:
-                    OutlookIntegrationView(settings: settings)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Fertig") { dismiss() }
+                    OutlookIntegrationView(settings: settings, onDismissSheet: { dismiss() })
                 }
             }
         }
         .presentationDetents([.large])
-    }
-
-    private func integrationRow(title: String, symbol: String, connected: Bool) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 26)
-            Text(title)
-                .font(.system(size: 15))
-                .foregroundStyle(.white)
-            Spacer()
-            Text(connected ? "Verbunden" : "Nicht verbunden")
-                .font(.system(size: 13))
-                .foregroundStyle(connected ? Color(hex: "#6FC35D") : Theme.secondary)
-        }
-        .padding(.vertical, 3)
+        .presentationBackground(GoodnotesModalTheme.background)
     }
 }
 
 @MainActor struct GoogleCalendarIntegrationView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Google Calendar verbinden", isOn: $settings.state.googleCalendarConnected)
-                    .listRowBackground(Theme.pill)
+        GoodnotesModalContainer(
+            title: "Google Calendar",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Verknüpfe Besprechungen und Unterrichtstermine aus Google Calendar direkt mit deinen Besprechungsnotizen."
+            ) {
+                GoodnotesToggleRow(title: "Google Calendar verbinden", isOn: $settings.state.googleCalendarConnected)
                 if settings.state.googleCalendarConnected {
-                    HStack {
-                        Text("Konto")
-                        Spacer()
-                        TextField("name@gmail.com", text: $settings.state.googleCalendarAccount)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.emailAddress)
-                    }
-                    .listRowBackground(Theme.pill)
-
-                    Toggle("Termine mit Notizbüchern verknüpfen", isOn: $settings.state.googleCalendarSyncEvents)
-                        .listRowBackground(Theme.pill)
+                    GoodnotesCardDivider()
+                    GoodnotesTextFieldRow(
+                        title: "Konto",
+                        placeholder: "name@gmail.com",
+                        text: $settings.state.googleCalendarAccount,
+                        keyboard: .emailAddress
+                    )
+                    GoodnotesCardDivider()
+                    GoodnotesToggleRow(
+                        title: "Termine mit Notizbüchern verknüpfen",
+                        isOn: $settings.state.googleCalendarSyncEvents
+                    )
                 }
-            } footer: {
-                Text("Verknüpfe Besprechungen und Unterrichtstermine aus Google Calendar direkt mit deinen Besprechungsnotizen.")
-                    .foregroundStyle(Theme.secondary)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Google Calendar")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }
@@ -531,38 +464,33 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
 @MainActor struct OutlookIntegrationView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    var onDismissSheet: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Outlook (Personal) verbinden", isOn: $settings.state.outlookConnected)
-                    .listRowBackground(Theme.pill)
+        GoodnotesModalContainer(
+            title: "Outlook (Personal)",
+            showBack: true,
+            onBack: { dismiss() },
+            onDone: { (onDismissSheet ?? { dismiss() })() }
+        ) {
+            GoodnotesModalSection(
+                footer: "Synchronisiere Termine aus deinem persönlichen Outlook-Kalender für schnelle Meeting- und Tagesnotizen."
+            ) {
+                GoodnotesToggleRow(title: "Outlook (Personal) verbinden", isOn: $settings.state.outlookConnected)
                 if settings.state.outlookConnected {
-                    HStack {
-                        Text("Konto")
-                        Spacer()
-                        TextField("name@outlook.com", text: $settings.state.outlookAccount)
-                            .multilineTextAlignment(.trailing)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.emailAddress)
-                    }
-                    .listRowBackground(Theme.pill)
-
-                    Toggle("Termine mit Notizbüchern verknüpfen", isOn: $settings.state.outlookSyncEvents)
-                        .listRowBackground(Theme.pill)
+                    GoodnotesCardDivider()
+                    GoodnotesTextFieldRow(
+                        title: "Konto",
+                        placeholder: "name@outlook.com",
+                        text: $settings.state.outlookAccount,
+                        keyboard: .emailAddress
+                    )
+                    GoodnotesCardDivider()
+                    GoodnotesToggleRow(
+                        title: "Termine mit Notizbüchern verknüpfen",
+                        isOn: $settings.state.outlookSyncEvents
+                    )
                 }
-            } footer: {
-                Text("Synchronisiere Termine aus deinem persönlichen Outlook-Kalender für schnelle Meeting- und Tagesnotizen.")
-                    .foregroundStyle(Theme.secondary)
-            }
-        }
-        .goodnotesSheet()
-        .navigationTitle("Outlook (Personal)")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Fertig") { dismiss() }
             }
         }
     }

@@ -103,73 +103,96 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
     let onNavigateTrash: () -> Void
     let onSelectSheet: (LibraryProfileSheet) -> Void
 
+    private let surfaceColor = Color(hex: "#1C1C1E")
+    private let cardColor = Color(hex: "#2A2A2D")
+    private let dividerColor = Color(hex: "#3A3A3D")
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
+            // Card 1: Profile header
             HStack(spacing: 12) {
-                Image(systemName: "person.fill")
-                    .font(.system(size: 17))
+                Text("NM")
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
-                    .background(Color(hex: "#9A5235"), in: Circle())
-                VStack(alignment: .leading, spacing: 2) {
+                    .background(Color(hex: "#30B666"), in: Circle())
+                VStack(alignment: .leading, spacing: 4) {
                     Text("NullMini")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text("Lokales Konto")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                    Text("Lokal")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color(hex: "#1C1C1E"))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.white, in: Capsule())
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.vertical, 14)
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
 
-            divider
+            // Card 2: Settings, Templates, Cloud & Backup, Integrations, Trash
+            VStack(spacing: 0) {
+                menuRow("Einstellungen", symbol: "slider.horizontal.3") { onSelectSheet(.settings) }
+                cardDivider
+                menuRow("Notizbuch-Vorlagen verwalten", symbol: "doc") { onSelectSheet(.templates) }
+                cardDivider
+                menuRow("Cloud & Backup", symbol: "cloud") { onSelectSheet(.cloudBackup) }
+                cardDivider
+                menuRow("Integrations", symbol: "point.3.connected.trianglepath.dotted") { onSelectSheet(.integrations) }
+                cardDivider
+                menuRow("Papierkorb", symbol: "trash", action: onNavigateTrash)
+            }
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
 
-            menuRow("Dokumente", symbol: "folder", action: onNavigateDocuments)
-            menuRow("Papierkorb", symbol: "trash", action: onNavigateTrash)
-
-            divider
-
-            menuRow("Einstellungen", symbol: "gearshape") { onSelectSheet(.settings) }
-            menuRow("Notizbuch-Vorlagen verwalten", symbol: "doc.on.doc") { onSelectSheet(.templates) }
-            menuRow("Cloud & Backup", symbol: "icloud") { onSelectSheet(.cloudBackup) }
-            menuRow("Integrations", symbol: "puzzlepiece.extension") { onSelectSheet(.integrations) }
-
-            divider
-
-            menuRow("Über", symbol: "info.circle") { onSelectSheet(.about) }
+            // Card 3: Dokumente, Über
+            VStack(spacing: 0) {
+                menuRow("Dokumente", symbol: "folder", action: onNavigateDocuments)
+                cardDivider
+                menuRow("Über", symbol: "info.circle", trailingExternal: true) { onSelectSheet(.about) }
+            }
+            .background(cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         }
-        .padding(.vertical, 6)
-        .frame(width: 280)
+        .padding(12)
+        .frame(width: 360)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
-        .background(Theme.popover)
+        .background(surfaceColor, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .presentationBackground(surfaceColor)
     }
 
-    private var divider: some View {
+    private var cardDivider: some View {
         Rectangle()
-            .fill(.white.opacity(0.1))
+            .fill(dividerColor)
             .frame(height: 0.5)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 4)
+            .padding(.leading, 18)
     }
 
-    private func menuRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+    private func menuRow(_ title: String, symbol: String, trailingExternal: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 22)
+                    .font(.system(size: 19, weight: .light))
+                    .foregroundStyle(.white)
+                    .frame(width: 24, alignment: .center)
                 Text(title)
-                    .font(.system(size: 14))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                if trailingExternal {
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(Color(hex: "#9A9AA0"))
+                }
             }
             .padding(.horizontal, 16)
-            .frame(height: 38)
+            .frame(height: 52)
             .contentShape(Rectangle())
         }
         .accessibilityLabel(title)
