@@ -163,7 +163,8 @@ struct ExportPopover: View {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: PopoverPalette.width, idealHeight: 572, maxHeight: 590)
+        .frame(width: PopoverPalette.width)
+        .frame(idealHeight: 572, maxHeight: 590)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
         .presentationBackground(PopoverPalette.surface)
