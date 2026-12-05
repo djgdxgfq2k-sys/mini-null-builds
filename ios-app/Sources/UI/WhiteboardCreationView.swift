@@ -38,57 +38,145 @@ struct WhiteboardCreationView: View {
     @AppStorage("nullmini.language") private var language = "Auto Detect"
     private let patterns = [("dotted", "Gepunktetes Raster"), ("grid", "Kariert"), ("lined", "Liniert"), ("blank", "Leer")]
     private var patternName: String { patterns.first { $0.0 == paper }?.1 ?? "Leer" }
+    private let sheetSurface = Color(hex: "#1C1C1E")
+    private let cardSurface = Color(hex: "#2A2A2D")
+    private let cardDividerColor = Color(hex: "#38383B")
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }
-                    .accessibilityLabel(CreationAccessibility.cancelLabel)
-                Spacer(); Text("Neues Whiteboard").font(.system(size: 17, weight: .semibold)); Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color(hex: "#2C2C2E"), in: Circle())
+                        .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
+                }
+                .accessibilityLabel(CreationAccessibility.cancelLabel)
+                Spacer()
+                Text("Neues Whiteboard")
+                    .font(.system(size: 17, weight: .semibold))
+                Spacer()
                 Button {
-                    create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Whiteboard" : title, paper, color, template); dismiss()
-                } label: { Image(systemName: "checkmark").font(.system(size: 27, weight: .light)).frame(width: 44, height: 44).background(Color(referenceHex: "#7CAFE7"), in: Circle()) }
-                    .accessibilityLabel(CreationAccessibility.createWhiteboardLabel)
-            }.padding(10)
+                    create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Whiteboard" : title, paper, color, template)
+                    dismiss()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color(hex: "#6BB8F7"), in: Circle())
+                }
+                .accessibilityLabel(CreationAccessibility.createWhiteboardLabel)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 14) {
-                    Text("HINTERGRUND").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                    Text("HINTERGRUND")
+                        .font(.system(size: 11, weight: .medium))
+                        .tracking(0.3)
+                        .foregroundStyle(Theme.secondary)
                     Group {
                         if let image = template?.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit() }
                         else { WhiteboardBackgroundPreview(paper: paper, color: color) }
-                    }.frame(width: 204, height: 152).clipShape(RoundedRectangle(cornerRadius: 14))
-                    Text(template?.name ?? patternName).font(.system(size: 12)).lineLimit(1)
+                    }
+                    .frame(width: 204, height: 152)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(.white.opacity(0.08), lineWidth: 0.75)
+                    }
+                    Text(template?.name ?? patternName).font(.system(size: 13, weight: .medium)).lineLimit(1)
                     if template != nil { Text("Vorlage als festes Hintergrundbild").font(.system(size: 10)).foregroundStyle(Theme.secondary) }
                 }.frame(width: 244)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(spacing: 0) {
-                        HStack(spacing: 16) { Text("Name"); TextField("Unbenanntes Whiteboard", text: $title).accessibilityLabel("Name") }.frame(height: 44).padding(.horizontal, 16)
-                        Divider().padding(.leading, 16)
+                        HStack(spacing: 16) {
+                            Text("Name")
+                            TextField("Unbenanntes Whiteboard", text: $title)
+                                .accessibilityLabel("Name")
+                        }
+                        .frame(height: 44)
+                        .padding(.horizontal, 16)
+                        cardDivider
                         Menu {
                             ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in
                                 Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice }
                             }
                         } label: {
-                            HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle())
+                            HStack(spacing: 6) {
+                                Text("Sprache")
+                                Spacer()
+                                Text(CreationAccessibility.localizedLanguageLabel(for: language))
+                                    .foregroundStyle(Theme.secondary)
+                                chevron
+                            }
+                            .frame(height: 44)
+                            .padding(.horizontal, 16)
+                            .contentShape(Rectangle())
                         }
-                    }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
+                    }
+                    .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(.white.opacity(0.06), lineWidth: 0.5)
+                    }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("HINTERGRUND").font(.system(size: 12)).foregroundStyle(Theme.secondary).padding(.leading, 16)
+                        Text("HINTERGRUND")
+                            .font(.system(size: 11, weight: .medium))
+                            .tracking(0.3)
+                            .foregroundStyle(Theme.secondary)
+                            .padding(.leading, 16)
                         VStack(spacing: 0) {
                             Menu {
                                 ForEach(patterns, id: \.0) { value, label in Button(label) { withAnimation(.easeInOut(duration: 0.15)) { paper = value; template = nil } } }
-                            } label: { HStack { Text("Muster"); Spacer(); Text(patternName).foregroundStyle(Theme.secondary); Image(systemName: "chevron.up.chevron.down").font(.system(size: 13)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
-                            Divider().padding(.leading, 16)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text("Muster")
+                                    Spacer()
+                                    Text(patternName).foregroundStyle(Theme.secondary)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(Theme.secondary)
+                                }
+                                .frame(height: 44)
+                                .padding(.horizontal, 16)
+                                .contentShape(Rectangle())
+                            }
+                            cardDivider
                             Menu {
                                 Button("Weiß") { withAnimation(.easeInOut(duration: 0.15)) { color = "#FFFFFF" } }
                                 Button("Dunkel") { withAnimation(.easeInOut(duration: 0.15)) { color = "#1B1C1C" } }
                             } label: {
-                                HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: color)).frame(width: 22, height: 22); Text(PaperColorNaming.localizedName(for: color)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle())
+                                HStack(spacing: 8) {
+                                    Text("Farbe")
+                                    Spacer()
+                                    Circle()
+                                        .fill(Color(hex: color))
+                                        .frame(width: 20, height: 20)
+                                        .overlay {
+                                            Circle().stroke(.white.opacity(0.18), lineWidth: 0.75)
+                                        }
+                                    Text(PaperColorNaming.localizedName(for: color)).foregroundStyle(Theme.secondary)
+                                    chevron
+                                }
+                                .frame(height: 44)
+                                .padding(.horizontal, 16)
+                                .contentShape(Rectangle())
                             }
-                        }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
+                        }
+                        .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(.white.opacity(0.06), lineWidth: 0.5)
+                        }
                     }
                 }.font(.system(size: 15)).frame(width: 340)
-            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 36).padding(.bottom, 36)
-            Divider().overlay(Theme.border)
+            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 32).padding(.bottom, 34)
+            Rectangle().fill(Color(hex: "#323235")).frame(height: 0.75)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     Text("Lege mit einer Vorlage los").font(.system(size: 20, weight: .semibold))
@@ -101,7 +189,17 @@ struct WhiteboardCreationView: View {
                                         let isSelected = template?.id == entry.id
                                         Button { withAnimation(.easeInOut(duration: 0.15)) { template = entry } } label: {
                                             VStack(spacing: 14) {
-                                                if let image = entry.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit().frame(width: 206, height: 154.5).clipShape(RoundedRectangle(cornerRadius: 15)).overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(isSelected ? Theme.accent : .clear, lineWidth: 3) } }
+                                                if let image = entry.image(dark: color == "#1B1C1C") {
+                                                    Image(uiImage: image)
+                                                        .resizable()
+                                                        .scaledToFit()
+                                                        .frame(width: 206, height: 154.5)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                                        .overlay {
+                                                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                                                .strokeBorder(isSelected ? Color(hex: "#6BB8F7") : .white.opacity(0.08), lineWidth: isSelected ? 2.5 : 0.75)
+                                                        }
+                                                }
                                                 Text(entry.name).font(.system(size: 12))
                                             }.frame(width: 206)
                                         }
@@ -115,9 +213,19 @@ struct WhiteboardCreationView: View {
                     }
                 }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 30)
             }.scrollIndicators(.hidden)
-        }.foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCornerRadius(34).preferredColorScheme(.dark).modifier(ReferenceFormSizing()).buttonStyle(.solidPlain)
+        }.foregroundStyle(.white).background(sheetSurface).presentationBackground(sheetSurface).presentationCornerRadius(34).preferredColorScheme(.dark).modifier(ReferenceFormSizing()).buttonStyle(.solidPlain)
     }
-    private var chevron: some View { Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }
+    private var cardDivider: some View {
+        Rectangle()
+            .fill(cardDividerColor)
+            .frame(height: 0.5)
+            .padding(.leading, 16)
+    }
+    private var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.secondary)
+    }
 }
 
 private struct WhiteboardBackgroundPreview: View {

@@ -36,13 +36,26 @@ struct LibraryFilterMenu: View {
         VStack(spacing: 0) {
             ForEach(["Alle", "Dokumente", "Ordner"], id: \.self) { value in
                 Button { select(value) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).frame(width: 10).opacity(value == selected ? 1 : 0)
-                        Text(value); Spacer(minLength: 0)
-                    }.padding(.horizontal, 16).frame(height: 34).contentShape(Rectangle())
-                }.accessibilityAddTraits(value == selected ? .isSelected : [])
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 14, alignment: .center)
+                            .opacity(value == selected ? 1 : 0)
+                        Text(value)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 38)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(value == selected ? .isSelected : [])
             }
-        }.padding(.vertical, 8).libraryMenuSurface()
+        }
+        .padding(.vertical, 8)
+        .libraryMenuSurface()
     }
 }
 
@@ -55,34 +68,92 @@ struct LibraryLayoutMenu: View {
     let setSort: (LibrarySort) -> Void
     var body: some View {
         VStack(spacing: 0) {
-            row("Objekte auswählen", symbol: "checkmark.circle", action: selectObjects)
+            row("Objekte auswählen", symbol: "checkmark.circle", symbolSize: 19, action: selectObjects)
             separator
-            row("Raster", symbol: "square.grid.2x2", selected: !listLayout) { setLayout(false) }
-            row("Liste", symbol: "list.bullet", selected: listLayout) { setLayout(true) }
+            row("Raster", symbol: "square.grid.2x2", symbolSize: 16, selected: !listLayout) { setLayout(false) }
+            row("Liste", symbol: "list.bullet", symbolSize: 16, selected: listLayout) { setLayout(true) }
             separator
             ForEach(LibrarySort.allCases, id: \.self) { criterion in
-                row(criterion.rawValue, symbol: sort == criterion ? (ascending ? "chevron.up" : "chevron.down") : nil, selected: sort == criterion) { setSort(criterion) }
+                row(
+                    criterion.rawValue,
+                    symbol: sort == criterion ? (ascending ? "chevron.up" : "chevron.down") : nil,
+                    symbolSize: 13,
+                    symbolWeight: .medium,
+                    selected: sort == criterion
+                ) { setSort(criterion) }
             }
-        }.padding(.vertical, 8).libraryMenuSurface()
+        }
+        .padding(.vertical, 8)
+        .libraryMenuSurface()
     }
-    private var separator: some View { Rectangle().fill(.white.opacity(0.1)).frame(height: 0.5).padding(.horizontal, 20).frame(height: 17) }
-    private func row(_ title: String, symbol: String?, selected: Bool = false, action: @escaping () -> Void) -> some View {
+    private var separator: some View {
+        Rectangle()
+            .fill(Color(hex: "#323235"))
+            .frame(height: 0.75)
+            .padding(.horizontal, 16)
+            .frame(height: 15)
+    }
+    private func row(
+        _ title: String,
+        symbol: String?,
+        symbolSize: CGFloat = 16,
+        symbolWeight: Font.Weight = .light,
+        selected: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 0) {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .medium)).frame(width: 10).opacity(selected ? 1 : 0).padding(.trailing, 7)
-                Group { if let symbol { Image(systemName: symbol).font(.system(size: title == "Objekte auswählen" ? 18 : (symbol.hasPrefix("chevron") ? 12 : 15))) } else { Color.clear } }.frame(width: 18, height: 20).padding(.trailing, 11)
-                Text(title); Spacer(minLength: 0)
-            }.padding(.leading, 15).padding(.trailing, 16).frame(height: 34).contentShape(Rectangle())
-        }.accessibilityAddTraits(selected ? .isSelected : [])
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 14, alignment: .center)
+                    .opacity(selected ? 1 : 0)
+                    .padding(.trailing, 8)
+                Group {
+                    if let symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: symbolSize, weight: symbolWeight))
+                            .foregroundStyle(.white)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: 20, height: 20, alignment: .center)
+                .padding(.trailing, 10)
+                Text(title)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 16)
+            .frame(height: 38)
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 private extension View {
     func libraryMenuSurface() -> some View {
-        self.font(.system(size: 13)).foregroundStyle(.white).buttonStyle(.solidPlain).frame(width: 224)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
-            .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.14), lineWidth: 0.5) }
-            .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
+        self.font(.system(size: 15, weight: .regular))
+            .foregroundStyle(.white)
+            .buttonStyle(.solidPlain)
+            .frame(width: 232)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color(hex: "#1C1C1E").opacity(0.76))
+                }
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(.white.opacity(0.12), lineWidth: 0.75)
+            }
+            .shadow(color: .black.opacity(0.32), radius: 20, y: 10)
     }
 }
 

@@ -23,15 +23,21 @@ import SwiftUI
         default: return CGSize(width: 320, height: 200)
         }
     }
+    private let popoverSurface = Color(hex: "#1C1C1E")
+    private let cardSurface = Color(hex: "#2A2A2D")
+    private let dividerColor = Color(hex: "#3A3A3D")
+    private let toggleTint = Color(hex: "#30D158")
+    private let activeBlue = Color(hex: "#3DA6FF")
+
     var body: some View {
         ZStack(alignment: .top) {
             ScrollView { panelContent.padding(.top, 64) }
                 .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
             Text(title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
-                .background(LinearGradient(stops: [.init(color: Theme.popover, location: 0), .init(color: Theme.popover, location: 0.7), .init(color: Theme.popover.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
+                .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
         }.frame(width: bodySize.width, height: bodySize.height)
-            .foregroundStyle(.white).background(Theme.popover).tint(Theme.accent).buttonStyle(.solidPlain)
-            .presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)
+            .foregroundStyle(.white).background(popoverSurface).tint(activeBlue).buttonStyle(.solidPlain)
+            .presentationBackground(popoverSurface).presentationCompactAdaptation(.popover)
             .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings) }
     }
     private var isTape: Bool { tool == .marker && settings.tape }
@@ -68,7 +74,7 @@ import SwiftUI
                     .goodnotesPopover(isPresented: $writingAids) { WritingAidsView(settings: $settings) }
                 rowDivider
                 Button { openMath?() } label: { settingsRow("Mathe-Assistenz", chevron: true) }
-            }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.horizontal, 16)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
             sectionTitle("Schnellzugriffsstile").padding(.top, 18).padding(.bottom, 12)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 18) {
@@ -77,12 +83,12 @@ import SwiftUI
                             VStack(spacing: 1) { StrokeSample(color: Color(hex: style.color), lineWidth: 1.5, pattern: style.pattern ?? .solid).frame(width: 24, height: 22); Text(String(format: "%.1f", style.width / 2.83464567)).font(.system(size: 7)).foregroundStyle(Theme.secondary) }.frame(width: 30, height: 36)
                         }
                     }
-                    Button { quickStyles.add(settings) } label: { Image(systemName: "plus.circle.dashed").font(.system(size: 32, weight: .ultraLight)).foregroundStyle(Theme.secondary).frame(width: 36, height: 36) }.accessibilityLabel("Aktuellen Stil speichern")
+                    Button { quickStyles.add(settings) } label: { Image(systemName: "plus.circle.dashed").font(.system(size: 30, weight: .light)).foregroundStyle(.white.opacity(0.8)).frame(width: 36, height: 36) }.accessibilityLabel("Aktuellen Stil speichern")
                 }.padding(.horizontal, 27)
             }.frame(height: 42)
             Button { managingStyles = true } label: {
-                HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52)
-            }.background(Theme.pill, in: Capsule()).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
+                HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
         }
     }
     private var eraserPanel: some View {
@@ -106,23 +112,23 @@ import SwiftUI
                 toggle("Gerade Linie zeichnen", value: $settings.straightHighlighter)
                 rowDivider
                 pencilConnection
-            }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.horizontal, 16)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
         }
     }
     private var shapePanel: some View {
         VStack(spacing: 0) {
             sectionTitle("Einstellungen").padding(.top, 21).padding(.bottom, 10)
-            toggle("Halten und Ausrichten erfordern", value: $settings.holdForShapes).background(Theme.pill, in: Capsule()).padding(.horizontal, 16)
+            toggle("Halten und Ausrichten erfordern", value: $settings.holdForShapes).background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
             sectionTitle("Erweiterte Optionen").padding(.top, 22).padding(.bottom, 10)
-            VStack(spacing: 0) { toggle("An anderen Formen ausrichten", value: $settings.roundedShapes); rowDivider; toggle("Farbig ausfüllen", value: $settings.fillShapes) }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.horizontal, 16)
-            pencilConnection.background(Theme.pill, in: Capsule()).padding(.horizontal, 16).padding(.top, 20)
+            VStack(spacing: 0) { toggle("An anderen Formen ausrichten", value: $settings.roundedShapes); rowDivider; toggle("Farbig ausfüllen", value: $settings.fillShapes) }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.top, 20)
         }
     }
     private var pencilPanel: some View {
-        VStack(spacing: 20) {
-            penDetail.padding(.horizontal, 16)
-            pencilConnection.background(Theme.pill, in: Capsule()).padding(.horizontal, 16)
-        }.padding(.top, 17)
+        VStack(spacing: 16) {
+            penDetailContent.padding(.horizontal, 16)
+            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+        }.padding(.top, 12).padding(.bottom, 18)
     }
     private var lassoPanel: some View {
         VStack(spacing: 0) {
@@ -141,7 +147,7 @@ import SwiftUI
                 toggle("Gleichungen", value: $settings.selectEquations); rowDivider
                 toggle(EditorChromeLabels.tape, value: $settings.selectTape); rowDivider
                 toggle("Notizzettel", value: $settings.selectNotes)
-            }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.horizontal, 16).padding(.bottom, 11)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.bottom, 11)
         }
     }
     private var laserPanel: some View {
@@ -166,47 +172,111 @@ import SwiftUI
             VStack(spacing: 10) {
                 ZStack {
                     if selected && asset.contains("lasso_mode"), let selectedAsset {
-                        OriginalIcon(name: selectedAsset, catalog: catalog, size: size).foregroundStyle(Color(referenceHex: "#00666A"))
+                        OriginalIcon(name: selectedAsset, catalog: catalog, size: size).foregroundStyle(activeBlue)
                         OriginalIcon(name: asset, catalog: catalog, size: size).foregroundStyle(.white)
                     } else {
-                        OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(Color(referenceHex: "#CFD8E4"))
+                        OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(.white)
                     }
                 }.frame(height: 36).offset(y: asset.contains("lasso_mode") ? 4.5 : (asset.contains("eraser") ? 5 : 0))
-                Text(title).font(.system(size: 10.5)).lineLimit(1).minimumScaleFactor(0.8)
-            }.frame(maxWidth: .infinity).frame(height: height).background(selected ? Theme.pill : .clear, in: RoundedRectangle(cornerRadius: 23))
+                Text(title).font(.system(size: 11, weight: selected ? .medium : .regular)).foregroundStyle(selected ? .white : Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: 18))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 18).strokeBorder(activeBlue, lineWidth: 1.5)
+                }
+            }
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var stabilization: some View {
         let value = Binding(get: { tool == .marker ? settings.highlighterStabilization : settings.stabilization }, set: { if tool == .marker { settings.highlighterStabilization = $0 } else { settings.stabilization = $0 } })
         return VStack(spacing: 2) {
-            HStack { Text("STRICH-STABILISIERUNG"); Spacer(); Text("\(Int(value.wrappedValue * 100))%") }.font(.system(size: 10.5)).frame(height: 13)
-            ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "display-p3:#5394DB"), maximumColor: UIColor(hex: "display-p3:#444748")).frame(height: 30)
-        }.padding(.horizontal, 16).frame(height: 62).background(Theme.pill, in: Capsule())
+            HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11, weight: .medium)).frame(height: 14)
+            ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(hex: "#3A3A3D")).frame(height: 30)
+        }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
     }
     private var pencilConnection: some View {
         Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { settingsRow(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden") }
     }
-    private var penDetail: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("Stift-Einstellungen").font(.system(size: 17, weight: .semibold))
-            if tool == .pen && settings.penStyle == .ballpoint { Text("Der Kugelschreiber schreibt mit gleichbleibender Strichstärke.").font(.system(size: 13)).foregroundStyle(Theme.secondary) }
-            // Only settings that change the current pen are shown; nothing sits there greyed out.
-            if !(tool == .pen && settings.penStyle == .ballpoint) { Text("Druckempfindlichkeit"); Slider(value: $settings.pressure) }
-            if tool != .pencil && settings.penStyle != .ballpoint { Text("Schärfe der Spitze"); Slider(value: $settings.sharpness) }
-            if tool != .pencil && settings.penStyle == .fountain { Text("Rundung der Spitze"); Slider(value: $settings.tipRoundness) }
-            if tool != .pencil && settings.penStyle != .ballpoint {
-                Toggle("Stärke nach Geschwindigkeit einstellen", isOn: $settings.reactToSpeed)
-                Toggle("Auf Stiftdrehung reagieren", isOn: $settings.barrelRoll)
+    private var penDetailContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if tool == .pen && settings.penStyle == .ballpoint {
+                Text("Der Kugelschreiber schreibt mit gleichbleibender Strichstärke.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.secondary)
+                    .padding(.horizontal, 4)
             }
-            Toggle("Zeichnen und halten", isOn: $settings.drawAndHold)
-            Toggle("Finger und passive Stifte", isOn: $settings.finger)
-            Picker("Drucksensor", selection: $settings.pressureMode) { ForEach(StylusPressureMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) } }
-            Toggle("Einfache Apple-Stifte (Notfall)", isOn: $settings.appleInk)
-            Text("Nur einschalten, falls der Stift nicht schreibt. Dann fehlen Stiftarten, Druck und Glättung.").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-        }.padding(20).frame(width: 320).background(Theme.popover).presentationBackground(Theme.popover)
+            // Only settings that change the current pen are shown; nothing sits there greyed out.
+            if !(tool == .pen && settings.penStyle == .ballpoint) {
+                VStack(spacing: 0) {
+                    sliderRow("Druckempfindlichkeit", value: $settings.pressure)
+                    if tool != .pencil && settings.penStyle != .ballpoint {
+                        rowDivider
+                        sliderRow("Schärfe der Spitze", value: $settings.sharpness)
+                    }
+                    if tool != .pencil && settings.penStyle == .fountain {
+                        rowDivider
+                        sliderRow("Rundung der Spitze", value: $settings.tipRoundness)
+                    }
+                }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+            }
+            VStack(spacing: 0) {
+                if tool != .pencil && settings.penStyle != .ballpoint {
+                    toggle("Stärke nach Geschwindigkeit einstellen", value: $settings.reactToSpeed)
+                    rowDivider
+                    toggle("Auf Stiftdrehung reagieren", value: $settings.barrelRoll)
+                    rowDivider
+                }
+                toggle("Zeichnen und halten", value: $settings.drawAndHold)
+                rowDivider
+                toggle("Finger und passive Stifte", value: $settings.finger)
+                rowDivider
+                HStack {
+                    Text("Drucksensor").font(.system(size: 15))
+                    Spacer()
+                    Picker("Drucksensor", selection: $settings.pressureMode) {
+                        ForEach(StylusPressureMode.allCases, id: \.self) { mode in Text(mode.rawValue).tag(mode) }
+                    }
+                    .labelsHidden()
+                    .tint(activeBlue)
+                }.padding(.horizontal, 16).frame(height: 52)
+                rowDivider
+                toggle("Einfache Apple-Stifte (Notfall)", value: $settings.appleInk)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+            Text("Nur einschalten, falls der Stift nicht schreibt. Dann fehlen Stiftarten, Druck und Glättung.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 8)
+        }
+    }
+    private var penDetail: some View {
+        VStack(spacing: 0) {
+            Text("Stift-Einstellungen").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 56)
+            ScrollView {
+                penDetailContent.padding(.horizontal, 16).padding(.bottom, 18)
+            }
+        }
+        .frame(width: 340, height: 520)
+        .foregroundStyle(.white)
+        .background(popoverSurface)
+        .tint(activeBlue)
+        .presentationBackground(popoverSurface)
+        .presentationCompactAdaptation(.popover)
+    }
+    private func sliderRow(_ title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.system(size: 14))
+                Spacer()
+                Text("\(Int(value.wrappedValue * 100))%").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+            }
+            Slider(value: value).tint(activeBlue)
+        }.padding(.horizontal, 16).padding(.vertical, 10)
     }
     private func sectionTitle(_ title: String) -> some View { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).frame(height: 18).padding(.horizontal, 31) }
-    private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Theme.secondary) } }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52) }
-    private var rowDivider: some View { Color.clear.frame(height: 0).overlay { Rectangle().fill(Color(referenceHex: "#414343")).frame(height: 0.5).padding(.horizontal, 16) } }
-    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).font(.system(size: 15)).tint(Color(referenceHex: "#51B27C")).padding(.horizontal, 16).frame(height: 52) }
+    private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) } }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
+    private var rowDivider: some View { Color.clear.frame(height: 0.5).overlay { Rectangle().fill(dividerColor).frame(height: 0.5).padding(.horizontal, 16) } }
+    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).font(.system(size: 15)).tint(toggleTint).padding(.horizontal, 16).frame(height: 52) }
 }

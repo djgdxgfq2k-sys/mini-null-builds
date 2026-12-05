@@ -285,10 +285,10 @@ struct FolderCreationView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 HStack {
-                    roundButton("xmark", color: Color(hex: "#181818"), label: CreationAccessibility.cancelLabel) { close() }
+                    roundButton("xmark", color: Color(hex: "#2C2C2E"), strokeOpacity: 0.10, weight: .light, size: 20, label: CreationAccessibility.cancelLabel) { close() }
                     Spacer(); Text("Neuer Ordner").font(.system(size: 17, weight: .semibold)); Spacer()
-                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
-                }.padding(.horizontal, 10).padding(.top, 4).offset(y: -6)
+                    roundButton("checkmark", color: Color(hex: "#6BB8F7"), strokeOpacity: 0, weight: .regular, size: 21, label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
+                }.padding(.horizontal, 14).padding(.top, 10)
                 Spacer(minLength: 20)
                 FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: -3.5).padding(.bottom, 42)
                 TextField("Unbenannt", text: $title).font(.system(size: 24)).multilineTextAlignment(.center)
@@ -313,9 +313,20 @@ struct FolderCreationView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)
     }
-    private func roundButton(_ symbol: String, color: Color, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(color, in: Circle()).overlay { Circle().stroke(.white.opacity(0.08), lineWidth: 0.75) } }
-            .accessibilityLabel(label)
+    private func roundButton(_ symbol: String, color: Color, strokeOpacity: Double = 0.10, weight: Font.Weight = .light, size: CGFloat = 20, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: weight))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(color, in: Circle())
+                .overlay {
+                    if strokeOpacity > 0 {
+                        Circle().stroke(.white.opacity(strokeOpacity), lineWidth: 0.75)
+                    }
+                }
+        }
+        .accessibilityLabel(label)
     }
 }
 
@@ -343,12 +354,28 @@ struct NotebookCreationView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 25, weight: .light)).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }
-                    .accessibilityLabel(CreationAccessibility.cancelLabel)
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .light))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color(hex: "#2C2C2E"), in: Circle())
+                        .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
+                }
+                .accessibilityLabel(CreationAccessibility.cancelLabel)
                 Spacer(); Text("Neues Notizbuch").font(.system(size: 17, weight: .semibold)); Spacer()
-                Button { create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Notizbuch" : title, paper, paperColor, paperSize.size, coverOn ? coverColor : nil); dismiss() } label: { Image(systemName: "checkmark").font(.system(size: 27, weight: .light)).frame(width: 44, height: 44).background(Color(referenceHex: "#7CAFE7"), in: Circle()) }
-                    .accessibilityLabel(CreationAccessibility.createLabel)
-            }.padding(10)
+                Button {
+                    create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Notizbuch" : title, paper, paperColor, paperSize.size, coverOn ? coverColor : nil)
+                    dismiss()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color(hex: "#6BB8F7"), in: Circle())
+                }
+                .accessibilityLabel(CreationAccessibility.createLabel)
+            }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
                     Text("PAPIER").font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(height: 13)
@@ -362,7 +389,10 @@ struct NotebookCreationView: View {
                         Divider().padding(.leading, 16)
                         Menu { ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice } } } label: { HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
                         Divider().padding(.leading, 16)
-                        Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2))).frame(height: 44).padding(.horizontal, 16)
+                        Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2)))
+                            .tint(Color(hex: "#30D158"))
+                            .frame(height: 44)
+                            .padding(.horizontal, 16)
                         if coverOn {
                             Divider().padding(.leading, 16)
                             HStack(spacing: 10) {
