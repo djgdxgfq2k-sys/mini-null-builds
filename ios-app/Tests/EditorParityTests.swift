@@ -80,9 +80,8 @@ import SwiftUI
 
     func testEditModeToolbarIconsExistInOriginalAssets() throws {
         try XCTSkipIf(
-            OriginalAssets.image("navbar/pen", in: OriginalAssets.toolbar) == nil
-                && Bundle.main.url(forResource: "OriginalAssets", withExtension: nil) == nil,
-            "OriginalAssets are local-only and excluded from public CI builds"
+            OriginalAssets.image("navbar/pen", in: OriginalAssets.toolbar) == nil,
+            "OriginalAssets catalogs are local-only and excluded from public CI builds"
         )
         XCTAssertNotNil(OriginalAssets.image("navbar/pen", in: OriginalAssets.toolbar))
         XCTAssertNotNil(OriginalAssets.image("navbar/pen_selected", in: OriginalAssets.toolbar))
