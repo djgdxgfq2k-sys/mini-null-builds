@@ -70,13 +70,7 @@ enum InkBuilder {
         switch settings.tool {
         case .marker: type = .marker
         case .pencil: type = .pencil
-        default:
-            switch settings.penStyle {
-            case .fountain: type = .fountainPen
-            case .brush: type = .pen
-            case .ballpoint:
-                if #available(iOS 17.0, *) { type = .monoline } else { type = .pen }
-            }
+        default: type = settings.penStyle == .fountain ? .fountainPen : .pen
         }
         // Never thinner than PencilKit draws the live line: a 0.05 mm pen showed while writing and then
         // vanished, because the finished stroke was a fraction of a pixel wide.
