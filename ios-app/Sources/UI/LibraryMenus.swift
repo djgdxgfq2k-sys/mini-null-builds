@@ -186,7 +186,7 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
-                    .background(Color(hex: "#30B666"), in: Circle())
+                    .background(Color(hex: "#B85D3B"), in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
                     Text("NullMini")
                         .font(.system(size: 15, weight: .semibold))
@@ -220,10 +220,8 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
             .background(cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
 
-            // Card 3: Dokumente, Über
+            // Card 3: Über (matching Goodnotes Menü layout)
             VStack(spacing: 0) {
-                menuRow("Dokumente", symbol: "folder", action: onNavigateDocuments)
-                cardDivider
                 menuRow("Über", symbol: "info.circle", trailingExternal: true) { onSelectSheet(.about) }
             }
             .background(cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -286,10 +284,11 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
         Button {
             menuPresented.toggle()
         } label: {
-            Image(systemName: "person.fill")
-                .font(.system(size: 16))
+            Text("NM")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
-                .background(Color(hex: "#9A5235"), in: Circle())
+                .background(Color(hex: "#B85D3B"), in: Circle())
                 .frame(width: 46, height: 40)
         }
         .accessibilityLabel("Menü")

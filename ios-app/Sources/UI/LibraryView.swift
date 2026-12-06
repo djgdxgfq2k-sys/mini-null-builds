@@ -524,7 +524,7 @@ import PhotosUI
     }
     private func itemCard(_ item: LibraryItem) -> some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: selecting ? .topTrailing : .bottomTrailing) {
                 Button { open(item) } label: {
                     Group {
                         if item.folder { FolderArtwork(color: item.color, symbol: item.symbol).frame(width: 146, height: 126).frame(height: 152, alignment: .bottom) }
@@ -534,8 +534,23 @@ import PhotosUI
                         }
                     }.frame(width: 146, height: 152, alignment: .bottom)
                 }
-                Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).font(.system(size: 19)).foregroundStyle(selecting ? Theme.accent : Color(hex: "#BDBDBD")).frame(width: 30, height: 30) }
-                    .padding(.trailing, item.folder ? 10 : 14).padding(.top, item.folder ? 39 : 5).accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
+                Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: {
+                    if selecting {
+                        Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 19))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 30, height: 30)
+                    } else {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(item.favorite ? Color(hex: "#FFD60A") : Color(hex: "#E5E5EA").opacity(0.9))
+                            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                            .frame(width: 28, height: 28)
+                    }
+                }
+                .padding(.trailing, item.folder ? 10 : 12)
+                .padding(selecting ? .top : .bottom, selecting ? (item.folder ? 39 : 5) : 8)
+                .accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
             HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 9)
             if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {

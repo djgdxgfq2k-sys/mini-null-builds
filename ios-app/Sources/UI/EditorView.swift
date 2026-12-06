@@ -22,6 +22,7 @@ import PDFKit
     @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
     @State private var studying = false
     @State private var sidebar: EditorPanel?
+    @State private var assistantDrawerOpen = false
     @State private var colorPopover = false
     @State private var writingMenu = false
     @State private var customizingToolbar = false
@@ -233,12 +234,27 @@ import PDFKit
                             VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, toolbarAtBottom ? 16 : 33) }
                                 .transition(.opacity)
                         }
-                        KnightOverlay(commands: commands, pageSize: page.size, directory: store.directory(bookID)).id("extensions-" + page.id)
                     }
                 }
                 .animation(EditorMotion.editMode, value: settings.readOnly)
                 .animation(EditorMotion.subbar, value: showPageNumber)
+                if assistantDrawerOpen, let page {
+                    NoteAgentSection(
+                        commands: commands,
+                        page: page,
+                        directory: store.directory(bookID),
+                        pageText: "",
+                        onClose: { withAnimation(EditorMotion.subbar) { assistantDrawerOpen = false } }
+                    )
+                    .frame(width: 340)
+                    .background(Color(hex: "#1C1C1E"))
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Color(hex: "#3A3A3D")).frame(width: 0.5)
+                    }
+                    .transition(.move(edge: .trailing))
+                }
             }
+            .animation(EditorMotion.subbar, value: assistantDrawerOpen)
             if toolbarAtBottom {
                 toolbar
                     .background(Self.row2.ignoresSafeArea(edges: .bottom))
@@ -339,7 +355,7 @@ import PDFKit
                                 }
                                 Button { commands.flush(); store.close(id) } label: { Image(systemName: "xmark").font(.system(size: 8)).foregroundStyle(Color(hex: "#A7ADBD")).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
                             }.font(.system(size: 14, weight: .medium)).foregroundStyle(id == bookID ? .white : Color(hex: "#A7ADBD"))
-                                .frame(width: min(ReferenceLayout.tabMax, max(180, geometry.size.width / CGFloat(max(store.opened.count, 1)))), height: ReferenceLayout.tabs)
+                                .frame(width: min(240, max(160, geometry.size.width / CGFloat(max(store.opened.count, 1)))), height: ReferenceLayout.tabs)
                                 .background(id == bookID ? Self.row2 : .clear, in: UnevenRoundedRectangle(topLeadingRadius: 8.5, topTrailingRadius: 8.5))
                         }
                     }
@@ -360,7 +376,7 @@ import PDFKit
                         iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { sidebar = sidebar == .pages ? nil : .pages }
                         iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { sidebar = sidebar == .search ? nil : .search }
                         Button { sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
-                        iconButton("nexus/agent", EditorChromeLabels.assistant, selected: panel == .assistant) { commands.flush(); panel = .assistant }
+                        iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } }
                         Button { toggleEditMode() } label: {
                             let asset = OriginalAssets.image(editMode.toolbarAssetName, in: OriginalAssets.toolbar) != nil ? editMode.toolbarAssetName : "navbar/pen"
                             if editMode.readOnly {
@@ -602,7 +618,13 @@ import PDFKit
         GeometryReader { geometry in
             let undoTrailing = undoRedoPosition == .trailing
             let pillWidth = min(
-                settings.tool == .geometry ? 459 : (settings.tool == .eraser ? 362 : min(720, 380 + CGFloat(contextColors.count) * 44)),
+                settings.tool == .geometry
+                    ? 459
+                    : (settings.tool == .eraser
+                        ? 316
+                        : (settings.tool == .laser
+                            ? 276
+                            : min(660, 320 + CGFloat(min(contextColors.count, 6)) * 38))),
                 max(260, geometry.size.width - 210)
             )
             let textPillWidth = min(500, max(260, geometry.size.width - 210))
@@ -626,7 +648,7 @@ import PDFKit
                         .position(x: centerX, y: 22.5)
                         .transition(.opacity)
                 }
-                if ![.lasso, .laser, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
+                if ![.lasso, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
                     let centerX = undoTrailing
                         ? min(geometry.size.width / 2, geometry.size.width - 104 - pillWidth / 2)
                         : max(geometry.size.width / 2, 104 + pillWidth / 2)
@@ -646,47 +668,19 @@ import PDFKit
     }
     private var contextPill: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            if settings.tool == .geometry { ShapeContextToolbar(settings: $settings) }
-            else if settings.tool == .eraser { EraserContextToolbar(settings: $settings, selectType: { toolPopover = .eraser }, clearPage: { handlePageAction(.clear, index: pageIndex) }) }
-            else {
-            HStack(spacing: 0) {
-                // Original writing-tool row: pen, pencil, highlighter, tape, shapes. The selected tool shows its
-                // body artwork with the nib layer tinted in the current ink color, plus a chevron for its options.
-                writingSlot(.pen, label: "Stift").padding(.leading, 2)
-                writingSlot(.pencil, label: "Bleistift")
-                writingSlot(.marker, label: "Textmarker")
-                Button { if tapeSelected { toolPopover = .marker } else { toolPopover = nil; settings.tool = .marker; settings.tape = true } } label: {
-                    WritingToolIcon(base: "newToolbar/writing_tools/tools/tape", selected: tapeSelected, color: settings.tapeColor, colorLayer: "")
-                        .frame(width: 44, height: 36).background(tapeSelected ? Color(referenceHex: "#4D8292") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(height: 45)
-                }.accessibilityLabel(EditorChromeLabels.tape).accessibilityAddTraits(tapeSelected ? .isSelected : [])
-                    .goodnotesPopover(isPresented: Binding(get: { toolPopover == .marker && tapeSelected }, set: { if !$0 && toolPopover == .marker { toolPopover = nil } }), arrowEdge: .top) { ToolOptionsView(tool: .marker, settings: $settings, openMath: nil, removeAllTapes: { toolPopover = nil; commands.clear(.tape) }) }
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                        if !tapeSelected { settings.tool = .marker; settings.tape = true }
-                        toolPopover = .marker
-                    })
-                writingSlot(.shapes, label: EditorChromeLabels.drawShape)
-                Rectangle().fill(Theme.border).frame(width: 0.5, height: 28).padding(.horizontal, 4)
-                if tapeSelected { TapePillSection(settings: $settings) } else {
-                ForEach(settings.widthPresets.indices, id: \.self) { index in
-                    let width = settings.widthPresets[index]
-                    Button { if settings.width == width && settings.tool != .eraser { widthPopover = index }; settings.width = width } label: {
-                        Group {
-                            if settings.tool == .eraser { OriginalIcon(name: "newToolbar/eraser_size/eraser_" + (width == 1 ? "small" : (width == 2 ? "medium" : "large")), size: width == 1 ? 24 : (width == 2 ? 32 : 42), original: true) }
-                            else { Capsule().fill(.white).frame(width: 17, height: min(14, max(1.5, width))) }
-                        }.frame(width: 37, height: 37).background(settings.width == width ? Color(hex: "#484A4D") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 45)
-                    }.accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
-                        .goodnotesPopover(isPresented: Binding(get: { widthPopover == index }, set: { if !$0 { widthPopover = nil } })) { StrokeOptionsPopover(settings: $settings, presetIndex: index) }
-                }
-                if settings.tool != .eraser {
-                    ForEach(contextColors, id: \.self) { color in
-                        Button { if settings.color == color { colorPopover = true } else { settings.color = color } } label: {
-                            Circle().fill(Color(hex: color)).frame(width: 20, height: 20).overlay { if settings.color == color { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(color == Theme.inks[3] ? .black : .white) } }
-                                .background { if settings.color == color { Circle().fill(Color(hex: "#484A4D")).frame(width: 30, height: 30) } }.frame(width: 44, height: 45)
-                        }.accessibilityLabel("Farbe \(color)")
-                    }
-                }
-                }
-            }.frame(height: 45)
+            if settings.tool == .geometry {
+                ShapeContextToolbar(settings: $settings)
+            } else if settings.tool == .eraser {
+                EraserContextToolbar(settings: $settings, selectType: { toolPopover = .eraser }, clearPage: { handlePageAction(.clear, index: pageIndex) })
+            } else if settings.tool == .laser {
+                LaserContextToolbar(settings: $settings)
+            } else {
+                PenFloatingSubBar(
+                    settings: $settings,
+                    onOpenMath: { commands.flush(); panel = .math },
+                    onRemoveAllTapes: { commands.clear(.tape) },
+                    showsChrome: false
+                )
             }
         }.foregroundStyle(.white).floatingPill()
             .goodnotesPopover(isPresented: $colorPopover) { InkColorPalette(settings: $settings) }

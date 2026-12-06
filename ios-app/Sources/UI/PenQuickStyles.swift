@@ -405,3 +405,74 @@ struct FloatingSubBarDivider: View {
         }.presentationDetents([.medium, .large])
     }
 }
+
+/// 1:1 Goodnotes floating dark glass contextual sub-bar for the Laserpointer (Dot vs Trail + neon colors).
+@MainActor struct LaserContextToolbar: View {
+    @Binding var settings: ToolSettings
+    private let laserColors = ["#FF2D20", "#0A84FF", "#30D158", "#BF5AF2"]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            modeButton(
+                title: "Punkt",
+                asset: "newToolbar/laser_pointer_dot",
+                fallbackSymbol: "dot.radiowaves.left.and.right",
+                selected: !settings.laserTrail
+            ) {
+                settings.laserTrail = false
+            }
+            modeButton(
+                title: "Linie",
+                asset: "newToolbar/laser_pointer_trail",
+                fallbackSymbol: "scribble.variable",
+                selected: settings.laserTrail
+            ) {
+                settings.laserTrail = true
+            }
+
+            FloatingSubBarDivider(height: 24, horizontalPadding: 6)
+
+            HStack(spacing: 4) {
+                ForEach(laserColors, id: \.self) { hex in
+                    let isSelected = settings.color.uppercased() == hex.uppercased()
+                    Button {
+                        settings.color = hex
+                    } label: {
+                        InkColorSwatch(color: hex, selected: isSelected, diameter: 22)
+                            .frame(width: 32, height: 36)
+                    }
+                    .accessibilityLabel("Laserfarbe \(hex)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 45)
+        .foregroundStyle(.white)
+        .buttonStyle(.solidPlain)
+    }
+
+    private func modeButton(
+        title: String,
+        asset: String,
+        fallbackSymbol: String,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Group {
+                if OriginalAssets.image(asset, in: OriginalAssets.toolbar) != nil {
+                    OriginalIcon(name: asset, size: 22, original: true)
+                } else {
+                    Image(systemName: fallbackSymbol)
+                        .font(.system(size: 16, weight: .medium))
+                }
+            }
+            .frame(width: 38, height: 34)
+            .background(selected ? Color(hex: "#484A4D") : .clear, in: RoundedRectangle(cornerRadius: 11))
+            .frame(height: 45)
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

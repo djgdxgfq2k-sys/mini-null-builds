@@ -98,6 +98,8 @@ struct GoodnotesSettingsState: Codable, Equatable {
     var autoLockEnabled: Bool = true
     var statusBarVisible: Bool = true
     var pullToAddPage: Bool = true
+    var showLayers: Bool = true
+    var showHoverStrokePreview: Bool = true
     var scrollingDirection: DocumentScrollDirection = .vertical
     var openDocumentsAsTabs: Bool = true
 
@@ -718,6 +720,8 @@ struct GoodnotesActionRow: View {
     @AppStorage("nullmini.editor.showPageNumber") private var showPageNumber = true
     @AppStorage("nullmini.editor.toolbarPosition") private var toolbarPositionRaw = EditorToolbarPosition.top.rawValue
     @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
+    @State private var customizingToolbar = false
+    @State private var toolSettings = ToolSettingsStore.load()
     var onDismissSheet: (() -> Void)? = nil
 
     private var toolbarPosition: EditorToolbarPosition {
@@ -747,6 +751,8 @@ struct GoodnotesActionRow: View {
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Seitenzahl anzeigen", isOn: $showPageNumber)
                 GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Ebenen anzeigen", isOn: $settings.state.showLayers)
+                GoodnotesCardDivider()
                 GoodnotesMenuPickerRow(
                     title: "Scrollrichtung",
                     selectionLabel: settings.state.scrollingDirection.rawValue
@@ -764,10 +770,20 @@ struct GoodnotesActionRow: View {
                     }
                 }
                 GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Strich-Vorschau bei schwebender Maus anzeigen", isOn: $settings.state.showHoverStrokePreview)
+                GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Dokumente als neue Tabs öffnen", isOn: $settings.state.openDocumentsAsTabs)
             }
 
             GoodnotesModalSection(header: "Werkzeugleiste") {
+                Button {
+                    toolSettings = ToolSettingsStore.load()
+                    customizingToolbar = true
+                } label: {
+                    GoodnotesNavigationRowLabel(title: "Werkzeugleiste anpassen")
+                }
+                .buttonStyle(.solidPlain)
+                GoodnotesCardDivider()
                 GoodnotesMenuPickerRow(
                     title: "Werkzeugposition",
                     selectionLabel: toolbarPosition.rawValue
@@ -802,6 +818,12 @@ struct GoodnotesActionRow: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $customizingToolbar) {
+            ToolbarCustomizationView(settings: $toolSettings)
+        }
+        .onChange(of: toolSettings) { _, updated in
+            ToolSettingsStore.save(updated)
         }
     }
 }
@@ -941,6 +963,12 @@ struct GoodnotesActionRow: View {
                 }
             }
         }
+        .sheet(isPresented: $customizingToolbar) {
+            ToolbarCustomizationView(settings: $toolSettings)
+        }
+        .onChange(of: toolSettings) { _, updated in
+            ToolSettingsStore.save(updated)
+        }
     }
 }
 
@@ -981,6 +1009,12 @@ struct GoodnotesActionRow: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $customizingToolbar) {
+            ToolbarCustomizationView(settings: $toolSettings)
+        }
+        .onChange(of: toolSettings) { _, updated in
+            ToolSettingsStore.save(updated)
         }
     }
 }
@@ -1118,6 +1152,12 @@ struct GoodnotesActionRow: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $customizingToolbar) {
+            ToolbarCustomizationView(settings: $toolSettings)
+        }
+        .onChange(of: toolSettings) { _, updated in
+            ToolSettingsStore.save(updated)
         }
     }
 }
@@ -1284,7 +1324,7 @@ struct GoodnotesActionRow: View {
                             .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 48, height: 48)
-                            .background(Color(hex: "#30B666"), in: Circle())
+                            .background(Color(hex: "#B85D3B"), in: Circle())
                         VStack(alignment: .leading, spacing: 3) {
                             Text("NullMini")
                                 .font(.system(size: 17, weight: .semibold))

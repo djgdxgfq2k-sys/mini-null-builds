@@ -72,7 +72,16 @@ struct InkQuickSwatchRow: View {
 
     private var activeColor: String { isTape ? settings.tapeColor : settings.color }
     private var swatches: [String] {
-        let base = isTape ? ToolPalettes.tape : ToolPalettes.row(for: settings.tool, current: settings.color)
+        var base = isTape ? ToolPalettes.tape : ToolPalettes.row(for: settings.tool, current: settings.color)
+        if !isTape && (settings.tool == .pen || settings.tool == .pencil) {
+            // Avoid an invisible white dot on white paper unless white is explicitly selected; keep Black first.
+            let activeUpper = activeColor.uppercased()
+            base.removeAll { $0.uppercased() == "#FFFFFF" && activeUpper != "#FFFFFF" }
+            if let blackIdx = base.firstIndex(where: { $0.uppercased() == "#1D1B1B" || $0.uppercased() == "#000000" }) {
+                let black = base.remove(at: blackIdx)
+                base.insert(black, at: 0)
+            }
+        }
         return Array(base.prefix(maxSwatches))
     }
 
@@ -94,6 +103,28 @@ struct InkQuickSwatchRow: View {
                 }
                 .accessibilityLabel("Farbe \(color)")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            if !isTape {
+                Button {
+                    onTapSelected?()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(
+                                AngularGradient(
+                                    colors: [.red, .orange, .yellow, .green, .blue, .purple, .red],
+                                    center: .center
+                                ),
+                                lineWidth: 2.5
+                            )
+                            .frame(width: 24, height: 24)
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 34, height: 36)
+                }
+                .accessibilityLabel("Farbpalette")
             }
         }
     }

@@ -14,7 +14,7 @@ import SwiftUI
 
     static func panelSize(for tool: EditorTool) -> CGSize {
         switch tool {
-        case .pen: return CGSize(width: 393, height: 610)
+        case .pen: return CGSize(width: 393, height: 670)
         case .eraser: return CGSize(width: 393, height: 219)
         case .marker, .pencil: return CGSize(width: 393, height: 384)
         case .shapes: return CGSize(width: 393, height: 426)
@@ -57,15 +57,15 @@ import SwiftUI
     }
     private var penPanel: some View {
         VStack(spacing: 0) {
-            StrokeSample(lineWidth: 5.5, pattern: settings.strokePattern).frame(width: 200, height: 61).offset(x: -0.5, y: 0.75).frame(height: 126.5)
+            StrokeSample(lineWidth: 5.5, pattern: settings.strokePattern).frame(width: 200, height: 61).offset(x: -0.5, y: 0.75).frame(height: 104)
             HStack(spacing: 8) {
                 ForEach(PenStyle.allCases, id: \.self) { style in
                     let base = "toolbar/tool_" + (style == .fountain ? "fountainpen" : (style == .brush ? "brushpen" : "ballpen"))
                     option(style.rawValue, asset: base, selectedAsset: base + "_selected_alternate", catalog: OriginalAssets.icons, size: 36, original: true, height: 96, selected: settings.penStyle == style) { settings.penStyle = style }
                 }
             }.padding(.horizontal, 20)
-            stabilization.padding(.horizontal, 16).padding(.top, 18.5)
-            sectionTitle("Einstellungen").padding(.top, 24.5).padding(.bottom, 8)
+            stabilization.padding(.horizontal, 16).padding(.top, 14)
+            sectionTitle("Einstellungen").padding(.top, 18).padding(.bottom, 8)
             VStack(spacing: 0) {
                 Button { penSettings = true } label: { settingsRow("Stift-Einstellungen", chevron: true) }
                     .goodnotesPopover(isPresented: $penSettings) { penDetail }
@@ -75,7 +75,7 @@ import SwiftUI
                 rowDivider
                 Button { openMath?() } label: { settingsRow("Mathe-Assistenz", chevron: true) }
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
-            sectionTitle("Schnellzugriffsstile").padding(.top, 18).padding(.bottom, 12)
+            sectionTitle("Schnellzugriffsstile").padding(.top, 14).padding(.bottom, 10)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 18) {
                     ForEach(quickStyles.styles) { style in

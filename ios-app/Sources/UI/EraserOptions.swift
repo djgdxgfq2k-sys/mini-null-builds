@@ -22,11 +22,11 @@ struct EraserContextToolbar: View {
             ForEach(0..<3) { index in
                 let name = ["small", "medium", "large"][index]
                 Button { settings.eraserSize = index } label: {
-                    OriginalIcon(name: "newToolbar/eraser_size/eraser_" + name + (settings.eraserSize == index ? "_selected" : ""), size: [24.0, 36.0, 72.0][index], original: true)
-                        .offset(x: index == 2 ? 2 : 0).frame(width: [44.0, 60.0, 84.0][index], height: 45)
+                    OriginalIcon(name: "newToolbar/eraser_size/eraser_" + name + (settings.eraserSize == index ? "_selected" : ""), size: [18.0, 26.0, 34.0][index], original: true)
+                        .frame(width: [40.0, 44.0, 48.0][index], height: 45)
                 }.accessibilityLabel(["Kleiner Radierer", "Mittlerer Radierer", "Großer Radierer"][index]).accessibilityAddTraits(settings.eraserSize == index ? .isSelected : [])
             }
-        }.padding(.horizontal, 4).frame(width: 362, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
+        }.padding(.horizontal, 8).frame(width: 316, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
     }
 }
 
