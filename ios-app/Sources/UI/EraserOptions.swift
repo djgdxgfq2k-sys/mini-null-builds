@@ -4,12 +4,16 @@ struct EraserContextToolbar: View {
     @Binding var settings: ToolSettings
     let selectType: () -> Void
     let clearPage: () -> Void
+    @State private var typePopover = false
     @State private var advanced = false
     private var typeName: String { settings.eraserStyle == .stroke ? "Strich" : (settings.eraserStyle == .precision ? "Präzision" : "Standard") }
     private var typeAsset: String { "newToolbar/eraser/eraser_" + (settings.eraserStyle == .stroke ? "stroke" : (settings.eraserStyle == .precision ? "precision" : "standard")) }
     var body: some View {
         HStack(spacing: 0) {
-            Button(action: selectType) {
+            Button {
+                advanced = false
+                typePopover.toggle()
+            } label: {
                 HStack(spacing: 5) {
                     OriginalIcon(name: typeAsset, size: 24).foregroundStyle(.white)
                     Text(typeName).font(.system(size: 15))
@@ -17,8 +21,12 @@ struct EraserContextToolbar: View {
                 }
                 .frame(width: 118, height: 36).background(Color(hex: "#3A3A3D"), in: RoundedRectangle(cornerRadius: 13.5))
             }.accessibilityLabel("Radierertyp")
-            Button { advanced = true } label: { OriginalIcon(name: "newToolbar/toggles-some", size: 24).foregroundStyle(.white).frame(width: 48, height: 45) }.accessibilityLabel("Erweiterte Einstellungen")
-                .goodnotesPopover(isPresented: $advanced) { EraserAdvancedOptions(settings: $settings) { advanced = false; clearPage() } }
+                .goodnotesPopover(isPresented: $typePopover, arrowEdge: .top) { ToolOptionsView(tool: .eraser, settings: $settings) }
+            Button {
+                typePopover = false
+                advanced.toggle()
+            } label: { OriginalIcon(name: "newToolbar/toggles-some", size: 24).foregroundStyle(.white).frame(width: 48, height: 45) }.accessibilityLabel("Erweiterte Einstellungen")
+                .goodnotesPopover(isPresented: $advanced, arrowEdge: .top) { EraserAdvancedOptions(settings: $settings) { advanced = false; clearPage() } }
             ForEach(0..<3) { index in
                 let name = ["small", "medium", "large"][index]
                 Button { settings.eraserSize = index } label: {
@@ -111,7 +119,8 @@ struct EraserAdvancedOptions: View {
         .foregroundStyle(.white)
         .tint(toggleTint)
         .buttonStyle(.solidPlain)
-        .frame(width: 393, height: 680)
+        .frame(width: 393)
+        .frame(idealHeight: 580, maxHeight: 580)
         .background(popoverSurface)
         .presentationBackground(popoverSurface)
         .presentationCompactAdaptation(.popover)

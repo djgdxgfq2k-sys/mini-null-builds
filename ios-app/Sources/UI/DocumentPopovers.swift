@@ -10,16 +10,45 @@ struct PageAddPopover: View {
     private var papers: [(String, String)] { [(currentPaper, "Aktuelle Vorlage"), ("lined", "Liniert schmal"), ("wide", "Liniert breit")] }
     var body: some View {
         VStack(spacing: 0) {
-            Text("Seite hinzufügen").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
+            Text("Seite hinzufügen")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("Position", selection: $position) { Text("Vor dieser").tag(0); Text("Nach dieser").tag(1); Text("Letzte Seite").tag(2) }.pickerStyle(.segmented).frame(height: 32)
-                    VStack(alignment: .leading, spacing: 7) { Text("Neue Vorlagen").font(.system(size: 15, weight: .semibold)); Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.padding(.horizontal, 8).padding(.top, 15)
-                    HStack(spacing: 33) {
+                    Picker("Position", selection: $position) { Text("Vor dieser").tag(0); Text("Nach dieser").tag(1); Text("Letzte Seite").tag(2) }
+                        .pickerStyle(.segmented)
+                        .frame(height: 32)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Neue Vorlagen").font(.system(size: 15, weight: .semibold))
+                        Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(PopoverPalette.secondaryText)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 16)
+                    HStack(spacing: 14) {
                         ForEach(papers, id: \.1) { paper, title in
-                            Button { insert(paper, position) } label: { VStack(spacing: 16) { PaperTemplatePreview(paper: paper, color: paperColor).frame(width: 90, height: 129); Text(title).font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.85) }.frame(width: 90) }
+                            Button { insert(paper, position) } label: {
+                                VStack(spacing: 10) {
+                                    PaperTemplatePreview(paper: paper, color: paperColor)
+                                        .frame(width: 92, height: 130)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                                        }
+                                    Text(title)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
                         }
-                    }.padding(.leading, 4).padding(.top, 17)
+                    }
+                    .padding(.top, 14)
                     VStack(spacing: 0) {
                         mediaRow(.templates, "Mehr Vorlagen …", asset: "segmentedControl/file-04")
                         mediaDivider
@@ -30,15 +59,26 @@ struct PageAddPopover: View {
                         mediaRow(.camera, "Foto aufnehmen", asset: "images/camera-01", enabled: DocumentMediaPDF.canUseCamera)
                         mediaDivider
                         mediaRow(.pdf, "Importieren", asset: "general/download-01")
-                    }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 26)).padding(.top, 28)
+                    }
+                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                    .padding(.top, 20)
                 }
-                .padding(.horizontal, 16).padding(.bottom, 10)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-        }.frame(width: 390, height: 650).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+            .scrollIndicators(.hidden)
+        }
+        .frame(width: 372)
+        .frame(idealHeight: 570, maxHeight: 580)
+        .foregroundStyle(.white)
+        .background(PopoverPalette.surface)
+        .presentationBackground(PopoverPalette.surface)
+        .presentationCompactAdaptation(.popover)
+        .buttonStyle(.solidPlain)
     }
-    private var mediaDivider: some View { Divider().overlay(Theme.border.opacity(0.45)).padding(.leading, 54).padding(.trailing, 16) }
+    private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16) }
     private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true) -> some View {
-        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: 24); Text(title).font(.system(size: 15)); Spacer() }.padding(.horizontal, 14).frame(height: 54).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: 22).frame(width: 24); Text(title).font(.system(size: 15)); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 

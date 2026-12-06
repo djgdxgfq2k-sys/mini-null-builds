@@ -93,13 +93,24 @@ struct FloatingSubBarDivider: View {
 /// 1:1 Goodnotes floating glass contextual sub-bar for Pen, Pencil, Highlighter, Tape, and Draw Shape (gn-0008).
 @MainActor struct PenFloatingSubBar: View {
     @Binding var settings: ToolSettings
+    var externalToolPopover: Binding<EditorTool?>? = nil
     var onOpenMath: (() -> Void)? = nil
     var onRemoveAllTapes: (() -> Void)? = nil
     var showsChrome: Bool = true
 
-    @State private var toolPopover: EditorTool?
+    @State private var localToolPopover: EditorTool?
     @State private var widthPopover: Int?
     @State private var colorPopover = false
+
+    private var activeToolPopover: EditorTool? {
+        get { externalToolPopover?.wrappedValue ?? localToolPopover }
+    }
+    private func setToolPopover(_ tool: EditorTool?) {
+        widthPopover = nil
+        colorPopover = false
+        if let externalToolPopover { externalToolPopover.wrappedValue = tool }
+        else { localToolPopover = tool }
+    }
 
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
     private var activePopoverTool: EditorTool {
@@ -127,7 +138,10 @@ struct FloatingSubBarDivider: View {
                 isTape: tapeSelected,
                 maxSwatches: 7,
                 onTapSelected: {
-                    if !tapeSelected { colorPopover = true }
+                    if !tapeSelected {
+                        setToolPopover(nil)
+                        colorPopover = true
+                    }
                 }
             )
             .padding(.leading, 4)
@@ -149,6 +163,7 @@ struct FloatingSubBarDivider: View {
     private var writingToolGroup: some View {
         HStack(spacing: 3) {
             writingSlot(.pen, label: "Stift")
+            writingSlot(.pencil, label: "Bleistift")
             writingSlot(.marker, label: "Textmarker")
             tapeSlot
             writingSlot(.shapes, label: EditorChromeLabels.drawShape)
@@ -160,9 +175,9 @@ struct FloatingSubBarDivider: View {
         let selected = settings.tool == tool && !(tool == .marker && settings.tape)
         return Button {
             if selected {
-                toolPopover = tool
+                setToolPopover(activeToolPopover == tool ? nil : tool)
             } else {
-                toolPopover = nil
+                setToolPopover(nil)
                 settings.tape = false
                 settings.tool = tool
             }
@@ -191,8 +206,8 @@ struct FloatingSubBarDivider: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .goodnotesPopover(
             isPresented: Binding(
-                get: { toolPopover == tool && !tapeSelected },
-                set: { if !$0 && toolPopover == tool { toolPopover = nil } }
+                get: { activeToolPopover == tool && !tapeSelected },
+                set: { if !$0 && activeToolPopover == tool { setToolPopover(nil) } }
             ),
             arrowEdge: .top
         ) {
@@ -204,7 +219,7 @@ struct FloatingSubBarDivider: View {
                     settings.tape = false
                     settings.tool = tool
                 }
-                toolPopover = tool
+                setToolPopover(tool)
             }
         )
     }
@@ -212,9 +227,9 @@ struct FloatingSubBarDivider: View {
     private var tapeSlot: some View {
         Button {
             if tapeSelected {
-                toolPopover = .marker
+                setToolPopover(activeToolPopover == .marker ? nil : .marker)
             } else {
-                toolPopover = nil
+                setToolPopover(nil)
                 settings.tool = .marker
                 settings.tape = true
             }
@@ -255,8 +270,8 @@ struct FloatingSubBarDivider: View {
         .accessibilityAddTraits(tapeSelected ? .isSelected : [])
         .goodnotesPopover(
             isPresented: Binding(
-                get: { toolPopover == .marker && tapeSelected },
-                set: { if !$0 && toolPopover == .marker { toolPopover = nil } }
+                get: { activeToolPopover == .marker && tapeSelected },
+                set: { if !$0 && activeToolPopover == .marker { setToolPopover(nil) } }
             ),
             arrowEdge: .top
         ) {
@@ -268,22 +283,23 @@ struct FloatingSubBarDivider: View {
                     settings.tool = .marker
                     settings.tape = true
                 }
-                toolPopover = .marker
+                setToolPopover(.marker)
             }
         )
     }
 
     private var detailButton: some View {
-        Button {
-            toolPopover = toolPopover == activePopoverTool ? nil : activePopoverTool
+        let isOpen = activeToolPopover == activePopoverTool
+        return Button {
+            setToolPopover(isOpen ? nil : activePopoverTool)
         } label: {
             Image(systemName: "chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(width: 28, height: 28)
-                .background(Color(hex: "#2C2C2E"), in: Circle())
+                .background(isOpen ? Color(hex: "#3A6F9E") : Color(hex: "#2C2C2E"), in: Circle())
                 .overlay {
-                    Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                    Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
                 }
                 .frame(width: 34, height: 36)
         }
@@ -300,6 +316,7 @@ struct FloatingSubBarDivider: View {
                     if tapeSelected {
                         settings.tapeWidth = width
                     } else if isSelected {
+                        setToolPopover(nil)
                         widthPopover = index
                     } else {
                         settings.width = width

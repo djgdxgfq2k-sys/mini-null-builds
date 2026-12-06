@@ -139,9 +139,10 @@ enum NotebookArchive {
             try Data(contentsOf: url).write(to: directory.appendingPathComponent("background.pdf"), options: .atomic)
             let outlineTitles = extractOutlineTitles(from: pdf)
             for i in 0 ..< pdf.pageCount {
-                guard let p = pdf.page(at: i) else { continue }; let size = p.bounds(for: .cropBox).size
-                guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.width <= 100000, size.height <= 100000 else { throw NotebookError.invalid("PDF enthält ungültige Seitengrößen.") }
-                var page = NotebookPage(width: size.width, height: size.height, pdf: "background.pdf", pdfPage: i, paper: "blank")
+                guard let p = pdf.page(at: i) else { continue }; let rawSize = p.bounds(for: .cropBox).size
+                guard rawSize.width.isFinite, rawSize.height.isFinite, rawSize.width > 0, rawSize.height > 0, rawSize.width <= 100000, rawSize.height <= 100000 else { throw NotebookError.invalid("PDF enthält ungültige Seitengrößen.") }
+                let size = PageSize.normalizedToA4Width(rawSize)
+                var page = NotebookPage(width: Double(size.width), height: Double(size.height), pdf: "background.pdf", pdfPage: i, paper: "blank")
                 page.outlineTitle = outlineTitles[i]
                 item.pages.append(page)
             }
@@ -185,7 +186,8 @@ enum NotebookArchive {
                         if let pdf = written[background], let document = pdf.document, document.pageCount > 0 {
                             page.pdf = pdf.name; page.pdfPage = max(0, min(layout.backgroundPage, document.pageCount - 1))
                             if layout.size == nil, let box = document.page(at: page.pdfPage)?.bounds(for: .cropBox).size, box.width > 0, box.height > 0 {
-                                page.width = box.width; page.height = box.height
+                                let normalized = PageSize.normalizedToA4Width(box)
+                                page.width = Double(normalized.width); page.height = Double(normalized.height)
                             }
                         }
                     }

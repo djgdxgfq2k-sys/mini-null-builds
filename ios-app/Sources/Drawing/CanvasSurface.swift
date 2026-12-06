@@ -490,9 +490,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         }
         private func syncVisualLayers(for drawing: PKDrawing, view: PageViewport?) {
             guard let view else { return }
-            let isPDF = view.paperView.pdf != nil
-            let markers = isPDF ? drawing.strokes.filter { $0.ink.inkType == .marker } : []
-            if isPDF && !markers.isEmpty {
+            let markers = drawing.strokes.filter { $0.ink.inkType == .marker }
+            if !markers.isEmpty {
                 let nonMarkers = PKDrawing(strokes: drawing.strokes.filter { $0.ink.inkType != .marker })
                 view.setPDFHighlights(markers, nonMarkerDrawing: nonMarkers)
             } else {
@@ -531,7 +530,13 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 let pencilW = max(InkBuilder.minimumWidth(.pencil), min(100, PenWidthModel.pencilWidth(settings.width)))
                 canvas.tool = PKInkingTool(.pencil, color: UIColor(hex: settings.color), width: pencilW * scale)
             default:
-                let ink: PKInkingTool.InkType = settings.penStyle == .fountain ? .fountainPen : .pen
+                let ink: PKInkingTool.InkType
+                switch settings.penStyle {
+                case .fountain: ink = .fountainPen
+                case .brush: ink = .pen
+                case .ballpoint:
+                    if #available(iOS 17.0, *) { ink = .monoline } else { ink = .pen }
+                }
                 let penW = max(InkBuilder.minimumWidth(ink), min(100, settings.width))
                 canvas.tool = PKInkingTool(ink, color: UIColor(hex: settings.color), width: penW * scale)
             }
@@ -606,7 +611,6 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     || (settings.tool == .marker && (settings.tape || settings.straightHighlighter))
                     || settings.strokePattern != .solid
                     || (settings.tool == .pen && settings.penStyle != .ballpoint)
-                    || settings.tool == .pencil
                 if !needsEngineRebuild {
                     // Preserve the user's exact drawn stroke with zero geometric shift or thickness jump.
                     // Only densify genuinely sparse strokes along PencilKit's own spline and clamp sub-minimum widths.
@@ -638,14 +642,15 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 restyleSettings.stabilization = 0
                 if !settings.straightHighlighter { restyleSettings.highlighterStabilization = 0 }
                 var made = InkBuilder.strokes(samples, settings: restyleSettings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
-                // Keep constant-width wet ink aligned with PencilKit's live width while preserving
+                // Keep rebuilt wet ink aligned with PencilKit's live width while preserving
                 // variable-width modulation (pressure, sharpness, speed, tilt) from InkBuilder.
                 func median(_ values: [CGFloat]) -> CGFloat { let v = values.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }
                 let constantWidth = (settings.tool == .pen && settings.penStyle == .ballpoint) || (settings.tool == .marker && !settings.tape)
                 let drawn = median(points.map { finite($0.size.width, 0) })
                 let built = median(made.flatMap { $0.path.map(\PKStrokePoint.size.width) })
-                if constantWidth, drawn > 0, built > 0, abs(drawn / built - 1) > 0.02 {
-                    let ratio = drawn / built
+                if !settings.tape, drawn > 0, built > 0, abs(drawn / built - 1) > 0.02 {
+                    let rawRatio = drawn / built
+                    let ratio = constantWidth ? rawRatio : min(1.38, max(0.72, rawRatio))
                     made = made.map { s in
                         let controls = s.path.map { p in PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: p.size.width * ratio, height: p.size.height * ratio), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude) }
                         return PKStroke(ink: s.ink, path: PKStrokePath(controlPoints: controls, creationDate: s.path.creationDate), transform: s.transform, mask: s.mask, randomSeed: s.randomSeed)

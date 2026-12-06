@@ -33,8 +33,29 @@ struct NotebookPage: Identifiable, Codable, Hashable {
 }
 
 enum PageSize {
+    /// Standard A4 portrait dimensions in PDF points (210 × 297 mm at 72 dpi).
+    static let a4Width: Double = 595
+    static let a4Height: Double = 842
+    static let a4 = CGSize(width: a4Width, height: a4Height)
+
     /// Large logical canvas for single-surface infinite whiteboards (fast and memory-safe on iPadOS GPU/PencilKit).
     static let infiniteWhiteboard = CGSize(width: 8000, height: 8000)
+
+    /// Scales any imported PDF page's raw CropBox size to A4 width (595 pt) while preserving its exact
+    /// aspect ratio, so PDF pages and standard A4 notebook pages render at identical width and zoom
+    /// without distortion. Portrait A4-like pages (within 2%) snap cleanly to exact 595 × 842 pt.
+    static func normalizedToA4Width(_ raw: CGSize) -> CGSize {
+        guard raw.width.isFinite, raw.height.isFinite, raw.width > 0, raw.height > 0 else {
+            return a4
+        }
+        let aspect = Double(raw.height / raw.width)
+        let a4Aspect = a4Height / a4Width
+        if abs(aspect - a4Aspect) / a4Aspect < 0.02 {
+            return a4
+        }
+        let normalizedHeight = max(120, (a4Width * aspect).rounded())
+        return CGSize(width: a4Width, height: normalizedHeight)
+    }
 }
 
 enum NotebookKind: String, Codable { case notebook, whiteboard, flashcards }

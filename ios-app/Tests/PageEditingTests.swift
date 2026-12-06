@@ -106,7 +106,7 @@ import PDFKit
         XCTAssertEqual(try PageEditing.insertPDF(incoming, relativeTo: original.id, position: 0, bookID: book.id, store: store), 0)
         var edited = try XCTUnwrap(store.item(book.id))
         XCTAssertEqual(edited.pages.count, 3); XCTAssertEqual(edited.pages[2].id, original.id)
-        XCTAssertEqual(edited.pages[0].size, CGSize(width: 300, height: 200)); XCTAssertEqual(edited.pages[1].size, CGSize(width: 200, height: 300))
+        XCTAssertEqual(edited.pages[0].size, PageSize.normalizedToA4Width(CGSize(width: 300, height: 200))); XCTAssertEqual(edited.pages[1].size, PageSize.normalizedToA4Width(CGSize(width: 200, height: 300)))
         let filename = try XCTUnwrap(edited.pages[0].pdf)
         XCTAssertEqual(edited.pages[1].pdf, filename); XCTAssertEqual(edited.pages[1].pdfPage, 1)
         XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(filename)), source)

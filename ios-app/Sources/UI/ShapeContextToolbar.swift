@@ -31,7 +31,7 @@ struct ShapeContextToolbar: View {
 
             // Right group: [Line thickness/style | Color dot + chevron.down]
             HStack(spacing: 2) {
-                Button { strokeOptions = true } label: {
+                Button { colorOptions = false; strokeOptions.toggle() } label: {
                     VStack(spacing: 4) {
                         Capsule().fill(.white).frame(width: 16, height: 1.5)
                         Capsule().fill(.white).frame(width: 16, height: 2.5)
@@ -52,7 +52,7 @@ struct ShapeContextToolbar: View {
                 .accessibilityLabel("Stricheinstellungen")
                 .goodnotesPopover(isPresented: $strokeOptions) { StrokeOptionsPopover(settings: $settings) }
 
-                Button { colorOptions = true } label: {
+                Button { strokeOptions = false; colorOptions.toggle() } label: {
                     InkColorSwatch(
                         color: settings.color,
                         selected: colorOptions,
@@ -162,26 +162,79 @@ private struct ShapeOutlineDiamond: Shape {
 struct StrokeOptionsPopover: View {
     @Binding var settings: ToolSettings
     var presetIndex: Int? = nil
-    private var supportsPattern: Bool { true }
+    private let popoverSurface = Color(hex: "#1C1C1E")
+    private let cardSurface = Color(hex: "#2A2A2D")
+    private let activeBlue = Color(hex: "#3DA6FF")
+    private var supportsPattern: Bool { settings.tool != .marker }
+    private var widthSectionTitle: String {
+        switch settings.tool {
+        case .marker: return "STÄRKE DES TEXTMARKERS"
+        case .geometry, .shapes: return "LINIENSTÄRKE"
+        default: return "STÄRKE DES STIFTES"
+        }
+    }
     var body: some View {
         VStack(spacing: 0) {
-            HStack { OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.1), lineWidth: 0.75) }; Spacer(); Text("Stricheinstellungen").font(.system(size: 17, weight: .semibold)); Spacer() }.padding(10)
-            HStack(spacing: 4) {
-                ForEach(StrokePattern.allCases, id: \.self) { pattern in
-                    Button { settings.strokePattern = pattern } label: {
-                        VStack(spacing: 27) {
-                            Path { path in path.move(to: CGPoint(x: 0, y: 2)); path.addLine(to: CGPoint(x: 17, y: 2)) }.stroke(Theme.accent, style: StrokeStyle(lineWidth: 1.7, dash: pattern == .solid ? [] : (pattern == .dashed ? [3, 2.5] : [1, 2.5]))).frame(width: 17, height: 4)
-                            Text(pattern.rawValue).font(.system(size: 11)).lineLimit(1).frame(width: 70)
-                        }.frame(maxWidth: .infinity).frame(height: 94).background((supportsPattern ? settings.strokePattern == pattern : pattern == .solid) ? Theme.pill : .clear, in: RoundedRectangle(cornerRadius: 22))
-                    }.accessibilityAddTraits(settings.strokePattern == pattern ? .isSelected : [])
+            Text("Stricheinstellungen")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+            if supportsPattern {
+                HStack(spacing: 8) {
+                    ForEach(StrokePattern.allCases, id: \.self) { pattern in
+                        let selected = settings.strokePattern == pattern
+                        Button { settings.strokePattern = pattern } label: {
+                            VStack(spacing: 18) {
+                                Path { path in path.move(to: CGPoint(x: 0, y: 2)); path.addLine(to: CGPoint(x: 24, y: 2)) }
+                                    .stroke(selected ? activeBlue : Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: pattern == .solid ? [] : (pattern == .dashed ? [4.5, 3] : [0.5, 3.5])))
+                                    .frame(width: 24, height: 4)
+                                Text(pattern.rawValue)
+                                    .font(.system(size: 11, weight: selected ? .medium : .regular))
+                                    .foregroundStyle(selected ? .white : Theme.secondary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 78)
+                            .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .strokeBorder(activeBlue, lineWidth: 1.5)
+                                }
+                            }
+                        }
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
                 }
-            }.padding(.horizontal, 12).padding(.top, 13)
-            Text("STÄRKE DES STIFTES").font(.system(size: 12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 27).padding(.top, 32)
-            HStack(spacing: 18) {
-                Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), Double(settings.width / 2.83464567))).font(.system(size: 11)).frame(width: 64, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+            }
+            Text(widthSectionTitle)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.top, supportsPattern ? 22 : 8)
+            HStack(spacing: 14) {
+                Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), Double(settings.width / 2.83464567)))
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .frame(width: 62, alignment: .leading)
                 ReferenceSlider(value: Binding(get: { Double(settings.width / 2.83464567) }, set: { value in settings.width = CGFloat(value) * 2.83464567; if let presetIndex, settings.widthPresets.indices.contains(presetIndex) { settings.widthPresets[presetIndex] = settings.width } }), range: settings.tool == .marker ? 0.5...10 : 0.05...3, tapered: true)
-            }.padding(.horizontal, 27).frame(height: 44).padding(.top, 8).padding(.bottom, 20)
-        }.frame(width: 320).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 54)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 18)
+        }
+        .frame(width: 328)
+        .foregroundStyle(.white)
+        .background(popoverSurface)
+        .presentationBackground(popoverSurface)
+        .presentationCompactAdaptation(.popover)
+        .buttonStyle(.solidPlain)
     }
 }
 

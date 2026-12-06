@@ -163,4 +163,35 @@ import UIKit
         XCTAssertTrue(view.isUnderlined)
         XCTAssertEqual(view.snapshot().underline, true)
     }
+
+    func testPDFPageSizeNormalizesToA4Width() {
+        // High-DPI A4 scan snaps to exact A4 points (595 x 842).
+        let highResA4 = PageSize.normalizedToA4Width(CGSize(width: 2480, height: 3508))
+        XCTAssertEqual(highResA4.width, 595, accuracy: 0.01)
+        XCTAssertEqual(highResA4.height, 842, accuracy: 0.01)
+
+        // US Letter scales to 595 width while preserving aspect ratio.
+        let letter = PageSize.normalizedToA4Width(CGSize(width: 612, height: 792))
+        XCTAssertEqual(letter.width, 595, accuracy: 0.01)
+        XCTAssertEqual(letter.height, 770, accuracy: 1.0)
+
+        // 16:9 presentation slide scales to 595 width while preserving aspect ratio.
+        let slide = PageSize.normalizedToA4Width(CGSize(width: 1920, height: 1080))
+        XCTAssertEqual(slide.width, 595, accuracy: 0.01)
+        XCTAssertEqual(slide.height, 335, accuracy: 1.0)
+    }
+
+    func testStraightHighlighterSnapsNearlyHorizontalLines() throws {
+        var settings = ToolSettings()
+        settings.tool = .marker
+        settings.straightHighlighter = true
+        settings.highlighterStabilization = 0
+        // Slight 2-degree slant across 200 pt should snap cleanly horizontal (constant y).
+        let samples = (0...20).map { i in
+            InkSample(point: CGPoint(x: 20 + CGFloat(i) * 10, y: 100 + CGFloat(i) * 0.25), time: Double(i) / 120)
+        }
+        let stroke = try XCTUnwrap(build(samples, settings).first)
+        let ys = stroke.path.map(\.location.y)
+        XCTAssertLessThan((ys.max() ?? 0) - (ys.min() ?? 0), 0.1, "nearly horizontal highlight snaps flat")
+    }
 }

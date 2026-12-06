@@ -80,6 +80,15 @@ import PDFKit
         default: return "newToolbar/selection"
         }
     }
+    private func dismissAllPopovers() {
+        toolPopover = nil
+        moreTools = false
+        accessories = false
+        addingPage = false
+        sharing = false
+        moreDocument = false
+        pencilPalette = nil
+    }
     private func syncIdleTimer(active: Bool = true) {
         #if os(iOS)
         UIApplication.shared.isIdleTimerDisabled = active ? !goodnotesSettings.state.autoLockEnabled : false
@@ -373,10 +382,10 @@ import PDFKit
             ScrollView(.horizontal, showsIndicators: false) {
                 ZStack {
                     HStack(spacing: 0) {
-                        iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { sidebar = sidebar == .pages ? nil : .pages }
-                        iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { sidebar = sidebar == .search ? nil : .search }
-                        Button { sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
-                        iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } }
+                        iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { dismissAllPopovers(); sidebar = sidebar == .pages ? nil : .pages }
+                        iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { dismissAllPopovers(); sidebar = sidebar == .search ? nil : .search }
+                        Button { dismissAllPopovers(); sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
+                        iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { dismissAllPopovers(); commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } }
                         Button { toggleEditMode() } label: {
                             let asset = OriginalAssets.image(editMode.toolbarAssetName, in: OriginalAssets.toolbar) != nil ? editMode.toolbarAssetName : "navbar/pen"
                             if editMode.readOnly {
@@ -407,13 +416,13 @@ import PDFKit
                             .accessibilityAddTraits(editMode.showsDrawingTools ? .isSelected : [])
                         Spacer(minLength: 0)
                         if !settings.readOnly && !isInfiniteWhiteboard {
-                            Button { addingPage.toggle() } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.addPage)
+                            Button { let next = !addingPage; dismissAllPopovers(); addingPage = next } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.addPage)
                                 .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
                                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
-                        Button { sharing.toggle() } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.share)
+                        Button { let next = !sharing; dismissAllPopovers(); sharing = next } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.share)
                             .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
-                        Button { moreDocument.toggle() } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.accessibilityLabel(EditorChromeLabels.more)
+                        Button { let next = !moreDocument; dismissAllPopovers(); moreDocument = next } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
                             .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
                                 DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging)
                             }
@@ -430,7 +439,7 @@ import PDFKit
                             mainTool(secondary, name: secondaryToolAsset(secondary))
                                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
-                        Button { moreTools.toggle() } label: {
+                        Button { let next = !moreTools; dismissAllPopovers(); moreTools = next } label: {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -445,17 +454,19 @@ import PDFKit
                         }
                         if !settings.hiddenToolbarItems.contains("audio") {
                             iconButton("navbar/microphone", EditorChromeLabels.audioRecording, selected: panel == .audio) {
+                                dismissAllPopovers()
                                 commands.flush()
                                 panel = .audio
                             }
                         }
                         if !settings.hiddenToolbarItems.contains("accessories") {
-                        Button { accessories.toggle() } label: {
+                        Button { let next = !accessories; dismissAllPopovers(); accessories = next } label: {
                             ZStack(alignment: .topLeading) {
                                 OriginalIcon(name: "newToolbar/accessories3").position(x: 27.75, y: 22)
                                 Image(systemName: "chevron.down").font(.system(size: 9)).position(x: 47.5, y: 22)
                             }.frame(width: 66, height: 44)
                         }
+                            .buttonStyle(ToolbarPressStyle())
                             .accessibilityLabel("Zubehör").goodnotesPopover(isPresented: $accessories, arrowEdge: toolbarPopoverEdge) {
                                 ReferenceToolMenu(title: "Zubehör", entries: [("Zoom-Ansicht", "newToolbar/accessories/zoom"), ("Lineal", "newToolbar/accessories/ruler"), ("Zeitmesser", "newToolbar/accessories/timer")], enabled: [0, 1, 2]) { index in accessories = false; if index == 0 { commands.flush(); zoom.visible.toggle() } else if index == 1 { ruler.visible.toggle() } else if index == 2 { studyTimer.visible ? studyTimer.close() : studyTimer.start() } }
                             }
@@ -605,13 +616,23 @@ import PDFKit
         let selectedName = name + "_selected"
         let artwork = selected && OriginalAssets.image(selectedName, in: OriginalAssets.toolbar) != nil ? selectedName : name
         return Button {
-            if selected && [.geometry, .hand, .text, .elements].contains(tool) { return }
-            if selected { toolPopover = toolPopover == settings.tool ? nil : settings.tool }
-            else { toolPopover = nil; settings.tool = tool }
+            if selected {
+                if [.geometry, .hand, .text, .elements].contains(tool) {
+                    dismissAllPopovers()
+                    return
+                }
+                let activeTool = tool == .pen ? settings.tool : tool
+                let willOpen = toolPopover != activeTool
+                dismissAllPopovers()
+                if willOpen { toolPopover = activeTool }
+            } else {
+                dismissAllPopovers()
+                if tool == .pen { settings.tape = false }
+                settings.tool = tool
+            }
         } label: {
             OriginalIcon(name: artwork, size: 24, original: selected && artwork != name).foregroundStyle(selected ? Color(referenceHex: "#1D1B1B") : .white).frame(width: 44, height: 34).background(selected ? Color(hex: "#D8E6F8") : .clear, in: Capsule()).frame(width: 50, height: 44)
-        }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(tool.label).accessibilityAddTraits(settings.tool == tool ? .isSelected : [])
-            // The writing tools (pen, pencil, highlighter, tape, Draw Shape) show their options on the selected slot of the writing row.
+        }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(tool.label).accessibilityAddTraits(selected ? .isSelected : [])
             .goodnotesPopover(isPresented: Binding(get: { toolPopover == tool && tool != .pen }, set: { if !$0 && toolPopover == tool { toolPopover = nil } }), arrowEdge: toolbarPopoverEdge) { ToolOptionsView(tool: tool, settings: $settings, openMath: { toolPopover = nil; commands.flush(); panel = .math }) }
     }
     private var floatingControls: some View {
@@ -624,14 +645,20 @@ import PDFKit
                         ? 316
                         : (settings.tool == .laser
                             ? 276
-                            : min(660, 320 + CGFloat(min(contextColors.count, 6)) * 38))),
+                            : min(720, 380 + CGFloat(min(contextColors.count, 7)) * 38))),
                 max(260, geometry.size.width - 210)
             )
             let textPillWidth = min(500, max(260, geometry.size.width - 210))
             ZStack(alignment: undoTrailing ? .topTrailing : .topLeading) {
                 HStack(spacing: 0) {
-                    Button { commands.undo() } label: { OriginalIcon(name: "toolbar/tool_undo", size: 24).frame(width: 44, height: 45).opacity(commands.canUndo ? 1 : 0.5) }.accessibilityLabel("Widerrufen")
-                    Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.5) }.accessibilityLabel("Wiederholen")
+                    Button { commands.undo() } label: { OriginalIcon(name: "toolbar/tool_undo", size: 24).frame(width: 44, height: 45).opacity(commands.canUndo ? 1 : 0.42) }
+                        .buttonStyle(ToolbarPressStyle())
+                        .disabled(!commands.canUndo)
+                        .accessibilityLabel("Widerrufen")
+                    Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 24).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.42) }
+                        .buttonStyle(ToolbarPressStyle())
+                        .disabled(!commands.canRedo)
+                        .accessibilityLabel("Wiederholen")
                 }
                 .foregroundStyle(.white)
                 .frame(width: 89, height: 45)
@@ -669,7 +696,7 @@ import PDFKit
     private var contextPill: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             if settings.tool == .geometry {
-                ShapeContextToolbar(settings: $settings)
+                ShapeContextToolbar(settings: $settings, showsChrome: false)
             } else if settings.tool == .eraser {
                 EraserContextToolbar(settings: $settings, selectType: { toolPopover = .eraser }, clearPage: { handlePageAction(.clear, index: pageIndex) })
             } else if settings.tool == .laser {
@@ -677,13 +704,13 @@ import PDFKit
             } else {
                 PenFloatingSubBar(
                     settings: $settings,
-                    onOpenMath: { commands.flush(); panel = .math },
-                    onRemoveAllTapes: { commands.clear(.tape) },
+                    externalToolPopover: $toolPopover,
+                    onOpenMath: { toolPopover = nil; commands.flush(); panel = .math },
+                    onRemoveAllTapes: { toolPopover = nil; commands.clear(.tape) },
                     showsChrome: false
                 )
             }
         }.foregroundStyle(.white).floatingPill()
-            .goodnotesPopover(isPresented: $colorPopover) { InkColorPalette(settings: $settings) }
     }
     private var contextColors: [String] { ToolPalettes.row(for: settings.tool, current: settings.color) }
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }

@@ -159,11 +159,11 @@ struct InkQuickSwatchRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button { custom = Color(hex: settings.color); customSheet = true } label: {
-                    OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 44, height: 44).background(Theme.pill, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.1), lineWidth: 0.75) }
+                    OriginalIcon(name: "newToolbar/tool_settings", size: 22).frame(width: 38, height: 38).background(Color(hex: "#2A2A2D"), in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
                 }.accessibilityLabel("Eigene Farbe auswählen")
                 Spacer(minLength: 0); Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.system(size: 17)).padding(.horizontal, 15).frame(height: 44).background(Theme.pill, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.13), lineWidth: 0.75) } }
-            }.padding(10)
+                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.system(size: 15, weight: .medium)).padding(.horizontal, 14).frame(height: 36).background(Color(hex: "#2A2A2D"), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
+            }.padding(.horizontal, 14).padding(.vertical, 10)
             Picker("Farbpalette", selection: $tab) { Text("Voreinstellungen").tag(0); Text("Angepasst").tag(1); Text("Vorherige").tag(2) }.pickerStyle(.segmented).frame(height: 32).padding(.horizontal, 25).padding(.top, 12)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 24), count: 8), spacing: 24) {
@@ -184,7 +184,7 @@ struct InkQuickSwatchRow: View {
             }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 24).padding(.bottom, 24)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
-                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Color(hex: "#00B58B"))
+                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Color(hex: "#30D158"))
                     HStack { Text("Deckkraft"); Spacer(); Text("\(Int(settings.fillOpacity * 100))%").font(.system(size: 11)) }.frame(height: 14)
                     ReferenceSlider(value: $settings.fillOpacity).frame(height: 32)
                 }.font(.system(size: 14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)

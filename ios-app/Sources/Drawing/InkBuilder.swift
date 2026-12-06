@@ -43,7 +43,15 @@ enum InkBuilder {
         }
         let strength = CGFloat(settings.tool == .marker ? settings.highlighterStabilization : settings.stabilization)
         var smooth = stabilized(samples, strength: min(1, max(0, strength)))
-        if settings.tool == .marker && settings.straightHighlighter, let start = smooth.first?.point, let end = smooth.last?.point {
+        if settings.tool == .marker && settings.straightHighlighter, let start = smooth.first?.point, var end = smooth.last?.point {
+            // Snap nearly horizontal or vertical highlight passes cleanly to the axis (within ~5°), like Goodnotes.
+            let rawDX = end.x - start.x, rawDY = end.y - start.y
+            let rawLen = hypot(rawDX, rawDY)
+            if rawLen > 8 {
+                let slopeThreshold: CGFloat = 0.09 // ~5.1 degrees
+                if abs(rawDY) < abs(rawDX) * slopeThreshold { end.y = start.y }
+                else if abs(rawDX) < abs(rawDY) * slopeThreshold { end.x = start.x }
+            }
             let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
             if length > 0.01 {
                 for i in smooth.indices {
@@ -62,7 +70,13 @@ enum InkBuilder {
         switch settings.tool {
         case .marker: type = .marker
         case .pencil: type = .pencil
-        default: type = settings.penStyle == .fountain ? .fountainPen : .pen
+        default:
+            switch settings.penStyle {
+            case .fountain: type = .fountainPen
+            case .brush: type = .pen
+            case .ballpoint:
+                if #available(iOS 17.0, *) { type = .monoline } else { type = .pen }
+            }
         }
         // Never thinner than PencilKit draws the live line: a 0.05 mm pen showed while writing and then
         // vanished, because the finished stroke was a fraction of a pixel wide.

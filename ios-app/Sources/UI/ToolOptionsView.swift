@@ -35,7 +35,7 @@ import SwiftUI
                 .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
             Text(title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
                 .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
-        }.frame(width: bodySize.width, height: bodySize.height)
+        }.frame(width: bodySize.width).frame(idealHeight: min(bodySize.height, 580), maxHeight: min(bodySize.height, 580))
             .foregroundStyle(.white).background(popoverSurface).tint(activeBlue).buttonStyle(.solidPlain)
             .presentationBackground(popoverSurface).presentationCompactAdaptation(.popover)
             .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings) }
@@ -57,7 +57,16 @@ import SwiftUI
     }
     private var penPanel: some View {
         VStack(spacing: 0) {
-            StrokeSample(lineWidth: 5.5, pattern: settings.strokePattern).frame(width: 200, height: 61).offset(x: -0.5, y: 0.75).frame(height: 104)
+            let sampleUIColor = UIColor(hex: settings.color)
+            let sampleColor = sampleUIColor.isVeryDark ? Color.white : Color(hex: settings.color)
+            let previewWidth = min(9.0, max(1.8, settings.width * 1.45))
+            StrokeSample(color: sampleColor, lineWidth: previewWidth, pattern: settings.strokePattern)
+                .frame(width: 210, height: 56)
+                .frame(maxWidth: .infinity)
+                .frame(height: 86)
+                .background(cardSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             HStack(spacing: 8) {
                 ForEach(PenStyle.allCases, id: \.self) { style in
                     let base = "toolbar/tool_" + (style == .fountain ? "fountainpen" : (style == .brush ? "brushpen" : "ballpen"))

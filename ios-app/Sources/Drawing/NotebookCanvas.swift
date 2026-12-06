@@ -172,8 +172,11 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var userZoomed = false
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
-    private let pullIndicator = UILabel()
+    private let pullIndicator = UIButton(type: .system)
     private var pullReady = false
+    private var pullStarted = false
+    private var animateNextPageJump = false
+    private var dragStartOffset = CGPoint.zero
     private var zoomOverlayVisible = false
     private var zoomOverlayRect = CGRect.zero
     private let zoomTargetOverlay = ZoomTargetBoxOverlayView()
@@ -192,14 +195,29 @@ private final class InfiniteWhiteboardPatternView: UIView {
         scroll.delegate = self; scroll.minimumZoomScale = 0.1; scroll.maximumZoomScale = PageViewport.maximumZoom
         scroll.panGestureRecognizer.minimumNumberOfTouches = 2
         scroll.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
-        scroll.alwaysBounceVertical = true; scroll.showsHorizontalScrollIndicator = false
+        scroll.bounces = true
+        scroll.bouncesZoom = true
+        scroll.alwaysBounceVertical = true
+        scroll.alwaysBounceHorizontal = true
+        scroll.decelerationRate = .normal
+        scroll.delaysContentTouches = false
+        scroll.canCancelContentTouches = true
+        scroll.showsHorizontalScrollIndicator = false
 
-        pullIndicator.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        pullIndicator.textColor = .white
-        pullIndicator.backgroundColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.9)
-        pullIndicator.textAlignment = .center
-        pullIndicator.layer.cornerRadius = 15
-        pullIndicator.clipsToBounds = true
+        var pullConfig = UIButton.Configuration.plain()
+        pullConfig.baseForegroundColor = .white
+        pullConfig.imagePadding = 6
+        pullConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        pullIndicator.configuration = pullConfig
+        pullIndicator.backgroundColor = UIColor(hex: "#1C1C1E").withAlphaComponent(0.92)
+        pullIndicator.layer.cornerRadius = 17
+        pullIndicator.layer.cornerCurve = .continuous
+        pullIndicator.layer.borderWidth = 0.75
+        pullIndicator.layer.borderColor = UIColor.white.withAlphaComponent(0.16).cgColor
+        pullIndicator.layer.shadowColor = UIColor.black.cgColor
+        pullIndicator.layer.shadowOpacity = 0.28
+        pullIndicator.layer.shadowRadius = 10
+        pullIndicator.layer.shadowOffset = CGSize(width: 0, height: 4)
         pullIndicator.alpha = 0
         pullIndicator.isUserInteractionEnabled = false
         addSubview(pullIndicator)
@@ -354,13 +372,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
         if isInfiniteWhiteboard {
             scroll.alwaysBounceVertical = true
             scroll.alwaysBounceHorizontal = true
+            scroll.decelerationRate = .normal
             scroll.showsHorizontalScrollIndicator = false
             scroll.showsVerticalScrollIndicator = false
             scroll.minimumZoomScale = Self.whiteboardMinZoom
             scroll.maximumZoomScale = Self.whiteboardMaxZoom
         } else {
-            scroll.alwaysBounceVertical = !settings.horizontalPaging
-            scroll.alwaysBounceHorizontal = settings.horizontalPaging
+            scroll.alwaysBounceVertical = true
+            scroll.alwaysBounceHorizontal = true
+            scroll.decelerationRate = settings.horizontalPaging ? .fast : .normal
             scroll.showsHorizontalScrollIndicator = settings.horizontalPaging
             scroll.showsVerticalScrollIndicator = !settings.horizontalPaging
             scroll.maximumZoomScale = PageViewport.maximumZoom
@@ -377,7 +397,11 @@ private final class InfiniteWhiteboardPatternView: UIView {
         ensureEntries(around: index, includeVisible: !jump)
         if let requestedID {
             select(requestedID, notify: false)
-            if (jump || layoutChanged) && fitted { scrollToPage(requestedID) }
+            if (jump || layoutChanged) && fitted {
+                let shouldAnimate = animateNextPageJump
+                animateNextPageJump = false
+                scrollToPage(requestedID, animated: shouldAnimate)
+            }
         }
         for entry in entries.values { entry.coordinator.configure(settings) }
         if let selectedID { commands.target = entries[selectedID]?.coordinator }
@@ -546,9 +570,9 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 orderedFrames.append(frame)
                 placeholders[page.id]?.frame = frame
                 entries[page.id]?.viewport.content.frame = frame
-                y += page.size.height + 20
+                y += page.size.height + 16
             }
-            totalSize = CGSize(width: width, height: max(0, y - 20))
+            totalSize = CGSize(width: width, height: max(0, y - 16))
         }
         let scale = scroll.zoomScale
         stack.bounds = CGRect(origin: .zero, size: totalSize)
@@ -564,8 +588,8 @@ private final class InfiniteWhiteboardPatternView: UIView {
             inset = UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side)
         } else {
             let side = max(24, (bounds.width - scroll.contentSize.width) / 2)
-            let top = currentSettings.horizontalPaging ? max(60, (bounds.height - scroll.contentSize.height) / 2) : 60
-            let bottom = currentSettings.horizontalPaging ? max(24, (bounds.height - scroll.contentSize.height) / 2) : 20
+            let top = currentSettings.horizontalPaging ? max(60, (bounds.height - scroll.contentSize.height) / 2) : 64
+            let bottom = currentSettings.horizontalPaging ? max(24, (bounds.height - scroll.contentSize.height) / 2) : 44
             inset = UIEdgeInsets(top: top, left: side, bottom: bottom, right: side)
         }
         if scroll.contentInset != inset { scroll.contentInset = inset }
@@ -678,7 +702,8 @@ private final class InfiniteWhiteboardPatternView: UIView {
 
     private func updatePullToAdd() {
         guard !isInfiniteWhiteboard, !currentSettings.readOnly, onPullToAddPage != nil, scroll.isDragging else {
-            if pullIndicator.alpha > 0 { UIView.animate(withDuration: 0.15) { self.pullIndicator.alpha = 0 } }
+            if pullIndicator.alpha > 0 { UIView.animate(withDuration: 0.16) { self.pullIndicator.alpha = 0; self.pullIndicator.transform = CGAffineTransform(scaleX: 0.94, y: 0.94) } }
+            pullStarted = false
             return
         }
         let overscroll: CGFloat
@@ -689,24 +714,43 @@ private final class InfiniteWhiteboardPatternView: UIView {
             let maxOffsetY = max(-scroll.contentInset.top, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
             overscroll = scroll.contentOffset.y - maxOffsetY
         }
-        let threshold: CGFloat = 76
-        if overscroll > 14 {
+        let threshold: CGFloat = currentSettings.horizontalPaging ? 68 : 64
+        if overscroll > 12 {
+            if !pullStarted {
+                pullStarted = true
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
             let ready = overscroll >= threshold
             if ready != pullReady {
                 pullReady = ready
                 if ready { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
             }
-            pullIndicator.text = ready ? "Loslassen für neue Seite" : "Ziehen für neue Seite"
-            pullIndicator.sizeToFit()
-            let pillW = pullIndicator.bounds.width + 28, pillH: CGFloat = 30
+            let progress = min(1, max(0, (overscroll - 12) / (threshold - 12)))
+            var config = pullIndicator.configuration ?? UIButton.Configuration.plain()
+            let symbolName = ready ? "plus.circle.fill" : (currentSettings.horizontalPaging ? "arrow.left.circle" : "arrow.up.circle")
+            config.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+            var titleAttr = AttributedString(ready ? "Loslassen für neue Seite" : "Ziehen für neue Seite")
+            titleAttr.uiKit.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+            config.attributedTitle = titleAttr
+            config.baseForegroundColor = .white
+            pullIndicator.configuration = config
+            pullIndicator.backgroundColor = ready
+                ? UIColor(hex: "#0A84FF").withAlphaComponent(0.95)
+                : UIColor(hex: "#1C1C1E").withAlphaComponent(0.92)
+            let fitting = pullIndicator.sizeThatFits(CGSize(width: 260, height: 34))
+            let pillW = ceil(fitting.width), pillH: CGFloat = 34
             if currentSettings.horizontalPaging {
                 pullIndicator.frame = CGRect(x: bounds.width - pillW - 18, y: (bounds.height - pillH) / 2, width: pillW, height: pillH)
             } else {
-                pullIndicator.frame = CGRect(x: (bounds.width - pillW) / 2, y: bounds.height - pillH - 28, width: pillW, height: pillH)
+                pullIndicator.frame = CGRect(x: (bounds.width - pillW) / 2, y: bounds.height - pillH - safeAreaInsets.bottom - 24, width: pillW, height: pillH)
             }
-            pullIndicator.alpha = min(1, (overscroll - 14) / 40)
+            pullIndicator.alpha = min(1, progress * 1.2)
+            let scale = 0.92 + 0.08 * progress
+            pullIndicator.transform = CGAffineTransform(scaleX: scale, y: scale)
+            bringSubviewToFront(pullIndicator)
         } else {
             pullReady = false
+            pullStarted = false
             pullIndicator.alpha = 0
         }
     }
@@ -965,28 +1009,57 @@ private final class InfiniteWhiteboardPatternView: UIView {
             updateWhiteboardPill()
         }
     }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        dragStartOffset = scrollView.contentOffset
+    }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard !isInfiniteWhiteboard, currentSettings.horizontalPaging, !orderedFrames.isEmpty, scroll.zoomScale <= fittedZoomScale * 1.1 else { return }
-        let proposedCenterX = (targetContentOffset.pointee.x + bounds.width / 2) / scroll.zoomScale
-        var bestIdx = 0
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        for (i, frame) in orderedFrames.enumerated() {
-            let d = abs(frame.midX - proposedCenterX)
-            if d < bestDist { bestDist = d; bestIdx = i }
-        }
-        if abs(velocity.x) > 0.35, let current = visiblePageIndex {
-            bestIdx = velocity.x > 0 ? min(orderedFrames.count - 1, current + 1) : max(0, current - 1)
-        }
-        let targetX = orderedFrames[bestIdx].midX * scroll.zoomScale - bounds.width / 2
+        guard !isInfiniteWhiteboard, currentSettings.horizontalPaging, !orderedFrames.isEmpty, !pullReady else { return }
         let minX = -scroll.contentInset.left
         let maxX = max(minX, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
-        targetContentOffset.pointee.x = min(max(minX, targetX), maxX)
+        let current = visiblePageIndex ?? 0
+        if scroll.zoomScale <= fittedZoomScale * 1.15 {
+            let dragDelta = scroll.contentOffset.x - dragStartOffset.x
+            let pageSpan = max(1, orderedFrames[current].width * scroll.zoomScale)
+            var bestIdx = current
+            if abs(velocity.x) > 0.2 {
+                bestIdx = velocity.x > 0 ? min(orderedFrames.count - 1, current + 1) : max(0, current - 1)
+            } else if abs(dragDelta) > pageSpan * 0.28 {
+                bestIdx = dragDelta > 0 ? min(orderedFrames.count - 1, current + 1) : max(0, current - 1)
+            } else {
+                let proposedCenterX = (targetContentOffset.pointee.x + bounds.width / 2) / scroll.zoomScale
+                var bestDist = CGFloat.greatestFiniteMagnitude
+                for (i, frame) in orderedFrames.enumerated() {
+                    let d = abs(frame.midX - proposedCenterX)
+                    if d < bestDist { bestDist = d; bestIdx = i }
+                }
+            }
+            let targetX = orderedFrames[bestIdx].midX * scroll.zoomScale - bounds.width / 2
+            targetContentOffset.pointee.x = min(max(minX, targetX), maxX)
+        } else if abs(velocity.x) > 0.65 {
+            // Zoomed-in horizontal flick across a page boundary lands cleanly at the adjacent page's edge.
+            let currentFrame = orderedFrames[current]
+            let visible = stack.convert(scroll.bounds, from: scroll)
+            if velocity.x > 0, visible.maxX > currentFrame.maxX - 16, current + 1 < orderedFrames.count {
+                let nextFrame = orderedFrames[current + 1]
+                let targetX = nextFrame.minX * scroll.zoomScale - 24
+                targetContentOffset.pointee.x = min(max(minX, targetX), maxX)
+            } else if velocity.x < 0, visible.minX < currentFrame.minX + 16, current > 0 {
+                let prevFrame = orderedFrames[current - 1]
+                let targetX = prevFrame.maxX * scroll.zoomScale - bounds.width + 24
+                targetContentOffset.pointee.x = min(max(minX, targetX), maxX)
+            }
+        }
     }
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         let triggered = pullReady
         pullReady = false
-        UIView.animate(withDuration: 0.15) { self.pullIndicator.alpha = 0 }
+        pullStarted = false
+        UIView.animate(withDuration: 0.18) {
+            self.pullIndicator.alpha = 0
+            self.pullIndicator.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        }
         if triggered {
+            animateNextPageJump = true
             onPullToAddPage?()
         }
     }

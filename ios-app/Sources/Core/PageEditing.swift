@@ -21,7 +21,10 @@ import UIKit
     @discardableResult static func insert(relativeTo pageID: String, after: Bool, bookID: String, store: LibraryStore, paper: String? = nil, paperColor: String? = nil, atEnd: Bool = false) throws -> Int {
         var (item, index) = try locate(pageID, bookID: bookID, store: store)
         let source = item.pages[index]
-        var page = NotebookPage(width: source.width, height: source.height, paper: paper ?? source.paper, paperColor: paperColor ?? source.paperColor)
+        let isCompactPDF = source.pdf != nil && source.height < PageSize.a4Height * 0.75
+        let pageWidth = isCompactPDF ? PageSize.a4Width : source.width
+        let pageHeight = isCompactPDF ? PageSize.a4Height : source.height
+        var page = NotebookPage(width: pageWidth, height: pageHeight, paper: paper ?? source.paper, paperColor: paperColor ?? source.paperColor)
         page.rotation = source.rotation
         let position = atEnd ? item.pages.count : index + (after ? 1 : 0)
         item.pages.insert(page, at: position); item.modified = Date(); try commit(item, store: store)
@@ -37,9 +40,10 @@ import UIKit
         var pages: [NotebookPage] = []
         for number in 0..<pdf.pageCount {
             guard let page = pdf.page(at: number) else { throw NotebookError.invalid("Eine PDF-Seite konnte nicht geladen werden.") }
-            let size = page.bounds(for: .cropBox).size
-            guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0, size.width <= 100000, size.height <= 100000 else { throw NotebookError.invalid("Ungültige PDF-Seitengröße.") }
-            var created = NotebookPage(width: size.width, height: size.height, pdf: filename, pdfPage: number, paper: "blank")
+            let rawSize = page.bounds(for: .cropBox).size
+            guard rawSize.width.isFinite, rawSize.height.isFinite, rawSize.width > 0, rawSize.height > 0, rawSize.width <= 100000, rawSize.height <= 100000 else { throw NotebookError.invalid("Ungültige PDF-Seitengröße.") }
+            let size = PageSize.normalizedToA4Width(rawSize)
+            var created = NotebookPage(width: Double(size.width), height: Double(size.height), pdf: filename, pdfPage: number, paper: "blank")
             created.outlineTitle = outlineTitles[number]
             pages.append(created)
         }
