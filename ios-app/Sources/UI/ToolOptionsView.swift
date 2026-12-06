@@ -23,11 +23,11 @@ import SwiftUI
         default: return CGSize(width: 320, height: 200)
         }
     }
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
-    private let toggleTint = Color(hex: "#30D158")
-    private let activeBlue = Color(hex: "#3DA6FF")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
+    private let toggleTint = Theme.toggleGreen
+    private let activeBlue = Theme.activeBlue
 
     var body: some View {
         ZStack(alignment: .top) {

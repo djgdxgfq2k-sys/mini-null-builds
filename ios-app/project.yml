@@ -49,7 +49,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        NSMicrophoneUsageDescription: 'Aufnahme starten, wenn du im Ritter-Menü auf Start tippst oder dem Notiz-Agenten eine Frage sprichst. Die Sprache wird auf dem iPad erkannt.'
+        NSMicrophoneUsageDescription: 'Aufnahme starten, um Audio-Notizen aufzuzeichnen oder dem KI-Assistenten eine Frage zu sprechen. Die Sprache wird auf dem iPad erkannt.'
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSSpeechRecognitionUsageDescription: 'Deine gestartete Aufnahme lokal transkribieren.'

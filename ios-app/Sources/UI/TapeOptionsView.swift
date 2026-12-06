@@ -1,35 +1,12 @@
 import SwiftUI
 
-/// Width and colour buttons of the tape tool for the writing row (Goodnotes: 3.5 / 6.9 / 10.4 mm and tape colours).
-struct TapePillSection: View {
-    @Binding var settings: ToolSettings
-    var body: some View {
-        ForEach(Array(PenWidthModel.tapePresets.enumerated()), id: \.offset) { _, width in
-            Button { settings.tapeWidth = width } label: {
-                Capsule().fill(.white).frame(width: 17, height: min(14, max(3, width * 0.5)))
-                    .frame(width: 37, height: 37)
-                    .background(abs(settings.tapeWidth - width) < 0.01 ? Color(hex: "#484A4D") : .clear, in: RoundedRectangle(cornerRadius: 11))
-                    .frame(width: 44, height: 45)
-            }.accessibilityLabel("Tape-Breite \(PenWidthModel.label(points: width))")
-        }
-        ForEach(ToolPalettes.tape, id: \.self) { color in
-            Button { settings.tapeColor = color } label: {
-                Circle().fill(Color(hex: color)).frame(width: 20, height: 20)
-                    .overlay { if settings.tapeColor == color { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.black) } }
-                    .background { if settings.tapeColor == color { Circle().fill(Color(hex: "#484A4D")).frame(width: 30, height: 30) } }
-                    .frame(width: 44, height: 45)
-            }.accessibilityLabel("Tape-Farbe \(color)")
-        }
-    }
-}
-
 /// Options popover of the tape tool: preview, width, colour and "Alle Tapes entfernen".
 struct TapeOptionsPanel: View {
     @Binding var settings: ToolSettings
     var removeAll: (() -> Void)?
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let activeBlue = Color(hex: "#3DA6FF")
-    private let destructiveRed = Color(hex: "#FF453A")
+    private let cardSurface = Theme.card
+    private let activeBlue = Theme.activeBlue
+    private let destructiveRed = Theme.destructive
     var body: some View {
         VStack(spacing: 0) {
             ZStack {

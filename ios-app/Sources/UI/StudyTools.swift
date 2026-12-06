@@ -140,6 +140,7 @@ struct WritingAidsView: View {
     @Published var visible = false
     private var end: Date?
     private var ticker: Timer?
+    deinit { ticker?.invalidate() }
     func start(minutes: Double? = nil) {
         if let minutes { remaining = minutes * 60 }
         end = Date().addingTimeInterval(remaining); running = true; visible = true

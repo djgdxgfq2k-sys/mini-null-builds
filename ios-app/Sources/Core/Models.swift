@@ -436,6 +436,13 @@ enum Theme {
     static let toolbar = OriginalAssets.color("Background/DocumentView/colorNavPrimary", fallback: "#314B7B")
     static let pill = Color(hex: "#2A2C2C")
     static let popover = Color(hex: "#1B1C1C")
+    /// Unified iPadOS 26 dark-glass popover and sheet palette.
+    static let surface = Color(hex: "#1C1C1E")
+    static let card = Color(hex: "#2A2A2D")
+    static let divider = Color(hex: "#3A3A3D")
+    static let activeBlue = Color(hex: "#3DA6FF")
+    static let toggleGreen = Color(hex: "#30D158")
+    static let destructive = Color(hex: "#FF453A")
     static let libraryAccent = Color(referenceHex: "#3879BF")
     static let selectedRow = Color(referenceHex: "#343636")
     static let folders = [12, 10, 9, 14, 16, 11, 13, 4].map { ReferenceLayout.folderPalette[$0] }
@@ -454,8 +461,18 @@ extension UIColor {
     convenience init(hex: String) {
         let prefix = "display-p3:"
         let isDisplayP3 = hex.hasPrefix(prefix)
-        let value = isDisplayP3 ? String(hex.dropFirst(prefix.count)) : hex
-        let n = UInt64(value.trimmingCharacters(in: CharacterSet.alphanumerics.inverted), radix: 16) ?? 0
+        let slice = isDisplayP3 ? hex.dropFirst(prefix.count) : hex[...]
+        var n: UInt64 = 0
+        for byte in slice.utf8 {
+            let digit: UInt64
+            switch byte {
+            case 48...57: digit = UInt64(byte - 48)
+            case 65...70: digit = UInt64(byte - 55)
+            case 97...102: digit = UInt64(byte - 87)
+            default: continue
+            }
+            n = (n << 4) | digit
+        }
         let r = CGFloat((n >> 16) & 255) / 255, g = CGFloat((n >> 8) & 255) / 255, b = CGFloat(n & 255) / 255
         if isDisplayP3 { self.init(displayP3Red: r, green: g, blue: b, alpha: 1) }
         else { self.init(red: r, green: g, blue: b, alpha: 1) }

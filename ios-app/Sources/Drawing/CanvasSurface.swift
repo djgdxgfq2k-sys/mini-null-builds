@@ -152,8 +152,6 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var drawingRevision = 0
-    var toggleKnight: (() -> Void)?
-    var requestStudio: (() -> Void)?
     var reportError: (String) -> Void = { _ in }
     var didFinishErasing: (() -> Void)?
     var onNavigateToPDFPage: ((Int) -> Void)?
@@ -345,6 +343,10 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             needsSave = false
             // Debounced saves must not be lost if the app is suspended or killed from the app switcher.
             NotificationCenter.default.addObserver(self, selector: #selector(resignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        }
+        deinit {
+            pendingPersist?.cancel()
+            NotificationCenter.default.removeObserver(self)
         }
         @objc private func resignActive() { viewport?.inkInput.finishPendingStroke(); persist(force: false) }
         func attach(_ view: PageViewport) {
@@ -701,9 +703,6 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             drawing = start
             viewport?.inkInput.onCommit?(rebuilt)
             InkDiagnostics.log("after commit strokes=\(drawing.strokes.count) canvas=\(canvas.drawing.strokes.count) start=\(start.strokes.count) undo=\(canvas.undoManager?.canUndo ?? false)")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, weak canvas] in
-                InkDiagnostics.log("1s later strokes=\(self?.drawing.strokes.count ?? -1) canvas=\(canvas?.drawing.strokes.count ?? -1) alpha=\(canvas?.alpha ?? -1) hidden=\(canvas?.isHidden ?? true) overlay=\(self?.viewport?.inkDetail.isHidden == false)")
-            }
             // If the rebuilt strokes did not land, put PencilKit's stroke back instead of losing it.
             if drawing.strokes.count <= start.strokes.count, !(rebuilt.count == 1 && TapeInk.isProbe(rebuilt[0])) {
                 drawing = now; canvas.drawing = now; viewport?.inkDetail.update(now); persist()
@@ -2075,8 +2074,10 @@ enum InkDiagnostics {
     var context = "start"
     var lastScroll: CFTimeInterval = 0
     func start() {
+        #if DEBUG
         guard link == nil else { return }
         let l = CADisplayLink(target: self, selector: #selector(tick(_:))); l.add(to: .main, forMode: .common); link = l
+        #endif
     }
     @objc private func tick(_ l: CADisplayLink) {
         defer { last = l.timestamp }
@@ -2086,11 +2087,15 @@ enum InkDiagnostics {
         let scrolling = l.timestamp - lastScroll < 0.3 ? " scrolling" : ""
         InkDiagnostics.log(String(format: "hang %.0f ms in %@%@", gap * 1000, context, scrolling))
     }
-    /// Times a block on the main thread and logs it when it is slow.
+    /// Times a block on the main thread and logs it when it is slow (Debug builds only).
     static func measure<T>(_ label: String, _ body: () -> T) -> T {
+        #if DEBUG
         let start = CACurrentMediaTime(); let result = body()
         let ms = (CACurrentMediaTime() - start) * 1000
         if ms > 16 { InkDiagnostics.log(String(format: "slow %@ %.0f ms", label, ms)) }
         return result
+        #else
+        return body()
+        #endif
     }
 }

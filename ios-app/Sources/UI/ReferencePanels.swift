@@ -5,9 +5,9 @@ struct ReferenceToolMenu: View {
     let entries: [(String, String)]
     var enabled: Set<Int> = [0, 1, 2, 3]
     let action: (Int) -> Void
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
     var body: some View {
         VStack(spacing: 14) {
             Text(title).font(.system(size: 17, weight: .semibold)).padding(.top, 4)

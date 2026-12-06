@@ -9,6 +9,12 @@ import SwiftUI
         saved = defaults.stringArray(forKey: "nullmini.inkPalette.saved") ?? []
         recent = defaults.stringArray(forKey: "nullmini.inkPalette.recent") ?? []
     }
+    static func remember(_ color: String, defaults: UserDefaults = .standard) {
+        var recent = defaults.stringArray(forKey: "nullmini.inkPalette.recent") ?? []
+        recent.removeAll { $0 == color }
+        recent.insert(color, at: 0)
+        defaults.set(Array(recent.prefix(24)), forKey: "nullmini.inkPalette.recent")
+    }
     func remember(_ color: String) {
         recent.removeAll { $0 == color }; recent.insert(color, at: 0)
         recent = Array(recent.prefix(24)); defaults.set(recent, forKey: "nullmini.inkPalette.recent")
@@ -137,7 +143,7 @@ struct InkQuickSwatchRow: View {
     @State private var tab = 0
     @State private var editing = false
     @State private var customSheet = false
-    private let popoverSurface = Color(hex: "#1C1C1E")
+    private let popoverSurface = Theme.surface
     // Sampled from the tagged Display P3 capture IMG_0873; personal colors are loaded separately.
     static let presetColors = [
         "#E04F47", "#E78B42", "#F0CC4A", "#6FC35E", "#67B6D0", "#69A8F8", "#B18BE4", "#DE72AC",
@@ -184,7 +190,7 @@ struct InkQuickSwatchRow: View {
             }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 24).padding(.bottom, 24)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
-                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Color(hex: "#30D158"))
+                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Theme.toggleGreen)
                     HStack { Text("Deckkraft"); Spacer(); Text("\(Int(settings.fillOpacity * 100))%").font(.system(size: 11)) }.frame(height: 14)
                     ReferenceSlider(value: $settings.fillOpacity).frame(height: 32)
                 }.font(.system(size: 14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)
@@ -215,8 +221,9 @@ extension UIColor {
         return r * 0.2126 + g * 0.7152 + b * 0.0722 < 0.14
     }
     var displayP3Hex: String {
-        let target = CGColorSpace(name: CGColorSpace.displayP3)!
-        guard let source = cgColor.converted(to: target, intent: .defaultIntent, options: nil), let values = source.components, values.count >= 3 else { return rgbHex }
+        guard let target = CGColorSpace(name: CGColorSpace.displayP3),
+              let source = cgColor.converted(to: target, intent: .defaultIntent, options: nil),
+              let values = source.components, values.count >= 3 else { return rgbHex }
         func byte(_ value: CGFloat) -> Int { Int((min(max(value, 0), 1) * 255).rounded()) }
         return String(format: "display-p3:#%02X%02X%02X", byte(values[0]), byte(values[1]), byte(values[2]))
     }

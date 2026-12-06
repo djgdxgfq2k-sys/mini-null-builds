@@ -41,12 +41,12 @@ struct EraserContextToolbar: View {
 struct EraserAdvancedOptions: View {
     @Binding var settings: ToolSettings
     let clearPage: () -> Void
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
-    private let toggleTint = Color(hex: "#30D158")
-    private let activeBlue = Color(hex: "#3DA6FF")
-    private let destructiveRed = Color(hex: "#FF453A")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
+    private let toggleTint = Theme.toggleGreen
+    private let activeBlue = Theme.activeBlue
+    private let destructiveRed = Theme.destructive
 
     var body: some View {
         ZStack(alignment: .top) {

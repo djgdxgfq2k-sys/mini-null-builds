@@ -23,12 +23,9 @@ import PDFKit
     @State private var studying = false
     @State private var sidebar: EditorPanel?
     @State private var assistantDrawerOpen = false
-    @State private var colorPopover = false
-    @State private var writingMenu = false
     @State private var customizingToolbar = false
     @State private var moreTools = false
     @State private var accessories = false
-    @State private var widthPopover: Int?
     @State private var addingPage = false
     @State private var sharing = false
     @State private var moreDocument = false
@@ -306,7 +303,7 @@ import PDFKit
                 pageIndex = targetIdx
             }
         }
-        .onChange(of: settings.color) { _, color in InkPaletteStore().remember(color) }
+        .onChange(of: settings.color) { _, color in InkPaletteStore.remember(color) }
         .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new) }
         .onChange(of: settings.readOnly) { _, value in if value { pencilPalette = nil; addingPage = false } }
         .onChange(of: settings) { _, value in ToolSettingsStore.save(value) }
@@ -486,9 +483,9 @@ import PDFKit
             .animation(EditorMotion.selection, value: settings.tool)
     }
     private var secondaryToolsPopover: some View {
-        let surface = Color(hex: "#1C1C1E")
-        let card = Color(hex: "#2A2A2D")
-        let divider = Color(hex: "#3A3A3D")
+        let surface = Theme.surface
+        let card = Theme.card
+        let divider = Theme.divider
         return VStack(spacing: 12) {
             VStack(spacing: 0) {
                 secondaryToolRow(title: EditorTool.hand.label, asset: "newToolbar/selection", selected: settings.tool == .hand) {
@@ -594,23 +591,12 @@ import PDFKit
     private func toggleEditMode() {
         commands.flush()
         if !settings.readOnly {
-            toolPopover = nil
-            colorPopover = false
-            widthPopover = nil
-            moreTools = false
-            accessories = false
-            addingPage = false
-            pencilPalette = nil
+            dismissAllPopovers()
         }
         withAnimation(EditorMotion.editMode) {
             EditorEditModeTransition.applyToggle(to: &settings)
         }
     }
-    private func toolbarAction(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { OriginalIcon(name: name, size: 24).frame(width: 36, height: 36).frame(width: 50, height: 44) }
-            .buttonStyle(ToolbarPressStyle()).accessibilityLabel(label)
-    }
-    private var toolbarDivider: some View { Rectangle().fill(Color(referenceHex: "#5D7297")).frame(width: 0.5, height: 24).padding(.horizontal, 2) }
     private func mainTool(_ tool: EditorTool, name: String) -> some View {
         let selected = settings.tool == tool || (tool == .pen && [.marker, .shapes, .pencil].contains(settings.tool))
         let selectedName = name + "_selected"
@@ -714,45 +700,6 @@ import PDFKit
     }
     private var contextColors: [String] { ToolPalettes.row(for: settings.tool, current: settings.color) }
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
-    private func writingSlot(_ tool: EditorTool, label: String) -> some View {
-        let selected = settings.tool == tool && !(tool == .marker && settings.tape)
-        return Button { if selected { toolPopover = tool } else { toolPopover = nil; settings.tape = false; settings.tool = tool } } label: {
-            HStack(spacing: 0) {
-                WritingToolIcon(base: writingArtwork(tool), selected: selected, color: settings.color(for: tool), colorLayer: writingColorLayer(tool))
-                if selected { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 10) }
-            }.frame(width: selected ? 54 : 44, height: 36)
-                .background(selected ? Color(referenceHex: "#4D8292") : .clear, in: RoundedRectangle(cornerRadius: 11))
-                .frame(height: 45)
-        }.accessibilityLabel(label).accessibilityAddTraits(selected ? .isSelected : [])
-            // Tapping the selected tool or holding any slot opens that tool's options, like Goodnotes.
-            .goodnotesPopover(isPresented: Binding(get: { toolPopover == tool && !tapeSelected }, set: { if !$0 && toolPopover == tool { toolPopover = nil } }), arrowEdge: .top) { ToolOptionsView(tool: tool, settings: $settings, openMath: { toolPopover = nil; commands.flush(); panel = .math }) }
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                if !selected { settings.tape = false; settings.tool = tool }
-                toolPopover = tool
-            })
-    }
-    private func writingArtwork(_ tool: EditorTool) -> String {
-        switch tool {
-        case .pencil: return "newToolbar/writing_tools/tools/pencil"
-        case .marker: return "newToolbar/writing_tools/tools/highlighter"
-        case .shapes: return "newToolbar/pen_shapes"
-        default: return "newToolbar/writing_tools/tools/" + (settings.penStyle == .fountain ? "fountain_pen" : (settings.penStyle == .brush ? "brush_pen" : "ball_pen"))
-        }
-    }
-    private func writingColorLayer(_ tool: EditorTool) -> String {
-        switch tool {
-        case .pencil: return "_selected_color"
-        case .marker: return "_selected_color_" + (settings.straightHighlighter ? "straight" : "freehand")
-        case .shapes: return ""
-        default: return "_selected_color_" + (settings.strokePattern == .dashed ? "dashed" : (settings.strokePattern == .dotted ? "dotted" : "solid"))
-        }
-    }
-    private var penAsset: String {
-        if settings.tool == .pencil { return "toolbar/tool_hb_pencil" }
-        if settings.tool == .marker { return "toolbar/tool_highlighter" }
-        if settings.tool == .shapes { return "toolbar/tool_shapes" }
-        return "toolbar/tool_" + (settings.penStyle == .fountain ? "fountainpen" : (settings.penStyle == .brush ? "brushpen" : "ballpen"))
-    }
     private func iconButton(_ name: String, _ label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
         let canvas: CGFloat = name == "navbar/search" ? 44 : (name == "navbar/microphone" ? 36 : 24)
         return Button(action: action) { OriginalIcon(name: name, size: canvas).frame(width: 36, height: 36).background(selected ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(label)

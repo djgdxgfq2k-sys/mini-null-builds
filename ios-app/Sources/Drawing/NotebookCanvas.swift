@@ -173,6 +173,8 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
     private let pullIndicator = UIButton(type: .system)
+    private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private var pullReady = false
     private var pullStarted = false
     private var animateNextPageJump = false
@@ -688,13 +690,13 @@ private final class InfiniteWhiteboardPatternView: UIView {
 
     @objc private func handleTwoFingerUndo(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended, !currentSettings.readOnly else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightHaptic.impactOccurred()
         commands.undo()
     }
 
     @objc private func handleThreeFingerRedo(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended, !currentSettings.readOnly else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightHaptic.impactOccurred()
         commands.redo()
     }
 
@@ -718,12 +720,13 @@ private final class InfiniteWhiteboardPatternView: UIView {
         if overscroll > 12 {
             if !pullStarted {
                 pullStarted = true
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                lightHaptic.impactOccurred()
+                mediumHaptic.prepare()
             }
             let ready = overscroll >= threshold
             if ready != pullReady {
                 pullReady = ready
-                if ready { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                if ready { mediumHaptic.impactOccurred() }
             }
             let progress = min(1, max(0, (overscroll - 12) / (threshold - 12)))
             var config = pullIndicator.configuration ?? UIButton.Configuration.plain()
@@ -947,7 +950,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
 
     @objc private func handleRecenterWhiteboard() {
         guard isInfiniteWhiteboard, fitted, !pages.isEmpty else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        lightHaptic.impactOccurred()
         let targetScale = Self.whiteboardInitialZoom
         let target = whiteboardRecenterTarget()
         UIView.animate(

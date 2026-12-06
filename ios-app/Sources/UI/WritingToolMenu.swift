@@ -4,9 +4,9 @@ struct WritingToolMenu: View {
     let pencil: () -> Void
     let customize: () -> Void
     var tape: () -> Void = {}
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
 
     var body: some View {
         VStack(spacing: 14) {
@@ -53,11 +53,11 @@ struct ToolbarCustomizationView: View {
     @Binding var settings: ToolSettings
     private let tools: [EditorTool] = [.lasso, .pen, .eraser, .geometry, .laser]
     private let extras = [("text", "Text"), ("elements", "Elemente"), ("image", "Bilder"), ("sticky", "Notizzettel"), ("audio", "Aufnahmen"), ("accessories", "Zubehör")]
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
-    private let toggleTint = Color(hex: "#30D158")
-    private let activeBlue = Color(hex: "#3DA6FF")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
+    private let toggleTint = Theme.toggleGreen
+    private let activeBlue = Theme.activeBlue
 
     var body: some View {
         NavigationStack {

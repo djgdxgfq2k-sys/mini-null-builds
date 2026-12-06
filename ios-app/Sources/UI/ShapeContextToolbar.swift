@@ -162,9 +162,9 @@ private struct ShapeOutlineDiamond: Shape {
 struct StrokeOptionsPopover: View {
     @Binding var settings: ToolSettings
     var presetIndex: Int? = nil
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let activeBlue = Color(hex: "#3DA6FF")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let activeBlue = Theme.activeBlue
     private var supportsPattern: Bool { settings.tool != .marker }
     private var widthSectionTitle: String {
         switch settings.tool {

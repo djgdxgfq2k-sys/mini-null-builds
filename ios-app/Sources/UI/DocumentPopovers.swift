@@ -83,13 +83,13 @@ struct PageAddPopover: View {
 }
 
 private enum PopoverPalette {
-    static let surface = Color(hex: "#1C1C1E")
-    static let card = Color(hex: "#2A2A2D")
-    static let divider = Color(hex: "#3A3A3D")
+    static let surface = Theme.surface
+    static let card = Theme.card
+    static let divider = Theme.divider
     static let secondaryText = Color(hex: "#8E8E93")
     static let chevron = Color(hex: "#6E6E73")
-    static let checkmark = Color(hex: "#3DA6FF")
-    static let destructive = Color(hex: "#FF453A")
+    static let checkmark = Theme.activeBlue
+    static let destructive = Theme.destructive
     static let width: CGFloat = 336
     static let cardRadius: CGFloat = 20
     static let rowHeight: CGFloat = 50
