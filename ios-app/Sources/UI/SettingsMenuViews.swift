@@ -963,12 +963,6 @@ struct GoodnotesActionRow: View {
                 }
             }
         }
-        .sheet(isPresented: $customizingToolbar) {
-            ToolbarCustomizationView(settings: $toolSettings)
-        }
-        .onChange(of: toolSettings) { _, updated in
-            ToolSettingsStore.save(updated)
-        }
     }
 }
 
@@ -1009,12 +1003,6 @@ struct GoodnotesActionRow: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $customizingToolbar) {
-            ToolbarCustomizationView(settings: $toolSettings)
-        }
-        .onChange(of: toolSettings) { _, updated in
-            ToolSettingsStore.save(updated)
         }
     }
 }
@@ -1152,12 +1140,6 @@ struct GoodnotesActionRow: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $customizingToolbar) {
-            ToolbarCustomizationView(settings: $toolSettings)
-        }
-        .onChange(of: toolSettings) { _, updated in
-            ToolSettingsStore.save(updated)
         }
     }
 }
