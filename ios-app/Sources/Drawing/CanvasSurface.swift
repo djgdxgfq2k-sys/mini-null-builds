@@ -1489,6 +1489,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     }
     @objc private func tap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: document)
+        if LectureReplay.isActive, LectureReplay.handleTap(at: p, drawing: canvas.drawing) { return } // tap note = lecture audio
         if tool == .eraser || tool == .laser { return } // Dedicated zero-lag recognizers handle eraser and laser contact.
         if tool == .text && textWritable {
             if let existing = boxes.last(where: { $0.frame.insetBy(dx: -4, dy: -4).contains(p) }) {

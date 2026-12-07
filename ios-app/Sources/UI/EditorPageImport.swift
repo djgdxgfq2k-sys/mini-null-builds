@@ -16,6 +16,8 @@ struct PageMediaRequest: Identifiable, Equatable {
     let commands: CanvasCommands
     @Binding var pageIndex: Int
     @Binding var request: PageMediaRequest?
+    /// Called after a scan or camera import created a page: the scanned images and the new page's index (companion solve offer).
+    var onScanImported: (([UIImage], Int) -> Void)? = nil
     @State private var activeRequest: PageMediaRequest?
     @State private var photo: PhotosPickerItem?
     @State private var busy = false
@@ -70,14 +72,26 @@ struct PageMediaRequest: Identifiable, Equatable {
     private func presented(_ kind: PageMediaKind) -> Binding<Bool> { Binding(get: { request?.kind == kind }, set: { if !$0 { request = nil } }) }
     private func insert(_ images: [UIImage], target: PageMediaRequest) {
         guard !images.isEmpty else { busy = false; return }
-        do { let url = try DocumentMediaPDF.write(images); insert(url, target: target, temporary: true) }
+        // Smart-Scan: flatten angled shots, remove shadows/glare (whiteboard -> clean page) before the PDF is made.
+        if SmartScanSettings.enabled, [.scan, .camera, .photos].contains(target.kind) {
+            busy = true
+            Task { insertPrepared(await SmartScanService.cleanAll(images), target: target) }
+            return
+        }
+        insertPrepared(images, target: target)
+    }
+    private func insertPrepared(_ images: [UIImage], target: PageMediaRequest) {
+        do { let url = try DocumentMediaPDF.write(images); insert(url, target: target, temporary: true, scanned: (target.kind == .scan || target.kind == .camera) ? images : nil) }
         catch { busy = false; store.error = error.localizedDescription }
     }
-    private func insert(_ url: URL, target: PageMediaRequest, temporary: Bool = false) {
+    private func insert(_ url: URL, target: PageMediaRequest, temporary: Bool = false, scanned: [UIImage]? = nil) {
         busy = true
         commands.afterInput(onFailure: { busy = false; request = nil; if temporary { try? FileManager.default.removeItem(at: url) } }) {
             defer { busy = false; request = nil; if temporary { try? FileManager.default.removeItem(at: url) } }
-            do { pageIndex = try PageEditing.insertPDF(url, relativeTo: target.anchorID, position: target.position, bookID: bookID, store: store) }
+            do {
+                pageIndex = try PageEditing.insertPDF(url, relativeTo: target.anchorID, position: target.position, bookID: bookID, store: store)
+                if let scanned { onScanImported?(scanned, pageIndex) }
+            }
             catch { store.error = error.localizedDescription }
         }
     }
