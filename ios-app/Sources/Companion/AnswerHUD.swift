@@ -10,6 +10,13 @@ import SwiftUI
     @GestureState private var drag: CGSize = .zero
     @AppStorage("nullmini.companion.hud.diagnostics") private var showDiagnostics = false
     @State private var showCalibration = false
+    @State private var showSprint = false
+    @State private var showDiagramPrompt = false
+    @State private var diagramPrompt = ""
+    @State private var exportFile: ExportFile?
+    @AppStorage("nullmini.sprint.subject") private var subject = ""
+
+    private struct ExportFile: Identifiable { let url: URL; var id: URL { url } }
 
     private let cardWidth: CGFloat = 320
     private let margin: CGFloat = 12
@@ -33,6 +40,16 @@ import SwiftUI
         .coordinateSpace(name: "hud")
         .animation(.easeInOut(duration: 0.18), value: collapsed)
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
+        .fullScreenCover(isPresented: $showSprint) { ExamSprintView(controller: controller) { showSprint = false } }
+        .sheet(item: $exportFile) { file in ShareView(url: file.url) { exportFile = nil } }
+        .alert("Diagramm zeichnen", isPresented: $showDiagramPrompt) {
+            TextField("z.B. f(x)=x² mit Tangente bei x=1", text: $diagramPrompt)
+            Button("Zeichnen") { controller.drawDiagram(prompt: diagramPrompt) }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Graph, Kräfte, Schaltkreis, Welle, Linse, Ablauf oder beschriftete Skizze. Wird an eine freie Stelle der Seite gezeichnet.")
+        }
+        .task { await controller.refreshObsidian() }
     }
 
     private func clamped(_ p: CGPoint, in bounds: CGSize, card: CGSize) -> CGPoint {
@@ -95,6 +112,9 @@ import SwiftUI
                     Text(controller.explanation).font(.system(size: 12))
                 }.foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !controller.busyMessage.isEmpty {
+                HStack(spacing: 6) { ProgressView().controlSize(.small); Text(controller.busyMessage).font(.system(size: 12)) }
+            }
             if !controller.statusMessage.isEmpty {
                 Text(controller.statusMessage).font(.system(size: 12)).foregroundStyle(.orange)
             }
@@ -107,11 +127,25 @@ import SwiftUI
                 .buttonStyle(.bordered).tint(controller.listening ? .green : .gray).accessibilityLabel(controller.listening ? "Zuhören beenden" : "Zuhören starten")
                 Button { controller.answerLastQuestion() } label: { Label("Letzte Frage", systemImage: "bolt.fill").font(.system(size: 13, weight: .semibold)) }
                     .buttonStyle(.borderedProminent)
+                Button { showSprint = true } label: { Image(systemName: "graduationcap.fill").frame(width: 34, height: 34) }
+                    .buttonStyle(.bordered).accessibilityLabel("Exam Sprint")
                 Spacer(minLength: 0)
                 Menu {
                     Button("Antwort auf Seite schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
                     Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
+                    Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { diagramPrompt = ""; showDiagramPrompt = true }
                     if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
+                    Divider()
+                    Button("Mit Obsidian synchronisieren", systemImage: "arrow.triangle.2.circlepath") { controller.syncObsidian(subject: subject) }
+                    Toggle(isOn: Binding(get: { controller.obsidianAuto }, set: { controller.setObsidianAuto($0) })) {
+                        Label("Obsidian Auto-Sync", systemImage: "bolt.horizontal.circle")
+                    }
+                    Button("Als .goodnotes exportieren", systemImage: "square.and.arrow.up") {
+                        Task {
+                            let title = "Mini-Null " + Date().formatted(date: .numeric, time: .omitted)
+                            if let url = await controller.exportGoodnotes(title: title) { exportFile = ExportFile(url: url) }
+                        }
+                    }
                     Divider()
                     Button("Handschrift kalibrieren", systemImage: "signature") { showCalibration = true }
                     Button(showDiagnostics ? "Diagnose ausblenden" : "Diagnose anzeigen", systemImage: "stethoscope") { showDiagnostics.toggle() }

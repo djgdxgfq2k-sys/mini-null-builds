@@ -34,6 +34,9 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     @Published private(set) var diagnostics: [DiagnosticLine] = []
     @Published private(set) var diagnosticsRunning = false
     @Published private(set) var aiRoute = "–"
+    @Published private(set) var obsidianAuto = false
+    @Published private(set) var obsidianReady = false
+    @Published private(set) var busyMessage = ""
 
     let audioSocket = CompanionSocket(path: "/ws/audio")
     let inkSocket = CompanionSocket(path: "/ws/ink")
@@ -230,6 +233,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         func text(_ key: String) -> String { (frame[key] as? String) ?? "" }
         switch frame["type"] as? String {
         case "status": statusMessage = text("message")
+        case "diagram": statusMessage = "Zeichne Diagramm …"
         case "explanation":
             let spoken = text("answer")
             if !spoken.isEmpty { answer = spoken }
@@ -354,6 +358,113 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         }
         if let last = (status["last_route"] as? [String: Any])?["provider"] as? String { text += " · zuletzt: \(last)" }
         return DiagnosticLine(ok: active != nil, text: text)
+    }
+
+    // MARK: Diagrams, Obsidian, .goodnotes export, Exam Sprint material
+
+    /// Asks the server to sketch a diagram (free text like "Kräftediagramm schiefe Ebene" or "f(x)=x² mit Tangente
+    /// bei x=1") in a free spot of the current page. Existing ink and the printed page are sent so nothing is covered.
+    func drawDiagram(prompt: String) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let commands, let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        commands.flush()
+        let page = source.pages[currentPageIndex], directory = source.directory, index = currentPageIndex
+        let toDisplay = ServerInkDecoder.displayToNative(quarterTurns: page.quarterTurns, nativeSize: page.nativeSize).inverted()
+        let bounds = commands.snapshot().strokes.map { $0.renderBounds.applying(toDisplay) }
+        statusMessage = "Diagramm wird geplant …"
+        Task {
+            let boxes = await Task.detached(priority: .userInitiated) { CompanionController.mergedBoxes(bounds) }.value
+            let image = try? await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
+            let b64 = await Task.detached(priority: .userInitiated) { image.flatMap { CompanionController.jpegBase64($0) } }.value
+            let id = UUID().uuidString
+            var message: [String: Any] = ["type": "draw_diagram", "request_id": id, "page_index": index, "prompt": text,
+                                          "page_size": [Double(page.size.width), Double(page.size.height)],
+                                          "existing_boxes": boxes.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }]
+            if let b64 { message["image_b64"] = b64 }
+            activeJob = id; inkJobRunning = true
+            let sent = await inkSocket.sendJSONWhenConnected(message)
+            if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+        }
+    }
+
+    /// Stroke bounds merged into blocks (fewer, larger boxes for the server's collision check; at most `limit`).
+    nonisolated static func mergedBoxes(_ rects: [CGRect], gap: CGFloat = 6, limit: Int = 500) -> [CGRect] {
+        var merged: [CGRect] = []
+        for r in rects.filter({ !$0.isNull && !$0.isInfinite && $0.width.isFinite && $0.height.isFinite }).sorted(by: { $0.minY < $1.minY }) {
+            var box = r
+            while let i = merged.firstIndex(where: { $0.insetBy(dx: -gap, dy: -gap).intersects(box) }) {
+                box = box.union(merged.remove(at: i))
+            }
+            merged.append(box)
+        }
+        if merged.count > limit {   // still too many: fold the smallest into horizontal bands
+            merged.sort { $0.width * $0.height > $1.width * $1.height }
+            let rest = merged[limit - 1 ..< merged.count].reduce(CGRect.null) { $0.union($1) }
+            merged = Array(merged.prefix(limit - 1)) + [rest]
+        }
+        return merged
+    }
+
+    func refreshObsidian() async {
+        guard let result = try? await CompanionHTTP.request("/companion/obsidian/settings") else { obsidianReady = false; return }
+        let body = result.body
+        obsidianAuto = (body["auto"] as? Bool) ?? false
+        obsidianReady = (body["vault_exists"] as? Bool) ?? false
+    }
+
+    func setObsidianAuto(_ on: Bool) {
+        Task {
+            do {
+                let (body, _) = try await CompanionHTTP.request("/companion/obsidian/settings", method: "POST", json: ["auto": on])
+                obsidianAuto = (body["auto"] as? Bool) ?? on
+                obsidianReady = (body["vault_exists"] as? Bool) ?? false
+                statusMessage = on ? (obsidianReady ? "Obsidian-Auto-Sync an" : "Auto-Sync an, aber Vault-Ordner fehlt am Server") : "Obsidian-Auto-Sync aus"
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    func setObsidianNote(subject: String, title: String) {
+        Task { _ = try? await CompanionHTTP.request("/companion/obsidian/settings", method: "POST", json: ["subject": subject, "title": title]) }
+    }
+
+    func syncObsidian(subject: String = "", title: String = "") {
+        Task {
+            do {
+                let (body, _) = try await CompanionHTTP.request("/companion/obsidian/sync", method: "POST", json: ["subject": subject, "title": title], timeout: 20)
+                let added = (body["added"] as? NSNumber)?.intValue ?? 0
+                let name = ((body["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }) ?? ""
+                statusMessage = added > 0 ? "Obsidian: \(added) Abschnitt(e) → \(name)" : "Obsidian: nichts Neues"
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    /// Exports every page of the open notebook (own + AI strokes) as an editable .goodnotes file and returns its URL.
+    func exportGoodnotes(title: String) async -> URL? {
+        guard let source = pageSource?() else { statusMessage = "Kein Dokument offen."; return nil }
+        commands?.flush()
+        busyMessage = "Exportiere \(source.pages.count) Seite(n) …"
+        defer { busyMessage = "" }
+        do {
+            let pages = source.pages, directory = source.directory
+            let payload = try await Task.detached(priority: .userInitiated) { try GoodnotesInkExport.payload(pages: pages, directory: directory, title: title) }.value
+            let data = try await CompanionHTTP.download("/companion/export-goodnotes", json: payload, timeout: 180)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(GoodnotesInkExport.fileName(title))
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            statusMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// The current page as JPEG base64 (Exam Sprint material). `nil` when no notebook is open.
+    func currentPageImageBase64() async -> String? {
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return nil }
+        commands?.flush()
+        let page = source.pages[currentPageIndex], directory = source.directory
+        let image = try? await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
+        guard let image else { return nil }
+        return await Task.detached(priority: .userInitiated) { CompanionController.jpegBase64(image) }.value
     }
 
     // MARK: Helpers
