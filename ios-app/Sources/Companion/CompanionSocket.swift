@@ -39,14 +39,15 @@ struct CompanionConfig: Equatable {
     }
 
     /// `ws://host:port/path?session_id=…&resume_from=N`, or `wss://` when TLS is on.
-    func url(path: String, sessionID: String, resumeFrom: Int) -> URL? {
+    /// `metadata` is appended after the resume items (subject / notebook_memory, see `StudyContextDefaults`).
+    func url(path: String, sessionID: String, resumeFrom: Int, metadata: [URLQueryItem] = []) -> URL? {
         var c = URLComponents()
         c.scheme = tls ? "wss" : "ws"
         c.host = host.trimmingCharacters(in: .whitespaces)
         c.port = port
         c.path = path
         c.queryItems = [URLQueryItem(name: "session_id", value: sessionID), URLQueryItem(name: "resume_from", value: String(max(0, resumeFrom)))]
-            + StudyContextDefaults.queryItems()  // subject / notebook_memory metadata (SubjectPreset.swift)
+            + metadata
         guard let host = c.host, !host.isEmpty else { return nil }
         return c.url
     }
@@ -202,7 +203,7 @@ enum CompanionHTTP {
 
     private func open() {
         guard wanted, task == nil else { return }
-        guard let url = config.url(path: path, sessionID: sessionID, resumeFrom: tracker.last) else {
+        guard let url = config.url(path: path, sessionID: sessionID, resumeFrom: tracker.last, metadata: StudyContextDefaults.queryItems()) else {
             state = .failed(AgentSocketError.invalidAddress.localizedDescription); return
         }
         var request = URLRequest(url: url)

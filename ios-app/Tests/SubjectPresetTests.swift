@@ -38,7 +38,7 @@ final class SubjectPresetTests: XCTestCase {
 
     func testSocketURLCarriesSubjectMetadata() {
         let config = CompanionConfig(host: "dell.tail", port: 8000, token: "t", tls: false)
-        let url = config.url(path: "/ws/ink", sessionID: "abcdefgh", resumeFrom: 3)
+        let url = config.url(path: "/ws/ink", sessionID: "abcdefgh", resumeFrom: 3, metadata: StudyContextDefaults.queryItems(defaults))
         let names = URLComponents(url: url!, resolvingAgainstBaseURL: false)?.queryItems?.map(\.name) ?? []
         XCTAssertTrue(names.contains("subject"))
         XCTAssertTrue(names.contains("notebook_memory"))
