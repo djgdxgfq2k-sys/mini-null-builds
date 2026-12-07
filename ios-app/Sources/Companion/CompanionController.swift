@@ -31,6 +31,9 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     @Published private(set) var statusMessage = ""
     @Published private(set) var inkJobRunning = false
     @Published var solveOffer: SolveOffer?
+    @Published private(set) var diagnostics: [DiagnosticLine] = []
+    @Published private(set) var diagnosticsRunning = false
+    @Published private(set) var aiRoute = "–"
 
     let audioSocket = CompanionSocket(path: "/ws/audio")
     let inkSocket = CompanionSocket(path: "/ws/ink")
@@ -43,6 +46,8 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private var activeJob: String?
     private var lastAnswerPageIndex = 0
     private var forwarding: [AnyCancellable] = []
+    private var diagJob: (id: String, started: Date)?
+    private var diagFirstInkMillis: Int?
 
     init() {
         streamer = LiveAudioStreamer(socket: audioSocket)
@@ -50,7 +55,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         forwarding = [audioSocket.objectWillChange, inkSocket.objectWillChange, streamer.objectWillChange]
             .map { $0.sink { [weak self] _ in self?.objectWillChange.send() } }
         audioSocket.onFrame = { [weak self] in self?.handleAudio($0) }
-        audioSocket.onConnected = { [weak self] _ in self?.streamer.socketConnected() }
+        audioSocket.onConnected = { [weak self] hello in self?.streamer.socketConnected(hello) }
         inkSocket.onFrame = { [weak self] in self?.handleInk($0) }
         inkSocket.onConnected = { [weak self] hello in self?.inkReconnected(hello) }
     }
@@ -232,7 +237,12 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             question = ""
             if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
         case "ink_strokes":
-            if let parsed = ServerInkDecoder.parse(frame) { lastAnswerPageIndex = parsed.pageIndex; applyInk(parsed) }
+            if let parsed = ServerInkDecoder.parse(frame) {
+                if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
+                    diagFirstInkMillis = Int(Date().timeIntervalSince(job.started) * 1000)
+                }
+                lastAnswerPageIndex = parsed.pageIndex; applyInk(parsed)
+            }
         case "done", "cancelled":
             inkJobRunning = false; activeJob = nil
             if statusMessage.hasPrefix("Seite") || statusMessage.hasSuffix("…") { statusMessage = "" }
@@ -261,6 +271,89 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         guard !strokes.isEmpty else { return }
         // One undo group per answer: only the first chunk of a group registers an undo step.
         commands.appendStreaming(strokes, startsUndoGroup: frame.startsUndoGroup)
+    }
+
+    // MARK: Real-device diagnostics
+
+    struct DiagnosticLine: Identifiable, Equatable {
+        let id = UUID()
+        var ok: Bool?            // nil = info
+        var text: String
+    }
+
+    /// Live one-liner for the HUD's status strip: both sockets, audio buffer and the AI route.
+    var statusStrip: String {
+        func name(_ s: CompanionSocket.State) -> String {
+            switch s {
+            case .idle: return "aus"
+            case .connecting: return "verbinde"
+            case .connected: return "verbunden"
+            case .waiting(let n): return "neu in \(n) s"
+            case .failed: return "Fehler"
+            }
+        }
+        var parts = ["Audio \(name(audioSocket.state))", "Tinte \(name(inkSocket.state))"]
+        if streamer.bufferedFrames > 0 { parts.append(String(format: "%.1f s gepuffert", bufferedSeconds)) }
+        if streamer.droppedFrames > 0 { parts.append("\(streamer.droppedFrames) verworfen") }
+        parts.append("KI \(aiRoute)")
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Test connection & send test stroke": health check, AI route, then a real `write_text` round trip that writes
+    /// a small "Test ✓" in the top margin of the current page (one undo step removes it).
+    func runDiagnostics() async {
+        guard !diagnosticsRunning else { return }
+        diagnosticsRunning = true
+        defer { diagnosticsRunning = false; diagJob = nil }
+        let config = CompanionConfig.load()
+        diagnostics = [DiagnosticLine(ok: nil, text: "Server: \(config.host):\(config.port)\(config.tls ? " (TLS)" : "")")]
+        do {
+            let (_, ms) = try await CompanionHTTP.request("/health", config: config)
+            diagnostics.append(DiagnosticLine(ok: true, text: "Erreichbar über Tailscale · \(ms) ms"))
+        } catch {
+            diagnostics.append(DiagnosticLine(ok: false, text: "Nicht erreichbar: \(error.localizedDescription) Läuft Tailscale auf iPad und Server?"))
+            return
+        }
+        do {
+            let (status, _) = try await CompanionHTTP.request("/ai/status", config: config)
+            diagnostics.append(Self.describeAIStatus(status))
+            aiRoute = (status["active"] as? String) ?? "keiner"
+        } catch {
+            diagnostics.append(DiagnosticLine(ok: false, text: "KI-Status: \(error.localizedDescription)"))
+        }
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else {
+            diagnostics.append(DiagnosticLine(ok: nil, text: "Teststrich übersprungen: kein Dokument offen."))
+            return
+        }
+        let page = source.pages[currentPageIndex]
+        let id = "diag-" + UUID().uuidString.prefix(8)
+        diagJob = (id, Date()); diagFirstInkMillis = nil
+        let sent = await inkSocket.sendJSONWhenConnected(["type": "write_text", "request_id": id, "page_index": currentPageIndex, "text": "Test ✓",
+                                                          "page_size": [Double(page.size.width), Double(page.size.height)],
+                                                          "origin": [36.0, 34.0], "size": 12.0])
+        guard sent else { diagnostics.append(DiagnosticLine(ok: false, text: "Tinten-WebSocket nicht verbunden.")); return }
+        let deadline = Date().addingTimeInterval(10)
+        while diagFirstInkMillis == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        if let ms = diagFirstInkMillis {
+            diagnostics.append(DiagnosticLine(ok: true, text: "Teststrich angekommen nach \(ms) ms (oben links, mit Rückgängig entfernbar)."))
+        } else {
+            diagnostics.append(DiagnosticLine(ok: false, text: "Kein Teststrich innerhalb von 10 s erhalten."))
+        }
+    }
+
+    nonisolated static func describeAIStatus(_ status: [String: Any]) -> DiagnosticLine {
+        let providers = status["providers"] as? [[String: Any]] ?? []
+        let active = status["active"] as? String
+        var text = "KI-Route: \(active ?? "kein gesunder Anbieter")"
+        if let gemini = providers.first(where: { ($0["name"] as? String) == "gemini" }), let keys = gemini["keys"] as? [[String: Any]] {
+            let ready = keys.filter { ($0["disabled"] as? Bool) != true && (($0["cooldown_s"] as? NSNumber)?.doubleValue ?? 0) == 0 }.count
+            text += " · Gemini-Schlüssel \(ready)/\(keys.count) bereit"
+        }
+        if let browser = providers.first(where: { ($0["name"] as? String) == "browser" }) {
+            text += ((browser["available"] as? Bool) == true) ? " · Browser-Worker bereit" : " · Browser-Worker nicht bereit"
+        }
+        if let last = (status["last_route"] as? [String: Any])?["provider"] as? String { text += " · zuletzt: \(last)" }
+        return DiagnosticLine(ok: active != nil, text: text)
     }
 
     // MARK: Helpers

@@ -223,4 +223,88 @@ final class CompanionTests: XCTestCase {
         tracker.reset()
         XCTAssertTrue(tracker.accept(1))
     }
+
+    // MARK: Phase 4 – audio seq window (M17)
+
+    func testAudioSeqWindowNumbersFramesWithHeader() throws {
+        var window = AudioSeqWindow(capacity: 3)
+        let a = window.wrap(Data([1, 2])), b = window.wrap(Data([3, 4]))
+        XCTAssertEqual(a.prefix(4), AudioSeqWindow.magic)
+        XCTAssertEqual(AudioSeqWindow.seq(of: a), 1)
+        XCTAssertEqual(AudioSeqWindow.seq(of: b), 2)
+        XCTAssertEqual(a.suffix(2), Data([1, 2]))
+        XCTAssertNil(AudioSeqWindow.seq(of: Data([1, 2, 3])))
+    }
+
+    func testAudioSeqWindowResendsOnlyWhatServerMissed() {
+        var window = AudioSeqWindow(capacity: 10)
+        for i in 0..<5 { _ = window.wrap(Data([UInt8(i)])) }
+        let resend = window.framesToResend(serverAudioSeq: 3, reset: false)
+        XCTAssertEqual(resend.compactMap(AudioSeqWindow.seq(of:)), [4, 5])
+        XCTAssertEqual(window.framesToResend(serverAudioSeq: 5, reset: false).count, 0)
+        _ = window.wrap(Data([9]))
+        XCTAssertTrue(window.framesToResend(serverAudioSeq: 0, reset: true).isEmpty)   // new server session: drop
+        XCTAssertTrue(window.inflight.isEmpty)
+    }
+
+    func testAudioSeqWindowIsBounded() {
+        var window = AudioSeqWindow(capacity: 3)
+        for i in 0..<10 { _ = window.wrap(Data([UInt8(i)])) }
+        XCTAssertEqual(window.inflight.map { $0.seq }, [8, 9, 10])
+    }
+
+    // MARK: Phase 4 – handwriting calibration sheet
+
+    private func stroke(at origin: CGPoint, force: CGFloat = 2.0) -> PKStroke {
+        let pts = (0..<6).map { i in
+            PKStrokePoint(location: CGPoint(x: origin.x + CGFloat(i) * 2, y: origin.y + CGFloat(i) * 3), timeOffset: Double(i) * 0.01,
+                          size: CGSize(width: 2, height: 2), opacity: 1, force: force, azimuth: 0, altitude: .pi / 2)
+        }
+        return PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: pts, creationDate: Date()))
+    }
+
+    func testCalibrationSheetAssignsStrokesToLinesAndCells() throws {
+        let sheet = CalibrationSheet(width: 800)
+        XCTAssertEqual(sheet.lines.count, CalibrationSheet.sentences.count)
+        XCTAssertEqual(sheet.cells.count, CalibrationSheet.glyphs.count)
+        for (a, b) in zip(sheet.cells, sheet.cells.dropFirst()) where a.rect.minY == b.rect.minY { XCTAssertFalse(a.rect.intersects(b.rect.insetBy(dx: 1, dy: 1))) }
+        let line = sheet.lines[0], cell = sheet.cells[1]
+        let drawing = PKDrawing(strokes: [stroke(at: CGPoint(x: line.rect.minX + 40, y: line.baseline - 12)),
+                                          stroke(at: CGPoint(x: cell.rect.midX - 5, y: cell.baseline - 15)),
+                                          stroke(at: CGPoint(x: -500, y: -500))])
+        let body = sheet.payload(for: drawing)
+        let lines = try XCTUnwrap(body["lines"] as? [[String: Any]])
+        let glyphs = try XCTUnwrap(body["glyphs"] as? [[String: Any]])
+        XCTAssertEqual((lines[0]["strokes"] as? [[[Double]]])?.count, 1)
+        XCTAssertEqual(glyphs.count, 1)
+        XCTAssertEqual(glyphs[0]["char"] as? String, cell.char)
+        let pts = try XCTUnwrap((glyphs[0]["strokes"] as? [[[Double]]])?.first)
+        XCTAssertGreaterThanOrEqual(pts.count, 2)
+        XCTAssertTrue(pts.allSatisfy { $0.count == 5 && (0...1).contains($0[3]) })   // force normalised
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(body))
+        XCTAssertEqual(sheet.filledCells(in: drawing), 1)
+    }
+
+    // MARK: Phase 4 – diagnostics
+
+    func testHTTPURLUsesSchemeFromTLSSwitch() {
+        var config = CompanionConfig(host: "nullmini.tail1234.ts.net", port: 8000, token: "t", tls: false)
+        XCTAssertEqual(config.httpURL(path: "/health")?.absoluteString, "http://nullmini.tail1234.ts.net:8000/health")
+        config.tls = true
+        XCTAssertEqual(config.httpURL(path: "/ai/status")?.scheme, "https")
+        config.host = " "
+        XCTAssertNil(config.httpURL(path: "/health"))
+    }
+
+    func testDescribesAIStatusWithKeyPool() {
+        let status: [String: Any] = ["active": "gemini", "last_route": ["provider": "browser"],
+                                     "providers": [["name": "gemini", "keys": [["cooldown_s": 0, "disabled": false], ["cooldown_s": 12.5, "disabled": false], ["cooldown_s": 0, "disabled": true]]],
+                                                   ["name": "browser", "available": false]]]
+        let line = CompanionController.describeAIStatus(status)
+        XCTAssertEqual(line.ok, true)
+        XCTAssertTrue(line.text.contains("Gemini-Schlüssel 1/3"), line.text)
+        XCTAssertTrue(line.text.contains("Browser-Worker nicht bereit"))
+        XCTAssertTrue(line.text.contains("zuletzt: browser"))
+        XCTAssertEqual(CompanionController.describeAIStatus(["providers": []]).ok, false)
+    }
 }

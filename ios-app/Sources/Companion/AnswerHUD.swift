@@ -8,6 +8,8 @@ import SwiftUI
     @AppStorage("nullmini.companion.hud.collapsed") private var collapsed = false
     @State private var center: CGPoint?
     @GestureState private var drag: CGSize = .zero
+    @AppStorage("nullmini.companion.hud.diagnostics") private var showDiagnostics = false
+    @State private var showCalibration = false
 
     private let cardWidth: CGFloat = 320
     private let margin: CGFloat = 12
@@ -30,6 +32,7 @@ import SwiftUI
         }
         .coordinateSpace(name: "hud")
         .animation(.easeInOut(duration: 0.18), value: collapsed)
+        .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
     }
 
     private func clamped(_ p: CGPoint, in bounds: CGSize, card: CGSize) -> CGPoint {
@@ -95,6 +98,7 @@ import SwiftUI
             if !controller.statusMessage.isEmpty {
                 Text(controller.statusMessage).font(.system(size: 12)).foregroundStyle(.orange)
             }
+            if showDiagnostics { diagnosticsSection }
 
             HStack(spacing: 8) {
                 Button { controller.setListening(!controller.listening) } label: {
@@ -108,11 +112,39 @@ import SwiftUI
                     Button("Antwort auf Seite schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
                     Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
                     if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
+                    Divider()
+                    Button("Handschrift kalibrieren", systemImage: "signature") { showCalibration = true }
+                    Button(showDiagnostics ? "Diagnose ausblenden" : "Diagnose anzeigen", systemImage: "stethoscope") { showDiagnostics.toggle() }
                 } label: { Image(systemName: "ellipsis.circle").font(.system(size: 20)).frame(width: 34, height: 34) }
             }
         }
         .padding(14)
         .foregroundStyle(.white)
+    }
+
+    /// Status strip + "Test connection & send test stroke" for checking the setup on the real iPad.
+    private var diagnosticsSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(controller.statusStrip).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(controller.diagnostics) { line in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: line.ok == nil ? "info.circle" : (line.ok == true ? "checkmark.circle.fill" : "xmark.octagon.fill"))
+                        .foregroundStyle(line.ok == nil ? Color.secondary : (line.ok == true ? Color.green : Color.red))
+                    Text(line.text).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 11))
+            }
+            Button {
+                Task { await controller.runDiagnostics() }
+            } label: {
+                Label(controller.diagnosticsRunning ? "Teste …" : "Verbindung testen & Teststrich senden", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .buttonStyle(.bordered).disabled(controller.diagnosticsRunning)
+        }
+        .padding(8)
+        .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var statusDot: some View { Circle().fill(statusColor).frame(width: 9, height: 9) }

@@ -49,6 +49,52 @@ struct CompanionConfig: Equatable {
         guard let host = c.host, !host.isEmpty else { return nil }
         return c.url
     }
+
+    /// `http(s)://host:port/path` for the companion's HTTP routes (`/health`, `/ai/status`, `/handwriting/…`).
+    func httpURL(path: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = tls ? "https" : "http"
+        c.host = host.trimmingCharacters(in: .whitespaces)
+        c.port = port
+        c.path = path
+        guard let host = c.host, !host.isEmpty else { return nil }
+        return c.url
+    }
+}
+
+/// Small authenticated JSON client for the companion HTTP routes.
+enum CompanionHTTP {
+    enum Failure: LocalizedError {
+        case noAddress, status(Int, String), badResponse
+        var errorDescription: String? {
+            switch self {
+            case .noAddress: return "Keine Server-Adresse eingestellt."
+            case .status(401, _): return "Token abgelehnt (401). Prüfe das Agent-Token."
+            case .status(let code, let body): return "Server antwortet \(code): \(body.prefix(140))"
+            case .badResponse: return "Unerwartete Server-Antwort."
+            }
+        }
+    }
+
+    /// Sends a request and returns the decoded JSON object and the round-trip time in milliseconds.
+    static func request(_ path: String, method: String = "GET", json: Any? = nil, timeout: TimeInterval = 8,
+                        config: CompanionConfig = .load()) async throws -> (body: [String: Any], millis: Int) {
+        guard let url = config.httpURL(path: path) else { throw Failure.noAddress }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method
+        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
+        if let json {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: json)
+        }
+        let started = Date()
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let millis = Int(Date().timeIntervalSince(started) * 1000)
+        guard let http = response as? HTTPURLResponse else { throw Failure.badResponse }
+        guard (200..<300).contains(http.statusCode) else { throw Failure.status(http.statusCode, String(decoding: data, as: UTF8.self)) }
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return (body, millis)
+    }
 }
 
 /// One persistent, auto-reconnecting WebSocket to a companion route. Same behaviour as `TailscaleAgentSocket`

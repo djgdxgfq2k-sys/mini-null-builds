@@ -47,6 +47,46 @@ final class AudioFrameRing: @unchecked Sendable {
     }
 }
 
+/// M17: numbers every audio frame (`"NMA2"` + UInt32 LE seq + PCM) and keeps the last frames that were handed to
+/// the socket. A send into a half-open link "succeeds" locally but never arrives, so after a reconnect the server
+/// reports the last seq it accepted (`hello_ack.audio_seq`) and we resend everything newer. The server drops
+/// seqs it has already seen, so a resend never produces a duplicate transcript.
+struct AudioSeqWindow {
+    static let magic = Data("NMA2".utf8)
+    let capacity: Int
+    private(set) var nextSeq: UInt32 = 1
+    private(set) var inflight: [(seq: UInt32, frame: Data)] = []
+
+    init(capacity: Int = 100) { self.capacity = max(1, capacity) }   // 100 x 100 ms = 10 s ≈ half-open detection time
+
+    /// Wraps one PCM frame with the header and remembers it until the server confirms a later seq.
+    mutating func wrap(_ pcm: Data) -> Data {
+        let seq = nextSeq
+        nextSeq &+= 1
+        if nextSeq == 0 { nextSeq = 1 }
+        var frame = Self.magic
+        var le = seq.littleEndian
+        withUnsafeBytes(of: &le) { frame.append(contentsOf: $0) }
+        frame.append(pcm)
+        inflight.append((seq, frame))
+        if inflight.count > capacity { inflight.removeFirst(inflight.count - capacity) }
+        return frame
+    }
+
+    /// Frames to resend after a reconnect. `reset` = new server session: it never saw our old frames and has no
+    /// context for them, so they are dropped instead of replayed.
+    mutating func framesToResend(serverAudioSeq: Int, reset: Bool) -> [Data] {
+        if reset { inflight.removeAll(); return [] }
+        inflight.removeAll { Int($0.seq) <= serverAudioSeq }
+        return inflight.map { $0.frame }
+    }
+
+    static func seq(of frame: Data) -> UInt32? {
+        guard frame.count >= 8, frame.prefix(4) == magic else { return nil }
+        return frame.subdata(in: frame.startIndex + 4 ..< frame.startIndex + 8).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian
+    }
+}
+
 /// Cuts a stream of PCM bytes into exact fixed-size frames (default 100 ms = 3200 bytes of 16 kHz mono Int16).
 struct PCMFrameChunker {
     let frameBytes: Int
@@ -135,21 +175,34 @@ final class AudioTapProcessor: @unchecked Sendable {
     @Published private(set) var droppedFrames = 0
 
     static let sampleRate: Double = 16_000
+    /// M16: only one window may own the microphone. Starting a second streamer stops the previous one.
+    private static weak var micOwner: LiveAudioStreamer?
     private let ring: AudioFrameRing
+    private var window = AudioSeqWindow()
     private weak var socket: CompanionSocket?
     private var engine: AVAudioEngine?
-    private var observers: [NSObjectProtocol] = []
-    private var engineObserver: NSObjectProtocol?
+    // L9: `nonisolated(unsafe)` so `deinit` can remove the observers without touching main-actor state.
+    // They are only mutated on the main actor; deinit runs when nothing else can reach the object.
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+    nonisolated(unsafe) private var engineObserver: NSObjectProtocol?
     private var wanted = false
     private var flushing = false
+    private var pendingResend: [Data] = []
     private var restartTask: Task<Void, Never>?
     private var restartAttempts = 0
+    private var buildGeneration = 0
 
     init(socket: CompanionSocket, bufferSeconds: Int = 60) {
         self.socket = socket
         ring = AudioFrameRing(capacity: max(10, bufferSeconds * 10))
     }
-    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+    deinit {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+    }
+
+    /// The streamer that currently owns the mic (for diagnostics).
+    static var currentMicOwner: LiveAudioStreamer? { micOwner }
 
     var isStreaming: Bool { state == .streaming }
 
@@ -157,9 +210,17 @@ final class AudioTapProcessor: @unchecked Sendable {
         guard !wanted else { return }
         wanted = true
         state = .starting
+        if let other = Self.micOwner, other !== self { other.yieldMicrophone() }
+        Self.micOwner = self
         guard await AVAudioApplication.requestRecordPermission() else { fail("Mikrofonzugriff wurde verweigert. Erlaube ihn in den iPad-Einstellungen."); return }
         installObservers()
-        do { try configureSessionAndEngine() } catch { fail(error.localizedDescription) }
+        do { try await configureSessionAndEngine() } catch { fail(error.localizedDescription) }
+    }
+
+    /// Another window started listening: stop here and say why (M16).
+    private func yieldMicrophone() {
+        stop()
+        state = .failed("Mikrofon wird jetzt in einem anderen Fenster verwendet.")
     }
 
     func stop() {
@@ -168,38 +229,72 @@ final class AudioTapProcessor: @unchecked Sendable {
         tearDownEngine()
         observers.forEach(NotificationCenter.default.removeObserver); observers = []
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }; engineObserver = nil
+        buildGeneration += 1                         // a build still running in the background is discarded
+        if Self.micOwner === self { Self.micOwner = nil }
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         socket?.sendJSON(["type": "flush"])        // lets the server finish the last utterance
         state = .stopped; levelDB = -90
     }
 
-    /// The socket (re)connected: send everything buffered while it was down, oldest first.
-    func socketConnected() { flush() }
+    /// The socket (re)connected. First resend frames the server may not have received (M17), then everything
+    /// buffered while the link was down, oldest first.
+    func socketConnected(_ hello: [String: Any] = [:]) {
+        let serverSeq = (hello["audio_seq"] as? NSNumber)?.intValue ?? 0
+        let reset = (hello["reset"] as? Bool) == true
+        pendingResend = window.framesToResend(serverAudioSeq: serverSeq, reset: reset)
+        flush()
+    }
 
     // MARK: Engine
 
-    private func configureSessionAndEngine() throws {
+    /// L8: session activation and engine start take tens of ms; run them off the main actor so Pencil input
+    /// and the HUD never stall.
+    nonisolated private static func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .allowBluetooth])
-        try? session.setPreferredSampleRate(Self.sampleRate)
+        var options: AVAudioSession.CategoryOptions = [.mixWithOthers]
+        if #available(iOS 26.0, *) { options.insert(.allowBluetoothHFP) } else { options.insert(.allowBluetooth) }
+        try session.setCategory(.playAndRecord, mode: .default, options: options)
+        try? session.setPreferredSampleRate(16_000)
         try session.setActive(true)
-        try buildEngine()
     }
 
-    private func buildEngine() throws {
-        tearDownEngine()
+    private func configureSessionAndEngine() async throws {
+        try await Task.detached(priority: .userInitiated) { try LiveAudioStreamer.activateSession() }.value
+        try await buildEngine()
+    }
+
+    private final class EngineBox: @unchecked Sendable {
+        let engine: AVAudioEngine
+        init(_ engine: AVAudioEngine) { self.engine = engine }
+        func discard() { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+    }
+
+    nonisolated private static func startEngine(ring: AudioFrameRing, notify: @escaping @Sendable (Int, Float) -> Void) throws -> EngineBox {
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let hardware = input.outputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0,
-              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
+              let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: hardware, to: target) else { throw AudioStreamError.noMicrophone }
-        let processor = AudioTapProcessor(converter: converter, target: target, ring: ring) { [weak self] produced, level in
-            Task { @MainActor in self?.tapped(produced: produced, level: level) }
-        }
+        let processor = AudioTapProcessor(converter: converter, target: target, ring: ring, notify: notify)
         input.installTap(onBus: 0, bufferSize: 1024, format: hardware) { buffer, _ in processor.process(buffer) }
         engine.prepare()
         do { try engine.start() } catch { input.removeTap(onBus: 0); throw error }
+        return EngineBox(engine)
+    }
+
+    private func buildEngine() async throws {
+        tearDownEngine()
+        buildGeneration += 1
+        let generation = buildGeneration
+        let ring = self.ring
+        let notify: @Sendable (Int, Float) -> Void = { [weak self] produced, level in
+            Task { @MainActor in self?.tapped(produced: produced, level: level) }
+        }
+        let box = try await Task.detached(priority: .userInitiated) { try LiveAudioStreamer.startEngine(ring: ring, notify: notify) }.value
+        // stop() or a newer restart happened while the engine was starting: throw this one away.
+        guard generation == buildGeneration, wanted else { box.discard(); return }
+        let engine = box.engine
         self.engine = engine
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
         engineObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
@@ -227,8 +322,15 @@ final class AudioTapProcessor: @unchecked Sendable {
         flushing = true
         Task { [weak self] in
             guard let self else { return }
-            while let socket = self.socket, socket.state == .connected, let frame = self.ring.pop() {
-                if await socket.sendBinary(frame) == false { self.ring.pushFront(frame); break }
+            // Resends first (already numbered). A failed send keeps them in the window for the next reconnect.
+            while let socket = self.socket, socket.state == .connected, !self.pendingResend.isEmpty {
+                let frame = self.pendingResend.removeFirst()
+                if await socket.sendBinary(frame) == false { self.pendingResend.removeAll(); break }
+            }
+            while let socket = self.socket, socket.state == .connected, let pcm = self.ring.pop() {
+                let frame = self.window.wrap(pcm)
+                // On failure the frame stays in `window` and is resent after the reconnect (M17).
+                if await socket.sendBinary(frame) == false { break }
             }
             self.flushing = false
             self.bufferedFrames = self.ring.count; self.droppedFrames = self.ring.dropped
@@ -293,8 +395,8 @@ final class AudioTapProcessor: @unchecked Sendable {
             try? await Task.sleep(for: .seconds(delay))
             guard let self, !Task.isCancelled, self.wanted else { return }
             do {
-                try AVAudioSession.sharedInstance().setActive(true)
-                try self.buildEngine()
+                try await Task.detached(priority: .userInitiated) { try AVAudioSession.sharedInstance().setActive(true) }.value
+                try await self.buildEngine()
             } catch {
                 self.restartAttempts += 1
                 if self.restartAttempts > 6 {
@@ -309,6 +411,8 @@ final class AudioTapProcessor: @unchecked Sendable {
 
     private func fail(_ message: String) {
         wanted = false
+        buildGeneration += 1
+        if Self.micOwner === self { Self.micOwner = nil }
         tearDownEngine()
         observers.forEach(NotificationCenter.default.removeObserver); observers = []
         state = .failed(message)
