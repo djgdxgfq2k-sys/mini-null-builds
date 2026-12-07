@@ -1,0 +1,138 @@
+import SwiftUI
+
+/// Floating answer HUD: live transcript snippet, the answer, a one-line "why", connection status and two
+/// buttons. Draggable, collapsible, and only the card itself takes touches (Pencil strokes pass through everywhere else).
+@MainActor struct AnswerHUD: View {
+    @ObservedObject var controller: CompanionController
+    var onClose: () -> Void
+    @AppStorage("nullmini.companion.hud.collapsed") private var collapsed = false
+    @State private var center: CGPoint?
+    @GestureState private var drag: CGSize = .zero
+
+    private let cardWidth: CGFloat = 320
+    private let margin: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { geo in
+            let size = collapsed ? CGSize(width: 150, height: 44) : CGSize(width: cardWidth, height: 10)
+            let base = center ?? CGPoint(x: geo.size.width - size.width / 2 - margin - 8, y: 110)
+            card
+                .frame(width: collapsed ? 150 : cardWidth)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: collapsed ? 22 : 18))
+                .overlay { RoundedRectangle(cornerRadius: collapsed ? 22 : 18).stroke(.white.opacity(0.12)) }
+                // The drag gesture sits on the card BEFORE .position, so only the card (not the full-size
+                // container) takes touches and Pencil strokes everywhere else reach the canvas.
+                .gesture(DragGesture(coordinateSpace: .named("hud"))
+                    .updating($drag) { value, state, _ in state = value.translation }
+                    .onEnded { value in center = clamped(CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height), in: geo.size, card: size) })
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+                .position(clamped(CGPoint(x: base.x + drag.width, y: base.y + drag.height), in: geo.size, card: size))
+        }
+        .coordinateSpace(name: "hud")
+        .animation(.easeInOut(duration: 0.18), value: collapsed)
+    }
+
+    private func clamped(_ p: CGPoint, in bounds: CGSize, card: CGSize) -> CGPoint {
+        let halfW = card.width / 2 + margin, halfH = max(card.height, 44) / 2 + margin
+        return CGPoint(x: min(max(p.x, halfW), max(halfW, bounds.width - halfW)), y: min(max(p.y, halfH), max(halfH, bounds.height - halfH)))
+    }
+
+    @ViewBuilder private var card: some View {
+        if collapsed { collapsedCard } else { expandedCard }
+    }
+
+    private var collapsedCard: some View {
+        HStack(spacing: 8) {
+            statusDot
+            Text(controller.answer.isEmpty ? (controller.listening ? "Hört zu" : "Assistent") : controller.answer)
+                .font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(.white)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
+        .onTapGesture { collapsed = false }
+    }
+
+    private var expandedCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                statusDot
+                Text(statusText).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button { collapsed = true } label: { Image(systemName: "chevron.up") }.accessibilityLabel("Einklappen")
+                Button(action: onClose) { Image(systemName: "xmark") }.accessibilityLabel("Schließen")
+            }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+
+            if let offer = controller.solveOffer {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Gescannte Seite vom Server lösen lassen?").font(.system(size: 14, weight: .semibold))
+                    Text("Das Seitenbild wird über Tailscale an deinen Server gesendet.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Lösen") { controller.acceptOffer() }.buttonStyle(.borderedProminent)
+                        Button("Nein") { controller.declineOffer() }.buttonStyle(.bordered)
+                    }
+                }
+                .id(offer.pageIndex)
+            }
+
+            if !controller.transcript.isEmpty {
+                Text(controller.transcript).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !controller.question.isEmpty {
+                Label(controller.question, systemImage: "questionmark.bubble").font(.system(size: 13, weight: .medium)).lineLimit(3)
+            }
+            if !controller.answer.isEmpty {
+                Text(controller.answer).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            if !controller.explanation.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Text("Warum:").font(.system(size: 12, weight: .bold))
+                    Text(controller.explanation).font(.system(size: 12))
+                }.foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !controller.statusMessage.isEmpty {
+                Text(controller.statusMessage).font(.system(size: 12)).foregroundStyle(.orange)
+            }
+
+            HStack(spacing: 8) {
+                Button { controller.setListening(!controller.listening) } label: {
+                    Image(systemName: controller.listening ? "mic.fill" : "mic.slash").frame(width: 34, height: 34)
+                }
+                .buttonStyle(.bordered).tint(controller.listening ? .green : .gray).accessibilityLabel(controller.listening ? "Zuhören beenden" : "Zuhören starten")
+                Button { controller.answerLastQuestion() } label: { Label("Letzte Frage", systemImage: "bolt.fill").font(.system(size: 13, weight: .semibold)) }
+                    .buttonStyle(.borderedProminent)
+                Spacer(minLength: 0)
+                Menu {
+                    Button("Antwort auf Seite schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
+                    Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
+                    if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
+                } label: { Image(systemName: "ellipsis.circle").font(.system(size: 20)).frame(width: 34, height: 34) }
+            }
+        }
+        .padding(14)
+        .foregroundStyle(.white)
+    }
+
+    private var statusDot: some View { Circle().fill(statusColor).frame(width: 9, height: 9) }
+
+    private var statusColor: Color {
+        switch controller.link {
+        case .online: return controller.listening ? .green : .blue
+        case .connecting, .reconnecting: return .orange
+        case .off: return .gray
+        case .failed: return .red
+        }
+    }
+
+    private var statusText: String {
+        switch controller.link {
+        case .off: return "Nicht verbunden"
+        case .connecting: return "Verbinde …"
+        case .reconnecting: return controller.bufferedSeconds > 0.5 ? "Getrennt · \(Int(controller.bufferedSeconds)) s gepuffert" : "Getrennt · verbinde neu"
+        case .online: return controller.listening ? "Hört zu" : "Verbunden"
+        case .failed(let message): return message
+        }
+    }
+}

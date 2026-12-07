@@ -49,9 +49,17 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
-        NSMicrophoneUsageDescription: 'Aufnahme starten, um Audio-Notizen aufzuzeichnen oder dem KI-Assistenten eine Frage zu sprechen. Die Sprache wird auf dem iPad erkannt.'
+        NSMicrophoneUsageDescription: 'Aufnahme starten, um Audio-Notizen aufzuzeichnen, dem KI-Assistenten eine Frage zu sprechen oder (nur wenn du den Live-Assistenten einschaltest) das Mikrofon an deinen eigenen Server zu streamen.'
+        UIBackgroundModes: [audio]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          # Tailscale MagicDNS names (*.ts.net) are fully qualified and therefore subject to ATS. Preferred setup is
+          # `tailscale serve` (wss://host.ts.net, TLS on in the app). This narrow exception allows plain ws:// to
+          # *.ts.net only (WireGuard already encrypts the link). Raw 100.x IPs are not subject to ATS.
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         NSSpeechRecognitionUsageDescription: 'Deine gestartete Aufnahme lokal transkribieren.'
         NSLocalNetworkUsageDescription: 'Deinen unter Verbindungen eingetragenen iDRAC-Server erreichen.'
         NSCameraUsageDescription: 'Dokumente scannen oder ein Foto für dein Notizbuch aufnehmen.'
