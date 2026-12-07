@@ -80,6 +80,8 @@ final class SmartScanAudioSyncTests: XCTestCase {
         let hit = try XCTUnwrap(InkAudioLookup.nearestStroke(in: drawing, at: CGPoint(x: 150, y: 125)))
         XCTAssertEqual(hit.path.creationDate, b.path.creationDate)
         XCTAssertNil(InkAudioLookup.nearestStroke(in: drawing, at: CGPoint(x: 400, y: 400)))
+        XCTAssertEqual(InkAudioLookup.segmentDistance(CGPoint(x: 5, y: 3), CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0)), 3, accuracy: 0.001)
+        XCTAssertEqual(InkAudioLookup.segmentDistance(CGPoint(x: -4, y: 3), CGPoint(x: 0, y: 0), CGPoint(x: 10, y: 0)), 5, accuracy: 0.001)
     }
 
     func testStrokeTimeMapsToRecordingAndAISpansWin() {

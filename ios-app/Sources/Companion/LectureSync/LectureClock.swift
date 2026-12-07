@@ -152,14 +152,25 @@ enum InkAudioLookup {
     static func nearestStroke(in drawing: PKDrawing, at point: CGPoint, tolerance: CGFloat = 14) -> PKStroke? {
         var best: (stroke: PKStroke, distance: CGFloat)?
         for stroke in drawing.strokes where stroke.renderBounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) {
+            // Distance to the polyline (segments, not just control points: a straight line has only two).
             var minimum = CGFloat.greatestFiniteMagnitude
+            var previous: CGPoint?
             for p in stroke.path {
                 let q = p.location.applying(stroke.transform)
-                minimum = min(minimum, hypot(q.x - point.x, q.y - point.y) - p.size.width / 2)
+                let d = previous.map { segmentDistance(point, $0, q) } ?? hypot(q.x - point.x, q.y - point.y)
+                minimum = min(minimum, d - p.size.width / 2)
+                previous = q
             }
             if minimum <= tolerance, minimum < (best?.distance ?? .greatestFiniteMagnitude) { best = (stroke, minimum) }
         }
         return best?.stroke
+    }
+
+    static func segmentDistance(_ p: CGPoint, _ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let length2 = dx * dx + dy * dy
+        let t = length2 > 0 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2)) : 0
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
     /// Recording position for a stroke: an AI span covering its creation time wins (it points at the explanation);
