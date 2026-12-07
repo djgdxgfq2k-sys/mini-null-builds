@@ -41,6 +41,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     let audioSocket = CompanionSocket(path: "/ws/audio")
     let inkSocket = CompanionSocket(path: "/ws/ink")
     let streamer: LiveAudioStreamer
+    /// Offline queue: scans, ink jobs and overflow audio survive Wi-Fi/Tailscale drops (`Offline/`).
+    let offline = CompanionOfflineSupport()
+    /// Zen mode + quick gestures (`QuickControls/`).
+    let quick = QuickControlsState()
 
     private weak var commands: CanvasCommands?
     private var pageSource: (() -> (pages: [NotebookPage], directory: URL)?)?
@@ -55,18 +59,28 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     init() {
         streamer = LiveAudioStreamer(socket: audioSocket)
         // The views observe this controller only; pass the children's changes through.
-        forwarding = [audioSocket.objectWillChange, inkSocket.objectWillChange, streamer.objectWillChange]
+        forwarding = [audioSocket.objectWillChange, inkSocket.objectWillChange, streamer.objectWillChange,
+                      offline.objectWillChange, quick.objectWillChange]
             .map { $0.sink { [weak self] _ in self?.objectWillChange.send() } }
         audioSocket.onFrame = { [weak self] in self?.handleAudio($0) }
         audioSocket.onConnected = { [weak self] hello in self?.streamer.socketConnected(hello) }
         inkSocket.onFrame = { [weak self] in self?.handleInk($0) }
         inkSocket.onConnected = { [weak self] hello in self?.inkReconnected(hello) }
+        offline.attach(audioSocket: audioSocket, inkSocket: inkSocket, streamer: streamer)
+        quick.onZenChange = { [weak self] on in
+            guard let self, !on else { return }
+            self.pageChanged(to: self.currentPageIndex)          // draw the ink that was parked during Zen mode
+        }
     }
+
+    /// Zen mode: HUD hidden, ink parked, audio untouched.
+    func setZen(_ on: Bool) { quick.setZen(on) }
 
     // MARK: Wiring
 
     func attach(commands: CanvasCommands, pageIndex: Int, pageSource: @escaping () -> (pages: [NotebookPage], directory: URL)?) {
         self.commands = commands; self.currentPageIndex = pageIndex; self.pageSource = pageSource
+        restoreParkedInk()
     }
 
     /// Editor went away: stop the microphone and close both sockets.
@@ -78,9 +92,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     /// Applies ink that arrived while another page was showing.
     func pageChanged(to index: Int) {
         currentPageIndex = index
-        let ready = pendingInk.filter { $0.pageIndex == index }
-        pendingInk.removeAll { $0.pageIndex == index }
+        let (ready, remaining) = InkParkingPolicy.release(pendingInk, page: { $0.pageIndex }, currentPage: index, zen: quick.zen)
+        pendingInk = remaining
         ready.forEach(applyInk)
+        unparkStored(ready)
         if pendingInk.isEmpty, statusMessage.hasPrefix("Antwort wartet") { statusMessage = "" }
     }
 
@@ -188,8 +203,12 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                                       "page_size": [Double(pageSize.width), Double(pageSize.height)], "image_b64": b64]
         if !prompt.isEmpty { message["prompt"] = prompt }
         activeJob = id; inkJobRunning = true
-        let sent = await inkSocket.sendJSONWhenConnected(message)
-        if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+        // Through the offline queue: sent at once when the link is up, otherwise kept on disk and sent in order
+        // after the reconnect (same request_id, so the server never solves it twice).
+        guard offline.enqueueInkJob(message, kind: .scan) != nil else {
+            inkJobRunning = false; activeJob = nil; statusMessage = "Seite konnte nicht gespeichert werden."; return
+        }
+        if inkSocket.state != .connected { statusMessage = "Warteschlange – wartet auf Server" }
     }
 
     /// Writes the HUD answer onto the page in the user's handwriting, below the last line of ink.
@@ -206,10 +225,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                                       "page_size": [Double(page.size.width), Double(page.size.height)],
                                       "origin": [Double(anchor.x), Double(anchor.y)], "size": Double(style.capHeight * 0.85)]
         activeJob = id; inkJobRunning = true
-        Task {
-            let sent = await inkSocket.sendJSONWhenConnected(message)
-            if !sent { inkJobRunning = false; statusMessage = "Server nicht erreichbar." }
+        guard offline.enqueueInkJob(message, kind: .inkJob) != nil else {
+            inkJobRunning = false; activeJob = nil; statusMessage = "Auftrag konnte nicht gespeichert werden."; return
         }
+        if inkSocket.state != .connected { statusMessage = "Warteschlange – wartet auf Server" }
     }
 
     func cancelInkJob() {
@@ -231,7 +250,11 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 
     private func handleInk(_ frame: [String: Any]) {
         func text(_ key: String) -> String { (frame[key] as? String) ?? "" }
+        // Any frame for a queued job proves the server has it: the queue entry is done.
+        if let rid = (frame["request_id"] as? String) ?? (frame["job_id"] as? String) { offline.serverAcknowledged(requestID: rid) }
+        if statusMessage.hasPrefix("Warteschlange"), offline.queuedJobs == 0 { statusMessage = "" }
         switch frame["type"] as? String {
+        case "duplicate": return
         case "status": statusMessage = text("message")
         case "diagram": statusMessage = "Zeichne Diagramm …"
         case "explanation":
@@ -245,7 +268,12 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                 if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
                     diagFirstInkMillis = Int(Date().timeIntervalSince(job.started) * 1000)
                 }
-                lastAnswerPageIndex = parsed.pageIndex; applyInk(parsed)
+                lastAnswerPageIndex = parsed.pageIndex
+                if InkParkingPolicy.shouldPark(framePage: parsed.pageIndex, currentPage: currentPageIndex, zen: quick.zen),
+                   let notebook = notebookKey {
+                    offline.parkedInk.park(frame, notebook: notebook)   // survives a crash or background kill
+                }
+                applyInk(parsed)
             }
         case "done", "cancelled":
             inkJobRunning = false; activeJob = nil
@@ -258,10 +286,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 
     private func applyInk(_ frame: ServerInkFrame) {
         guard let commands else { return }
-        guard frame.pageIndex == currentPageIndex else {
-            pendingInk.append(frame)
-            if pendingInk.count > 400 { pendingInk.removeFirst() }
-            statusMessage = "Antwort wartet auf Seite \(frame.pageIndex + 1)"
+        guard !InkParkingPolicy.shouldPark(framePage: frame.pageIndex, currentPage: currentPageIndex, zen: quick.zen) else {
+            if !pendingInk.contains(where: { Self.parkKey($0) == Self.parkKey(frame) }) { pendingInk.append(frame) }
+            if pendingInk.count > 4000 { pendingInk.removeFirst() }
+            if !quick.zen { statusMessage = "Antwort wartet auf Seite \(frame.pageIndex + 1)" }
             return
         }
         var pageSize: CGSize?
@@ -275,6 +303,27 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         guard !strokes.isEmpty else { return }
         // One undo group per answer: only the first chunk of a group registers an undo step.
         commands.appendStreaming(strokes, startsUndoGroup: frame.startsUndoGroup)
+    }
+
+    // MARK: Parked ink (other page / Zen mode), persisted per notebook
+
+    private var notebookKey: String? { pageSource?()?.directory.lastPathComponent }
+
+    nonisolated static func parkKey(_ frame: ServerInkFrame) -> String { "\(frame.jobID)#\(frame.groupID)#\(frame.seq)" }
+
+    private func unparkStored(_ frames: [ServerInkFrame]) {
+        guard !frames.isEmpty, let notebook = notebookKey else { return }
+        offline.parkedInk.remove(keys: Set(frames.map(Self.parkKey)), notebook: notebook)
+    }
+
+    /// Editor opened: ink parked in an earlier run (app was killed) goes back in line and is drawn when its page shows.
+    private func restoreParkedInk() {
+        guard let notebook = notebookKey else { return }
+        let known = Set(pendingInk.map(Self.parkKey))
+        let restored = offline.parkedInk.frames(notebook: notebook).compactMap(ServerInkDecoder.parse).filter { !known.contains(Self.parkKey($0)) }
+        guard !restored.isEmpty else { return }
+        pendingInk.append(contentsOf: restored)
+        pageChanged(to: currentPageIndex)
     }
 
     // MARK: Real-device diagnostics

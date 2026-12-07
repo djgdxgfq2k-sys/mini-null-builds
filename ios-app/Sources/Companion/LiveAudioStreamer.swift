@@ -12,15 +12,27 @@ final class AudioFrameRing: @unchecked Sendable {
     private var frames: [Data] = []
     private var head = 0
     private var droppedFrames = 0
+    private var overflow: ((Data) -> Void)?
 
     init(capacity: Int = 600) { self.capacity = max(1, capacity) }   // 600 x 100 ms = 60 s
+
+    /// Offline queue: receives the oldest frame instead of dropping it when the ring is full (called on the
+    /// audio thread, under the ring's lock: must not block).
+    var onOverflow: ((Data) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return overflow }
+        set { lock.lock(); overflow = newValue; lock.unlock() }
+    }
 
     var count: Int { lock.lock(); defer { lock.unlock() }; return frames.count - head }
     var dropped: Int { lock.lock(); defer { lock.unlock() }; return droppedFrames }
 
     func push(_ frame: Data) {
         lock.lock(); defer { lock.unlock() }
-        if frames.count - head >= capacity { head += 1; droppedFrames += 1 }
+        if frames.count - head >= capacity {
+            let oldest = frames[head]
+            head += 1
+            if let overflow { overflow(oldest) } else { droppedFrames += 1 }
+        }
         frames.append(frame)
         compact()
     }
@@ -199,6 +211,27 @@ final class AudioTapProcessor: @unchecked Sendable {
     deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
+    }
+
+    /// Offline queue (`CompanionOfflineSupport`): audio older than the ring goes to disk instead of being dropped.
+    var overflowSpool: AudioOverflowSpool? {
+        didSet {
+            let lag = Double(ring.capacity) * 0.1
+            ring.onOverflow = overflowSpool.map { spool -> (Data) -> Void in { frame in spool.append(frame, capturedAt: Date().addingTimeInterval(-lag)) } }
+        }
+    }
+
+    /// Moves everything still in the in-memory ring to the disk spool (app going to the background while offline).
+    func spillBufferedAudio() {
+        guard let spool = overflowSpool else { return }
+        var remaining = ring.count
+        let now = Date()
+        while let frame = ring.pop() {
+            spool.append(frame, capturedAt: now.addingTimeInterval(-Double(remaining) * 0.1))
+            remaining -= 1
+        }
+        spool.flushPartial()
+        bufferedFrames = 0
     }
 
     /// The streamer that currently owns the mic (for diagnostics).

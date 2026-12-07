@@ -292,7 +292,8 @@ import PDFKit
         .animation(.spring(response: 0.38, dampingFraction: 0.9), value: zoom.visible)
         .overlay(alignment: .bottom) { if studyTimer.visible { StudyTimerPill(timer: studyTimer).padding(.bottom, zoom.visible ? 316 : 28) } }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: studyTimer.visible)
-        .overlay { if hudVisible { AnswerHUD(controller: companion, onClose: { hudVisible = false }) } }
+        .overlay { if hudVisible && !companion.quick.zen { AnswerHUD(controller: companion, onClose: { hudVisible = false }) } }
+        .overlay { QuickControlsLayer(controller: companion, quick: companion.quick, hudVisible: $hudVisible) }
         .fullScreenCover(isPresented: $presenting) { if let item { PresentationView(pages: item.pages, directory: store.directory(bookID), index: pageIndex, close: { presenting = false }) } }
         .fullScreenCover(isPresented: $studying) { if let item { FlashcardStudyView(item: item, directory: store.directory(bookID)) } }
         .onAppear {

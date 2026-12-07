@@ -10,6 +10,7 @@ import SwiftUI
     @GestureState private var drag: CGSize = .zero
     @AppStorage("nullmini.companion.hud.diagnostics") private var showDiagnostics = false
     @State private var showCalibration = false
+    @State private var showQuickSettings = false
     @State private var showSprint = false
     @State private var showDiagramPrompt = false
     @State private var diagramPrompt = ""
@@ -40,6 +41,7 @@ import SwiftUI
         .coordinateSpace(name: "hud")
         .animation(.easeInOut(duration: 0.18), value: collapsed)
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
+        .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false } }
         .fullScreenCover(isPresented: $showSprint) { ExamSprintView(controller: controller) { showSprint = false } }
         .sheet(item: $exportFile) { file in ShareView(url: file.url) { exportFile = nil } }
         .alert("Diagramm zeichnen", isPresented: $showDiagramPrompt) {
@@ -67,6 +69,7 @@ import SwiftUI
             Text(controller.answer.isEmpty ? (controller.listening ? "Hört zu" : "Assistent") : controller.answer)
                 .font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(.white)
             Spacer(minLength: 0)
+            OfflineQueueBadge(offline: controller.offline, compact: true)
             Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
@@ -83,6 +86,8 @@ import SwiftUI
                 Button(action: onClose) { Image(systemName: "xmark") }.accessibilityLabel("Schließen")
             }
             .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+
+            OfflineQueueBadge(offline: controller.offline)
 
             if let offer = controller.solveOffer {
                 VStack(alignment: .leading, spacing: 8) {
@@ -136,6 +141,8 @@ import SwiftUI
                     Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { diagramPrompt = ""; showDiagramPrompt = true }
                     if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
                     Divider()
+                    Button("Zen-Modus", systemImage: "eye.slash") { controller.setZen(true) }
+                    Button("Gesten & Zen-Modus …", systemImage: "hand.tap") { showQuickSettings = true }
                     Button("Mit Obsidian synchronisieren", systemImage: "arrow.triangle.2.circlepath") { controller.syncObsidian(subject: subject) }
                     Toggle(isOn: Binding(get: { controller.obsidianAuto }, set: { controller.setObsidianAuto($0) })) {
                         Label("Obsidian Auto-Sync", systemImage: "bolt.horizontal.circle")
