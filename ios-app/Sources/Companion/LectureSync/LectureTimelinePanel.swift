@@ -10,69 +10,74 @@ struct LectureTimelinePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CompanionStyle.m) {
-            HStack {
-                Text(timeline.lectureTitle.isEmpty ? "Keine Aufnahme" : timeline.lectureTitle).font(CompanionStyle.label).lineLimit(1)
-                Spacer()
-                Button { timeline.startLecture() } label: { Label("Neue Aufnahme", systemImage: "plus") }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-            }
-            HStack(spacing: CompanionStyle.m) {
-                Button { timeline.togglePause() } label: {
-                    Image(systemName: timeline.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.title2)
+        VStack(alignment: .leading, spacing: 20) {
+            GoodnotesModalSection(header: timeline.lectureTitle.isEmpty ? "Keine Aufnahme" : timeline.lectureTitle) {
+                HStack(spacing: CompanionStyle.m) {
+                    Button { timeline.togglePause() } label: {
+                        Image(systemName: timeline.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.system(size: 34)).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(timeline.isPlaying ? "Pause" : "Abspielen")
+                    VStack(spacing: 2) {
+                        Slider(value: Binding(get: { Double(timeline.playheadMs) }, set: { timeline.seek(toMs: Int($0)) }),
+                               in: 0...Double(max(1_000, timeline.durationMs)))
+                        HStack {
+                            Text(InkAudioLookup.timeLabel(timeline.playheadMs))
+                            Spacer()
+                            Text(InkAudioLookup.timeLabel(timeline.durationMs))
+                        }
+                        .font(.caption.monospacedDigit()).foregroundStyle(CompanionStyle.secondary)
+                    }
                 }
-                .accessibilityLabel(timeline.isPlaying ? "Pause" : "Abspielen")
-                Slider(value: Binding(get: { Double(timeline.playheadMs) },
-                                      set: { timeline.seek(toMs: Int($0)) }),
-                       in: 0...Double(max(1_000, timeline.durationMs)))
-                Text("\(InkAudioLookup.timeLabel(timeline.playheadMs)) / \(InkAudioLookup.timeLabel(timeline.durationMs))")
-                    .font(CompanionStyle.caption.monospacedDigit()).foregroundStyle(CompanionStyle.secondary)
+                .padding(.horizontal, 18).padding(.vertical, 12)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Notiz antippen = Audio abspielen", isOn: $timeline.replayMode)
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Moment jetzt markieren") { timeline.markNow() }
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Neue Aufnahme starten") { timeline.startLecture() }
             }
-            .padding(CompanionStyle.m)
-            .background(CompanionStyle.raised, in: RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous))
-            Toggle(isOn: $timeline.replayMode) {
-                Label("Notiz antippen = Audio abspielen", systemImage: "hand.tap")
-            }
-            .font(CompanionStyle.body)
-            HStack {
-                Text("Schlüsselmomente").font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary)
-                Spacer()
-                Button { timeline.markNow() } label: { Label("Jetzt markieren", systemImage: "bookmark") }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-            }
-            if !timeline.bookmarks.isEmpty { ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip(nil, "Alle")
-                    chip(.examHint, "Klausur")
-                    chip(.homework, "Hausaufgabe")
-                    chip(.topicShift, "Themen")
-                    chip(.manual, "Eigene")
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Schlüsselmomente").font(.system(size: 14, weight: .medium)).foregroundStyle(GoodnotesModalTheme.sectionHeader)
+                    .padding(.horizontal, 18)
+                if !timeline.bookmarks.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            chip(nil, "Alle")
+                            chip(.examHint, "Klausur")
+                            chip(.homework, "Hausaufgabe")
+                            chip(.topicShift, "Themen")
+                            chip(.manual, "Eigene")
+                        }
+                    }
                 }
-            } }
-            if visible.isEmpty {
-                Text("Noch keine Schlüsselmomente. Hausaufgaben, Klausurhinweise und Themenwechsel erscheinen hier automatisch.")
-                    .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(visible) { bookmark in
+                GoodnotesGroupedCard {
+                    if visible.isEmpty {
+                        Text("Hausaufgaben, Klausurhinweise und Themenwechsel erscheinen hier automatisch.")
+                            .font(.system(size: 15)).foregroundStyle(CompanionStyle.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 14)
+                    } else {
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, bookmark in
+                            if index > 0 { GoodnotesCardDivider() }
                             Button { timeline.play(bookmark: bookmark) } label: { row(bookmark) }.buttonStyle(.plain)
                         }
                     }
                 }
-                .frame(maxHeight: 220)
-            }
-            if !timeline.status.isEmpty {
-                Text(timeline.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if !timeline.status.isEmpty {
+                    Text(timeline.status).font(.footnote).foregroundStyle(CompanionStyle.secondary).lineLimit(2).padding(.horizontal, 18)
+                }
             }
         }
     }
 
     private func chip(_ kind: LectureBookmark.Kind?, _ title: String) -> some View {
         Button(title) { filter = kind }
-            .font(.caption)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(filter == kind ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12), in: Capsule())
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(filter == kind ? .white : CompanionStyle.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(filter == kind ? CompanionStyle.accent : GoodnotesModalTheme.card, in: Capsule())
             .buttonStyle(.plain)
     }
 
@@ -86,8 +91,9 @@ struct LectureTimelinePanel: View {
             Spacer()
             Text(bookmark.recordingMs.map(InkAudioLookup.timeLabel) ?? "–").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-        .padding(8)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .contentShape(Rectangle())
     }
 
     private func color(_ kind: LectureBookmark.Kind) -> Color {

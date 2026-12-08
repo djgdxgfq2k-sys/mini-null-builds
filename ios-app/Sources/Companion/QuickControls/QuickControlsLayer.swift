@@ -167,32 +167,28 @@ struct QuickControlsSettingsView: View {
     @AppStorage(QuickControlsState.hapticsKey) private var haptics = true
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach(QuickAction.allCases) { action in
-                        Picker(selection: Binding(get: { quick.map.gesture(for: action) },
-                                                  set: { gesture in var map = quick.map; map.assign(gesture, to: action); quick.map = map })) {
+        GoodnotesModalContainer(title: "Gesten & Zen-Modus", onDone: onDone) {
+            GoodnotesModalSection(header: "Gesten",
+                                  footer: "Nur mit den Fingern, nie mit dem Apple Pencil. Zwei und drei Finger tippen bleiben Rückgängig und Wiederholen. Tastatur: ⌥⌘H Zen, ⌥⌘A Antwort, ⌥⌘M Mikrofon.") {
+                ForEach(Array(QuickAction.allCases.enumerated()), id: \.element.id) { index, action in
+                    if index > 0 { GoodnotesCardDivider() }
+                    GoodnotesMenuPickerRow(title: action.title, selectionLabel: quick.map.gesture(for: action).title) {
+                        Picker(action.title, selection: Binding(get: { quick.map.gesture(for: action) },
+                                                                set: { gesture in var map = quick.map; map.assign(gesture, to: action); quick.map = map })) {
                             ForEach(QuickGesture.allCases) { Text($0.title).tag($0) }
-                        } label: { Label(action.title, systemImage: action.systemImage) }
+                        }
                     }
-                } header: { Text("Gesten") } footer: {
-                    Text("Nur mit den Fingern, nie mit dem Apple Pencil. Zwei Finger tippen (Rückgängig) und drei Finger tippen (Wiederholen) bleiben unverändert. Tastatur: ⌥⌘H Zen, ⌥⌘A Antwort, ⌥⌘M Mikrofon.")
-                }
-                Section {
-                    Toggle("Punkt zum Zurückholen anzeigen", isOn: $showDot)
-                    Toggle("Haptisches Feedback", isOn: $haptics)
-                } header: { Text("Zen-Modus") } footer: {
-                    Text("Zen-Modus blendet den Assistenten sofort aus und pausiert das Schreiben von Antworten auf die Seite. Die Audioaufnahme läuft weiter; geparkte Tinte erscheint, sobald du Zen beendest.")
-                }
-                Section {
-                    Button("Standard wiederherstellen") { quick.map = .defaults }
                 }
             }
-            .navigationTitle("Gesten & Zen-Modus")
-            .scrollContentBackground(.hidden)
-            .background(CompanionStyle.card.ignoresSafeArea())
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig", action: onDone) } }
+            GoodnotesModalSection(header: "Zen-Modus",
+                                  footer: "Blendet den Assistenten aus und pausiert das Schreiben auf die Seite. Die Aufnahme läuft weiter, geparkte Antworten erscheinen, wenn du Zen beendest.") {
+                GoodnotesToggleRow(title: "Punkt zum Zurückholen anzeigen", isOn: $showDot)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Haptisches Feedback", isOn: $haptics)
+            }
+            GoodnotesGroupedCard {
+                GoodnotesActionRow(title: "Standard wiederherstellen") { quick.map = .defaults }
+            }
         }
     }
 }

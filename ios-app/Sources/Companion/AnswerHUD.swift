@@ -40,9 +40,9 @@ import SwiftUI
         .coordinateSpace(name: "hud")
         .animation(.easeInOut(duration: 0.18), value: collapsed)
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
-        .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false } }
+        .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false }.presentationBackground(GoodnotesModalTheme.background) }
         .fullScreenCover(isPresented: $showSprint) { ExamSprintView(controller: controller) { showSprint = false } }
-        .sheet(isPresented: $showConnection) { ServerConnectionSettingsView(companion: controller) }
+        .sheet(isPresented: $showConnection) { ServerConnectionSettingsView(companion: controller).presentationBackground(GoodnotesModalTheme.background) }
         .sheet(item: $exportFile) { file in ShareView(url: file.url) { exportFile = nil } }
         .alert("Diagramm zeichnen", isPresented: $showDiagramPrompt) {
             TextField("z.B. f(x)=x² mit Tangente bei x=1", text: $diagramPrompt)

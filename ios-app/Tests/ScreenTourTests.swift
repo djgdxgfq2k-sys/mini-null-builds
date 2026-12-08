@@ -41,20 +41,16 @@ import UIKit
         let companion = CompanionController()
         await capture("tour-20-answer-hud", ZStack { Color(white: 0.95).ignoresSafeArea(); AnswerHUD(controller: companion, onClose: {}) })
         await capture("tour-21-exam-sprint", ExamSprintView(controller: companion, onClose: {}))
-        await capture("tour-22-lecture-timeline", panel(LectureTimelinePanel(timeline: .shared)))
+        await capture("tour-22-lecture-timeline", sheet("Vorlesung") { LectureTimelinePanel(timeline: .shared) })
         await capture("tour-23-quick-controls", QuickControlsSettingsView(quick: companion.quick, onDone: {}))
-        await capture("tour-24-smart-scan", panel(SmartScanSettingsView()))
+        await capture("tour-24-smart-scan", sheet("Smart-Scan") { SmartScanSettingsView() })
         await capture("tour-26-handwriting-calibration", HandwritingCalibrationView(onDone: {}))
-        await capture("tour-27-batch-queue", panel(BatchQueueView(controller: BatchSolveController(), jump: { _ in })))
+        await capture("tour-27-batch-queue", sheet("Mehrere Seiten lösen") { BatchQueueView(controller: BatchSolveController(), jump: { _ in }) })
     }
 
-    /// Small panels are shown the way the app shows them: a card on the dark canvas backdrop.
-    private func panel<V: View>(_ content: V) -> some View {
-        ZStack {
-            Color(white: 0.12).ignoresSafeArea()
-            content.padding(16).frame(width: 380)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
+    /// Companion panels open in the app's settings-style sheet.
+    private func sheet<V: View>(_ title: String, @ViewBuilder _ content: @escaping () -> V) -> some View {
+        GoodnotesModalContainer(title: title, onDone: {}, content: content)
     }
 
     private func capture<V: View>(_ name: String, _ view: V, wait milliseconds: UInt64 = 500) async {

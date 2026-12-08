@@ -120,131 +120,153 @@ struct SprintDeck: Equatable {
     @State private var feynman: FeynmanResult?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                setupSection
-                if !error.isEmpty { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(CompanionStyle.bad) } }
-                switch mode {
-                case .flashcards: if let deck { flashcardSection(deck) }
-                case .operators: if !questions.isEmpty { operatorSection }
-                case .feynman: feynmanSection
-                }
-                if canSave {
-                    Section {
-                        Button { Task { await save() } } label: { Label("In Obsidian speichern", systemImage: "square.and.arrow.down.on.square") }
-                            .disabled(loading)
-                        if !info.isEmpty { Text(info).font(.footnote).foregroundStyle(.secondary) }
-                    }
+        GoodnotesModalContainer(title: "Exam Sprint", onDone: onClose) {
+            Picker("Modus", selection: $mode) { ForEach(Mode.allCases) { Text($0.title).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden()
+            setupSection
+            if !error.isEmpty {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.bad).padding(.horizontal, 18)
+            }
+            switch mode {
+            case .flashcards: if let deck { flashcardSection(deck) }
+            case .operators: if !questions.isEmpty { operatorSection }
+            case .feynman: feynmanSection
+            }
+            if canSave {
+                GoodnotesModalSection(footer: info.isEmpty ? nil : info) {
+                    GoodnotesActionRow(title: "In Obsidian speichern", isLoading: loading, disabled: loading) { Task { await save() } }
                 }
             }
-            .navigationTitle("Exam Sprint")
-            .scrollContentBackground(.hidden)
-            .background(CompanionStyle.card.ignoresSafeArea())
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fertig", action: onClose) } }
         }
     }
 
     @State private var showOptions = false
 
-    /// Mode + one start button. Language, subject, page and count are folded away under "Optionen".
+    /// Options folded into one card; the start button is the only thing that stands out.
     private var setupSection: some View {
-        Section {
-            Picker("Modus", selection: $mode) { ForEach(Mode.allCases) { Text($0.title).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden()
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            DisclosureGroup("Optionen", isExpanded: $showOptions) {
-                Toggle("Aktuelle Seite einbeziehen", isOn: $includePage)
-                if mode != .feynman { Stepper("Anzahl: \(count)", value: $count, in: 3...20) }
-                Picker("Sprache", selection: $language) { Text("Wie Material").tag("auto"); Text("Deutsch").tag("de"); Text("English").tag("en") }
-                TextField("Fach (für Obsidian)", text: $subject)
-            }
+        GoodnotesModalSection(footer: mode == .feynman ? "Erkläre einen Begriff, die KI prüft, was fehlt."
+                                                       : "Aus der Mitschrift der Stunde\(includePage ? " und der aktuellen Seite" : "").") {
             if mode != .feynman {
-                Button { Task { await generate() } } label: {
-                    HStack {
-                        if loading { ProgressView().tint(.white) }
-                        Label(loading ? "Erstelle …" : "Sprint starten", systemImage: "bolt.fill").font(CompanionStyle.label)
-                    }
-                    .frame(maxWidth: .infinity).frame(height: CompanionStyle.controlHeight)
+                GoodnotesActionRow(title: loading ? "Erstelle …" : "Sprint starten", isLoading: loading, disabled: loading) {
+                    Task { await generate() }
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-                .disabled(loading)
+                GoodnotesCardDivider()
             }
-        } footer: {
-            Text(mode == .feynman ? "Erkläre einen Begriff, die KI prüft, was fehlt." :
-                    "Aus der Mitschrift der Stunde\(includePage ? " und der aktuellen Seite" : "").")
+            Button { withAnimation(.easeInOut(duration: 0.2)) { showOptions.toggle() } } label: {
+                HStack {
+                    Text("Optionen").font(.system(size: 16)).foregroundStyle(.white)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(GoodnotesModalTheme.chevron).rotationEffect(.degrees(showOptions ? 180 : 0))
+                }
+                .padding(.horizontal, 18).frame(minHeight: GoodnotesModalTheme.rowHeight).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showOptions {
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Aktuelle Seite einbeziehen", isOn: $includePage)
+                if mode != .feynman {
+                    GoodnotesCardDivider()
+                    CompanionStepperRow(title: "Anzahl: \(count)", value: $count, range: 3...20)
+                }
+                GoodnotesCardDivider()
+                GoodnotesMenuPickerRow(title: "Sprache", selectionLabel: languageTitle) {
+                    Picker("Sprache", selection: $language) { Text("Wie Material").tag("auto"); Text("Deutsch").tag("de"); Text("English").tag("en") }
+                }
+                GoodnotesCardDivider()
+                GoodnotesTextFieldRow(title: "Fach", placeholder: "für Obsidian", text: $subject)
+            }
         }
     }
 
+    private var languageTitle: String { language == "de" ? "Deutsch" : language == "en" ? "English" : "Wie Material" }
+
     // Flashcards
     private func flashcardSection(_ deck: SprintDeck) -> some View {
-        Section("Karte \(min(deck.progress.done + 1, deck.progress.total)) von \(deck.progress.total)") {
-            if let card = deck.current {
-                ZStack {
-                    RoundedRectangle(cornerRadius: CompanionStyle.cardRadius, style: .continuous).fill(deck.flipped ? CompanionStyle.ok.opacity(0.16) : CompanionStyle.accent.opacity(0.16))
-                    Text(deck.flipped ? card.a : card.q).font(.title3.weight(.semibold)).multilineTextAlignment(.center).padding(20)
-                        .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
-                }
-                .frame(minHeight: 180)
-                .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
-                .animation(.easeInOut(duration: 0.3), value: deck.flipped)
-                .contentShape(Rectangle())
-                .onTapGesture { self.deck?.flipped.toggle() }
-                .accessibilityAddTraits(.isButton).accessibilityHint("Tippen zum Umdrehen")
-                HStack {
-                    Button { self.deck?.mark(.review) } label: { Label("Nochmal", systemImage: "arrow.uturn.backward") }
-                        .buttonStyle(.bordered).tint(.orange)
-                    Spacer()
-                    Button { self.deck?.mark(.known) } label: { Label("Gewusst", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent).tint(.green)
-                }
-            } else {
-                Text("Runde fertig: \(deck.known) gewusst, \(deck.toReview.count) zum Wiederholen.").font(.headline)
-                if !deck.toReview.isEmpty {
-                    Button("Nur die Wiederholungskarten nochmal") { self.deck?.restartWithReview() }
+        GoodnotesModalSection(header: "Karte \(min(deck.progress.done + 1, deck.progress.total)) von \(deck.progress.total)") {
+            VStack(spacing: CompanionStyle.l) {
+                if let card = deck.current {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous)
+                            .fill(deck.flipped ? CompanionStyle.ok.opacity(0.16) : CompanionStyle.accent.opacity(0.16))
+                        Text(deck.flipped ? card.a : card.q).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center).padding(CompanionStyle.xl)
+                            .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+                    }
+                    .frame(minHeight: 200)
+                    .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+                    .animation(.easeInOut(duration: 0.3), value: deck.flipped)
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.deck?.flipped.toggle() }
+                    .accessibilityAddTraits(.isButton).accessibilityHint("Tippen zum Umdrehen")
+                    HStack(spacing: CompanionStyle.m) {
+                        Button { self.deck?.mark(.review) } label: { Label("Nochmal", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity) }
+                            .buttonStyle(.bordered).tint(CompanionStyle.warn)
+                        Button { self.deck?.mark(.known) } label: { Label("Gewusst", systemImage: "checkmark").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent).tint(CompanionStyle.ok)
+                    }
+                    .controlSize(.large).buttonBorderShape(.capsule)
+                } else {
+                    Text("Runde fertig: \(deck.known) gewusst, \(deck.toReview.count) zum Wiederholen.").font(.headline).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !deck.toReview.isEmpty {
+                        Button("Nur die Wiederholungskarten nochmal") { self.deck?.restartWithReview() }
+                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    }
                 }
             }
+            .padding(CompanionStyle.l)
         }
     }
 
     // Operatoren
     private var operatorSection: some View {
-        Section("Prüfungsfragen") {
-            ForEach(questions) { q in
+        GoodnotesModalSection(header: "Prüfungsfragen") {
+            ForEach(Array(questions.enumerated()), id: \.element.id) { index, q in
+                if index > 0 { GoodnotesCardDivider() }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(q.op) \(q.question)").font(.body.weight(.semibold))
-                    Text("AFB \(q.afb) · \(q.points) P.").font(.caption).foregroundStyle(.secondary)
+                    Text("\(q.op) \(q.question)").font(.body.weight(.semibold)).foregroundStyle(.white)
+                    Text("AFB \(q.afb) · \(q.points) P.").font(.footnote).foregroundStyle(CompanionStyle.secondary)
                     if revealed.contains(q.id) {
-                        ForEach(q.expectations, id: \.self) { Text("• \($0)").font(.callout) }
+                        ForEach(q.expectations, id: \.self) { Text("• \($0)").font(.callout).foregroundStyle(.white) }
                     } else {
-                        Button("Erwartungshorizont aufdecken") { revealed.insert(q.id) }.font(.callout)
+                        Button("Erwartungshorizont aufdecken") { revealed.insert(q.id) }.font(.callout).foregroundStyle(CompanionStyle.action)
                     }
                 }
-                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).padding(.vertical, 14)
             }
         }
     }
 
     // Feynman
     private var feynmanSection: some View {
-        Section("Erklär es in eigenen Worten") {
-            TextField("Begriff, z.B. Osmose", text: $concept)
-            TextEditor(text: $explanation).frame(minHeight: 140)
+        GoodnotesModalSection(header: "Erklär es in eigenen Worten") {
+            GoodnotesTextFieldRow(title: "Begriff", placeholder: "z. B. Osmose", text: $concept)
+            GoodnotesCardDivider()
+            TextEditor(text: $explanation).scrollContentBackground(.hidden).foregroundStyle(.white)
+                .frame(minHeight: 140).padding(.horizontal, 14).padding(.vertical, 8)
                 .overlay(alignment: .topLeading) {
-                    if explanation.isEmpty { Text("Tippen oder diktieren (Mikrofon auf der Tastatur) …").foregroundStyle(.tertiary).padding(8).allowsHitTesting(false) }
+                    if explanation.isEmpty { Text("Tippen oder diktieren …").foregroundStyle(CompanionStyle.secondary).padding(.horizontal, 19).padding(.vertical, 16).allowsHitTesting(false) }
                 }
             if !controller.transcript.isEmpty {
-                Button("Letzte Mitschrift übernehmen") { explanation = controller.transcript }
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Letzte Mitschrift übernehmen") { explanation = controller.transcript }
             }
-            Button { Task { await grade() } } label: { Label(loading ? "Prüfe …" : "Erklärung prüfen", systemImage: "checkmark.seal") }
-                .disabled(loading || explanation.trimmingCharacters(in: .whitespacesAndNewlines).count < 15)
+            GoodnotesCardDivider()
+            GoodnotesActionRow(title: loading ? "Prüfe …" : "Erklärung prüfen", isLoading: loading,
+                               disabled: loading || explanation.trimmingCharacters(in: .whitespacesAndNewlines).count < 15) { Task { await grade() } }
             if let r = feynman {
+                GoodnotesCardDivider()
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Score: \(r.score)/100").font(.headline).foregroundStyle(r.score >= 70 ? Color.green : (r.score >= 40 ? Color.orange : Color.red))
+                    Text("Score: \(r.score)/100").font(.headline).foregroundStyle(r.score >= 70 ? CompanionStyle.ok : (r.score >= 40 ? CompanionStyle.warn : CompanionStyle.bad))
                     if !r.missing.isEmpty { Text("Fehlende Verknüpfungen").font(.subheadline.weight(.semibold)); ForEach(r.missing, id: \.self) { Text("• \($0)") } }
                     if !r.misconceptions.isEmpty { Text("Fehlvorstellungen").font(.subheadline.weight(.semibold)); ForEach(r.misconceptions, id: \.self) { Text("• \($0)") } }
                     Text("Korrektur").font(.subheadline.weight(.semibold)); Text(r.correction)
                 }
+                .foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18).padding(.vertical, 14)
             }
         }
     }

@@ -11,29 +11,30 @@ enum CompanionStyle {
     static let l: CGFloat = 16
     static let xl: CGFloat = 24
 
-    // Shape
-    static let cardRadius: CGFloat = 18
-    static let controlRadius: CGFloat = 12
+    // Shape (same radii as the app's settings cards and floating bars)
+    static let cardRadius: CGFloat = GoodnotesModalTheme.cardCornerRadius
+    static let controlRadius: CGFloat = 14
     static let controlHeight: CGFloat = 40
     static let hudWidth: CGFloat = 340
 
     // Color
-    static let card = Theme.surface
-    static let raised = Theme.card
-    static let divider = Theme.divider
-    static let secondary = Theme.secondary
+    static let card = GoodnotesModalTheme.background
+    static let raised = GoodnotesModalTheme.card
+    static let divider = GoodnotesModalTheme.divider
+    static let secondary = GoodnotesModalTheme.secondaryText
     static let accent = Theme.accent
+    static let action = GoodnotesModalTheme.doneBlue
     static let ok = Theme.toggleGreen
     static let warn = Color(hex: "#FF9F0A")
     static let bad = Theme.destructive
     static let idle = Color(hex: "#636366")
 
-    // Type
-    static let caption = Font.system(size: 12, weight: .regular)
-    static let label = Font.system(size: 13, weight: .semibold)
-    static let body = Font.system(size: 15, weight: .regular)
-    static let answer = Font.system(size: 18, weight: .semibold)
-    static let title = Font.system(size: 17, weight: .semibold)
+    // Type: system text styles, so Dynamic Type and Bold Text work like everywhere else on iPadOS
+    static let caption = Font.footnote
+    static let label = Font.subheadline.weight(.semibold)
+    static let body = Font.body
+    static let answer = Font.title3.weight(.semibold)
+    static let title = Font.headline
 }
 
 /// Connection state shown the same way everywhere (HUD, settings row, connection screen).
@@ -61,14 +62,17 @@ struct CompanionStatusDot: View {
     }
 }
 
-/// Dark floating card used by the HUD and the small status pill.
+/// Floating glass card, the same recipe as the editor's floating tool bars (`FloatingSubBarGlass`):
+/// ultra-thin material under the app's dark surface, a hairline edge and a soft shadow.
 struct CompanionCardBackground: ViewModifier {
     var radius: CGFloat = CompanionStyle.cardRadius
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background(CompanionStyle.card.opacity(0.96), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.white.opacity(0.08)) }
-            .shadow(color: .black.opacity(0.4), radius: 16, y: 6)
+            .background { ZStack { shape.fill(.ultraThinMaterial); shape.fill(Color(hex: "#1C1C1E").opacity(0.92)) } }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
+            .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
     }
 }
 
@@ -87,7 +91,8 @@ struct CompanionIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.body.weight(.semibold))
+                .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(filled ? .white : tint)
                 .frame(width: CompanionStyle.controlHeight, height: CompanionStyle.controlHeight)
                 .background(filled ? tint : CompanionStyle.raised, in: Circle())
@@ -109,5 +114,36 @@ struct CompanionPanelHeader: View {
             if let subtitle { Text(subtitle).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Settings-card row with a stepper, matching `GoodnotesToggleRow` (54 pt, 18 pt insets).
+struct CompanionStepperRow: View {
+    let title: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+
+    var body: some View {
+        Stepper(value: $value, in: range) {
+            Text(title).font(.system(size: 16)).foregroundStyle(.white)
+        }
+        .padding(.horizontal, 18)
+        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+    }
+}
+
+/// Segmented control inside a settings card.
+struct CompanionSegmentRow<Value: Hashable, Item: Identifiable>: View {
+    let items: [Item]
+    @Binding var selection: Value
+    let tag: (Item) -> Value
+    let title: (Item) -> String
+
+    var body: some View {
+        Picker("", selection: $selection) {
+            ForEach(items) { Text(title($0)).tag(tag($0)) }
+        }
+        .pickerStyle(.segmented).labelsHidden()
+        .padding(.horizontal, 14).padding(.vertical, 10)
     }
 }

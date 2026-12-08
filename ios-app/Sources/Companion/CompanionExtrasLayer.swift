@@ -48,18 +48,11 @@ enum CompanionExtrasPanel: String, Identifiable {
                 batch.attach(to: companion)
             }
             .sheet(item: $companion.requestedPanel) { which in
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(which.title).font(CompanionStyle.title)
-                        Spacer()
-                        Button("Fertig") { companion.requestedPanel = nil }.font(CompanionStyle.label)
-                    }
-                    .padding(.horizontal, CompanionStyle.xl).padding(.top, CompanionStyle.xl).padding(.bottom, CompanionStyle.m)
-                    ScrollView { panelView(which).padding(.horizontal, CompanionStyle.xl).padding(.bottom, CompanionStyle.xl) }
+                GoodnotesModalContainer(title: which.title, onDone: { companion.requestedPanel = nil }) {
+                    panelView(which)
                 }
                 .presentationDetents([.medium, .large])
-                .presentationBackground(CompanionStyle.card)
-                .preferredColorScheme(.dark)
+                .presentationBackground(GoodnotesModalTheme.background)
             }
     }
 
@@ -97,32 +90,28 @@ private struct BatchPanel: View {
 
     var body: some View {
         let count = pageSource()?.pages.count ?? 0
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Die Seiten werden zusammen gelesen, damit Aufgaben, die sich auf Material anderer Seiten beziehen, den Zusammenhang kennen.")
-                .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 20) {
             if count > 0 {
-                VStack(spacing: 0) {
-                    Stepper("Von Seite \(from)", value: $from, in: 1...count).padding(.vertical, CompanionStyle.s)
-                    Divider()
-                    Stepper("Bis Seite \(to)", value: $to, in: from...count).padding(.vertical, CompanionStyle.s)
-                    Divider()
-                    TextField("Hinweis für die KI (optional)", text: $prompt).padding(.vertical, CompanionStyle.m)
+                GoodnotesModalSection(footer: "Die Seiten werden zusammen gelesen, damit Aufgaben, die sich auf Material anderer Seiten beziehen, den Zusammenhang kennen.") {
+                    CompanionStepperRow(title: "Von Seite \(from)", value: $from, range: 1...count)
+                    GoodnotesCardDivider()
+                    CompanionStepperRow(title: "Bis Seite \(to)", value: $to, range: from...count)
+                    GoodnotesCardDivider()
+                    GoodnotesTextFieldRow(title: "Hinweis", placeholder: "optional", text: $prompt)
+                    GoodnotesCardDivider()
+                    GoodnotesActionRow(title: to == from ? "1 Seite lösen" : "\(to - from + 1) Seiten lösen", disabled: batch.running) {
+                        guard let source = pageSource() else { return }
+                        batch.start(pages: source.pages, indices: Array((from - 1)..<to), directory: source.directory, prompt: prompt)
+                    }
                 }
-                .padding(.horizontal, CompanionStyle.l)
-                .background(CompanionStyle.raised, in: RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous))
-                Button {
-                    guard let source = pageSource() else { return }
-                    batch.start(pages: source.pages, indices: Array((from - 1)..<to), directory: source.directory, prompt: prompt)
-                } label: {
-                    Label(to == from ? "1 Seite lösen" : "\(to - from + 1) Seiten lösen", systemImage: "wand.and.stars")
-                        .font(CompanionStyle.label).frame(maxWidth: .infinity).frame(height: CompanionStyle.controlHeight)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                .disabled(batch.running)
             } else {
                 Text("Öffne ein Dokument mit Seiten, um sie zu lösen.").font(CompanionStyle.body).foregroundStyle(CompanionStyle.secondary)
             }
-            BatchQueueView(controller: batch) { index in pageIndex = index }
+            if batch.job != nil {
+                GoodnotesModalSection(header: "Fortschritt") {
+                    BatchQueueView(controller: batch) { index in pageIndex = index }.padding(CompanionStyle.l)
+                }
+            }
         }
         .onAppear {
             guard !initialized, count > 0 else { return }
@@ -141,25 +130,17 @@ struct SmartScanSettingsView: View {
     @AppStorage(SmartScanSettings.backgroundKey) private var background = SmartScanSettings.Background.plain.rawValue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CompanionStyle.l) {
-            Toggle("Fotos beim Import aufräumen", isOn: $enabled).font(CompanionStyle.body)
-            Text("Entzerrt schräge Fotos von Tafel, Beamer und Arbeitsblatt, entfernt Schatten und Spiegelungen. Ohne Server läuft eine einfachere Version auf dem iPad.")
-                .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 20) {
+            GoodnotesModalSection(footer: "Entzerrt schräge Fotos von Tafel, Beamer und Arbeitsblatt und entfernt Schatten und Spiegelungen. Ohne Server läuft eine einfachere Version auf dem iPad.") {
+                GoodnotesToggleRow(title: "Fotos beim Import aufräumen", isOn: $enabled)
+            }
             if enabled {
-                VStack(alignment: .leading, spacing: CompanionStyle.s) {
-                    Text("Was fotografierst du meistens?").font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary)
-                    Picker("Modus", selection: $mode) {
-                        ForEach(SmartScanSettings.Mode.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
+                GoodnotesModalSection(header: "Was fotografierst du meistens?") {
+                    CompanionSegmentRow(items: SmartScanSettings.Mode.allCases, selection: $mode, tag: { $0.rawValue }, title: { $0.title })
                 }
                 if mode != SmartScanSettings.Mode.document.rawValue {
-                    VStack(alignment: .leading, spacing: CompanionStyle.s) {
-                        Text("Tafel-Hintergrund").font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary)
-                        Picker("Tafel-Hintergrund", selection: $background) {
-                            ForEach(SmartScanSettings.Background.allCases) { Text($0.title).tag($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
+                    GoodnotesModalSection(header: "Tafel-Hintergrund") {
+                        CompanionSegmentRow(items: SmartScanSettings.Background.allCases, selection: $background, tag: { $0.rawValue }, title: { $0.title })
                     }
                 }
             }
