@@ -123,7 +123,7 @@ struct SprintDeck: Equatable {
         NavigationStack {
             Form {
                 setupSection
-                if !error.isEmpty { Section { Text(error).foregroundStyle(.red) } }
+                if !error.isEmpty { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(CompanionStyle.bad) } }
                 switch mode {
                 case .flashcards: if let deck { flashcardSection(deck) }
                 case .operators: if !questions.isEmpty { operatorSection }
@@ -138,23 +138,41 @@ struct SprintDeck: Equatable {
                 }
             }
             .navigationTitle("Exam Sprint")
+            .scrollContentBackground(.hidden)
+            .background(CompanionStyle.card.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fertig", action: onClose) } }
         }
     }
 
+    @State private var showOptions = false
+
+    /// Mode + one start button. Language, subject, page and count are folded away under "Optionen".
     private var setupSection: some View {
-        Section("Einstellungen") {
-            Picker("Modus", selection: $mode) { ForEach(Mode.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented)
-            Picker("Sprache", selection: $language) { Text("Wie Material").tag("auto"); Text("Deutsch").tag("de"); Text("English").tag("en") }
-            TextField("Fach (für Obsidian)", text: $subject)
-            Toggle("Aktuelle Seite einbeziehen", isOn: $includePage)
-            if mode != .feynman {
-                Stepper("Anzahl: \(count)", value: $count, in: 3...20)
-                Button { Task { await generate() } } label: {
-                    Label(loading ? "Erstelle …" : "Sprint starten", systemImage: "bolt.fill")
-                }.disabled(loading)
-                Text("Material: Mitschrift der Stunde\(includePage ? " + Seitenbild" : "").").font(.footnote).foregroundStyle(.secondary)
+        Section {
+            Picker("Modus", selection: $mode) { ForEach(Mode.allCases) { Text($0.title).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden()
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            DisclosureGroup("Optionen", isExpanded: $showOptions) {
+                Toggle("Aktuelle Seite einbeziehen", isOn: $includePage)
+                if mode != .feynman { Stepper("Anzahl: \(count)", value: $count, in: 3...20) }
+                Picker("Sprache", selection: $language) { Text("Wie Material").tag("auto"); Text("Deutsch").tag("de"); Text("English").tag("en") }
+                TextField("Fach (für Obsidian)", text: $subject)
             }
+            if mode != .feynman {
+                Button { Task { await generate() } } label: {
+                    HStack {
+                        if loading { ProgressView().tint(.white) }
+                        Label(loading ? "Erstelle …" : "Sprint starten", systemImage: "bolt.fill").font(CompanionStyle.label)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: CompanionStyle.controlHeight)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+                .disabled(loading)
+            }
+        } footer: {
+            Text(mode == .feynman ? "Erkläre einen Begriff, die KI prüft, was fehlt." :
+                    "Aus der Mitschrift der Stunde\(includePage ? " und der aktuellen Seite" : "").")
         }
     }
 
@@ -163,7 +181,7 @@ struct SprintDeck: Equatable {
         Section("Karte \(min(deck.progress.done + 1, deck.progress.total)) von \(deck.progress.total)") {
             if let card = deck.current {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 16).fill(deck.flipped ? Color.green.opacity(0.15) : Color.blue.opacity(0.12))
+                    RoundedRectangle(cornerRadius: CompanionStyle.cardRadius, style: .continuous).fill(deck.flipped ? CompanionStyle.ok.opacity(0.16) : CompanionStyle.accent.opacity(0.16))
                     Text(deck.flipped ? card.a : card.q).font(.title3.weight(.semibold)).multilineTextAlignment(.center).padding(20)
                         .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
                 }

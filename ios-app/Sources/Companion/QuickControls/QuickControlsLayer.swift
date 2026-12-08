@@ -189,7 +189,9 @@ struct QuickControlsSettingsView: View {
                     Button("Standard wiederherstellen") { quick.map = .defaults }
                 }
             }
-            .navigationTitle("Schnellsteuerung")
+            .navigationTitle("Gesten & Zen-Modus")
+            .scrollContentBackground(.hidden)
+            .background(CompanionStyle.card.ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fertig", action: onDone) } }
         }
     }

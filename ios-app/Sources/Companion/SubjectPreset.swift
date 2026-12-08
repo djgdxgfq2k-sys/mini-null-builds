@@ -101,8 +101,9 @@ extension CompanionController {
     }
 }
 
-/// Compact subject selector for the answer HUD: a menu with the subject list and the Notebook Memory switch.
-@MainActor struct SubjectPresetPicker: View {
+
+/// Subject preset + Notebook Memory as a submenu ("Fach: Mathe") for the HUD's "Mehr" menu.
+@MainActor struct SubjectPresetMenu: View {
     @AppStorage(StudyContextDefaults.subjectKey) private var subjectRaw = SubjectPreset.general.rawValue
     @AppStorage(StudyContextDefaults.memoryKey) private var notebookMemory = true
     var onChange: () -> Void
@@ -112,24 +113,14 @@ extension CompanionController {
     var body: some View {
         Menu {
             Picker("Fach", selection: Binding(get: { subject }, set: { subjectRaw = $0.rawValue; onChange() })) {
-                ForEach(SubjectPreset.allCases) { preset in
-                    Label(preset.title, systemImage: preset.symbol).tag(preset)
-                }
+                ForEach(SubjectPreset.allCases) { preset in Label(preset.title, systemImage: preset.symbol).tag(preset) }
             }
             Divider()
             Toggle(isOn: Binding(get: { notebookMemory }, set: { notebookMemory = $0; onChange() })) {
                 Label("Notebook Memory", systemImage: "brain.head.profile")
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: subject.symbol)
-                Text(subject.title).lineLimit(1)
-                if notebookMemory { Image(systemName: "brain.head.profile").foregroundStyle(.green) }
-            }
-            .font(.system(size: 12, weight: .semibold))
-            .padding(.horizontal, 8).frame(height: 26)
-            .background(.white.opacity(0.10), in: Capsule())
+            Label("Fach: \(subject.title)", systemImage: subject.symbol)
         }
-        .accessibilityLabel("Fach: \(subject.title)\(notebookMemory ? ", Notebook Memory an" : "")")
     }
 }

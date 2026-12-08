@@ -34,16 +34,16 @@ import UIKit
         let store = LibraryStore(root: root)
         await capture("tour-10-settings", GoodnotesSettingsSheet(store: store))
         await capture("tour-11-cloud-storage-server", NavigationStack { CloudStorageSettingsView(settings: .shared, store: store) })
+        await capture("tour-12-server-connection", ServerConnectionSettingsView(), wait: 1500)
     }
 
     func testTourCompanionPanels() async throws {
         let companion = CompanionController()
-        await capture("tour-20-answer-hud", AnswerHUD(controller: companion, onClose: {}))
+        await capture("tour-20-answer-hud", ZStack { Color(white: 0.95).ignoresSafeArea(); AnswerHUD(controller: companion, onClose: {}) })
         await capture("tour-21-exam-sprint", ExamSprintView(controller: companion, onClose: {}))
         await capture("tour-22-lecture-timeline", panel(LectureTimelinePanel(timeline: .shared)))
         await capture("tour-23-quick-controls", QuickControlsSettingsView(quick: companion.quick, onDone: {}))
         await capture("tour-24-smart-scan", panel(SmartScanSettingsView()))
-        await capture("tour-25-subject-picker", panel(SubjectPresetPicker(onChange: {})))
         await capture("tour-26-handwriting-calibration", HandwritingCalibrationView(onDone: {}))
         await capture("tour-27-batch-queue", panel(BatchQueueView(controller: BatchSolveController(), jump: { _ in })))
     }

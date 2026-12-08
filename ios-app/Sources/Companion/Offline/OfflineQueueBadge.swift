@@ -15,9 +15,9 @@ struct OfflineQueueBadge: View {
                 }
                 .font(.system(size: 11, weight: .semibold))
                 .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Color.orange.opacity(0.22), in: Capsule())
-                .overlay { Capsule().stroke(Color.orange.opacity(0.55)) }
-                .foregroundStyle(.orange)
+                .background(CompanionStyle.warn.opacity(0.22), in: Capsule())
+                .overlay { Capsule().stroke(CompanionStyle.warn.opacity(0.55)) }
+                .foregroundStyle(CompanionStyle.warn)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Warteschlange: \(title). Tippen, um jetzt zu senden.")

@@ -634,6 +634,7 @@ struct GoodnotesActionRow: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var store: LibraryStore? = nil
+    @StateObject private var connection = ServerConnectionModel()
 
     init(settings: GoodnotesSettingsStore = .shared, store: LibraryStore? = nil) {
         self.settings = settings
@@ -643,6 +644,22 @@ struct GoodnotesActionRow: View {
     var body: some View {
         NavigationStack {
             GoodnotesModalContainer(title: "Einstellungen", showBack: false, onDone: { dismiss() }) {
+                // Card 0: where the iPad finds the server (Tailscale). First, so it is easy to find.
+                GoodnotesGroupedCard {
+                    NavigationLink {
+                        ServerConnectionSettingsView(showBack: true, onDismissSheet: { dismiss() })
+                    } label: {
+                        HStack(spacing: 12) {
+                            CompanionStatusDot(tone: connection.status.tone, size: 9).padding(.leading, 18)
+                            GoodnotesNavigationRowLabel(title: "Server & Tailscale", detail: connection.status.short,
+                                                        detailColor: connection.status.tone == .bad ? CompanionStyle.bad : GoodnotesModalTheme.secondaryText)
+                                .padding(.leading, -18)
+                        }
+                    }
+                    .buttonStyle(.solidPlain)
+                }
+                .onAppear { Task { await connection.check() } }
+
                 // Card 1: Dokumentbearbeitung, Datenschutz des Dokuments, Stylus- & Handballenerkennung
                 GoodnotesGroupedCard {
                     settingsLink(.documentEditing)

@@ -8,34 +8,33 @@ import SwiftUI
     @AppStorage("nullmini.companion.hud.collapsed") private var collapsed = false
     @State private var center: CGPoint?
     @GestureState private var drag: CGSize = .zero
-    @AppStorage("nullmini.companion.hud.diagnostics") private var showDiagnostics = false
     @State private var showCalibration = false
     @State private var showQuickSettings = false
     @State private var showSprint = false
+    @State private var showConnection = false
     @State private var showDiagramPrompt = false
     @State private var diagramPrompt = ""
     @State private var exportFile: ExportFile?
     @AppStorage("nullmini.sprint.subject") private var subject = ""
+    @AppStorage(StudyContextDefaults.subjectKey) private var subjectRaw = SubjectPreset.general.rawValue
 
     private struct ExportFile: Identifiable { let url: URL; var id: URL { url } }
 
-    private let cardWidth: CGFloat = 320
+    private let cardWidth: CGFloat = CompanionStyle.hudWidth
     private let margin: CGFloat = 12
 
     var body: some View {
         GeometryReader { geo in
-            let size = collapsed ? CGSize(width: 150, height: 44) : CGSize(width: cardWidth, height: 10)
+            let size = collapsed ? CGSize(width: 190, height: 44) : CGSize(width: cardWidth, height: 10)
             let base = center ?? CGPoint(x: geo.size.width - size.width / 2 - margin - 8, y: 110)
             card
-                .frame(width: collapsed ? 150 : cardWidth)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: collapsed ? 22 : 18))
-                .overlay { RoundedRectangle(cornerRadius: collapsed ? 22 : 18).stroke(.white.opacity(0.12)) }
+                .frame(width: collapsed ? 190 : cardWidth)
+                .companionCard(radius: collapsed ? 22 : CompanionStyle.cardRadius)
                 // The drag gesture sits on the card BEFORE .position, so only the card (not the full-size
                 // container) takes touches and Pencil strokes everywhere else reach the canvas.
                 .gesture(DragGesture(coordinateSpace: .named("hud"))
                     .updating($drag) { value, state, _ in state = value.translation }
                     .onEnded { value in center = clamped(CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height), in: geo.size, card: size) })
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
                 .position(clamped(CGPoint(x: base.x + drag.width, y: base.y + drag.height), in: geo.size, card: size))
         }
         .coordinateSpace(name: "hud")
@@ -43,6 +42,7 @@ import SwiftUI
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
         .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false } }
         .fullScreenCover(isPresented: $showSprint) { ExamSprintView(controller: controller) { showSprint = false } }
+        .sheet(isPresented: $showConnection) { ServerConnectionSettingsView(companion: controller) }
         .sheet(item: $exportFile) { file in ShareView(url: file.url) { exportFile = nil } }
         .alert("Diagramm zeichnen", isPresented: $showDiagramPrompt) {
             TextField("z.B. f(x)=x² mit Tangente bei x=1", text: $diagramPrompt)
@@ -63,150 +63,181 @@ import SwiftUI
         if collapsed { collapsedCard } else { expandedCard }
     }
 
+    /// Collapsed: one pill with the status dot and the latest answer.
     private var collapsedCard: some View {
-        HStack(spacing: 8) {
-            statusDot
-            Text(controller.answer.isEmpty ? (controller.listening ? "Hört zu" : "Assistent") : controller.answer)
-                .font(.system(size: 13, weight: .medium)).lineLimit(1).foregroundStyle(.white)
+        HStack(spacing: CompanionStyle.s) {
+            CompanionStatusDot(tone: tone)
+            Text(controller.answer.isEmpty ? statusText : controller.answer)
+                .font(CompanionStyle.label).lineLimit(1).foregroundStyle(.white)
             Spacer(minLength: 0)
             OfflineQueueBadge(offline: controller.offline, compact: true)
-            Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(CompanionStyle.secondary)
         }
-        .padding(.horizontal, 14).frame(height: 44).contentShape(Rectangle())
+        .padding(.horizontal, CompanionStyle.l).frame(height: 44).contentShape(Rectangle())
         .onTapGesture { collapsed = false }
+        .accessibilityAddTraits(.isButton).accessibilityLabel("Assistent aufklappen")
     }
 
+    /// Expanded: status line, the answer, and three controls (mic, answer, more). Everything else is in "Mehr".
     private var expandedCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                statusDot
-                Text(statusText).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                SubjectPresetPicker { controller.applyStudyContext() }
-                Button { collapsed = true } label: { Image(systemName: "chevron.up") }.accessibilityLabel("Einklappen")
-                Button(action: onClose) { Image(systemName: "xmark") }.accessibilityLabel("Schließen")
-            }
-            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-
-            OfflineQueueBadge(offline: controller.offline)
-
-            if let offer = controller.solveOffer {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Gescannte Seite vom Server lösen lassen?").font(.system(size: 14, weight: .semibold))
-                    Text("Das Seitenbild wird über Tailscale an deinen Server gesendet.").font(.system(size: 12)).foregroundStyle(.secondary)
-                    HStack {
-                        Button("Lösen") { controller.acceptOffer() }.buttonStyle(.borderedProminent)
-                        Button("Nein") { controller.declineOffer() }.buttonStyle(.bordered)
-                    }
-                }
-                .id(offer.pageIndex)
-            }
-
-            if !controller.transcript.isEmpty {
-                Text(controller.transcript).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if !controller.question.isEmpty {
-                Label(controller.question, systemImage: "questionmark.bubble").font(.system(size: 13, weight: .medium)).lineLimit(3)
-            }
-            if !controller.answer.isEmpty {
-                Text(controller.answer).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            }
-            if !controller.explanation.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
-                    Text("Warum:").font(.system(size: 12, weight: .bold))
-                    Text(controller.explanation).font(.system(size: 12))
-                }.foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if !controller.busyMessage.isEmpty {
-                HStack(spacing: 6) { ProgressView().controlSize(.small); Text(controller.busyMessage).font(.system(size: 12)) }
-            }
-            if !controller.statusMessage.isEmpty {
-                Text(controller.statusMessage).font(.system(size: 12)).foregroundStyle(.orange)
-            }
-            if showDiagnostics { diagnosticsSection }
-
-            HStack(spacing: 8) {
-                Button { controller.setListening(!controller.listening) } label: {
-                    Image(systemName: controller.listening ? "mic.fill" : "mic.slash").frame(width: 34, height: 34)
-                }
-                .buttonStyle(.bordered).tint(controller.listening ? .green : .gray).accessibilityLabel(controller.listening ? "Zuhören beenden" : "Zuhören starten")
-                Button { controller.answerLastQuestion() } label: { Label("Letzte Frage", systemImage: "bolt.fill").font(.system(size: 13, weight: .semibold)) }
-                    .buttonStyle(.borderedProminent)
-                Button { showSprint = true } label: { Image(systemName: "graduationcap.fill").frame(width: 34, height: 34) }
-                    .buttonStyle(.bordered).accessibilityLabel("Exam Sprint")
-                Spacer(minLength: 0)
-                Menu {
-                    Button("Antwort auf Seite schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
-                    Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
-                    Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { diagramPrompt = ""; showDiagramPrompt = true }
-                    if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
-                    Divider()
-                    Button("Zen-Modus", systemImage: "eye.slash") { controller.setZen(true) }
-                    Button("Gesten & Zen-Modus …", systemImage: "hand.tap") { showQuickSettings = true }
-                    Button("Mit Obsidian synchronisieren", systemImage: "arrow.triangle.2.circlepath") { controller.syncObsidian(subject: subject) }
-                    Toggle(isOn: Binding(get: { controller.obsidianAuto }, set: { controller.setObsidianAuto($0) })) {
-                        Label("Obsidian Auto-Sync", systemImage: "bolt.horizontal.circle")
-                    }
-                    Button("Als .goodnotes exportieren", systemImage: "square.and.arrow.up") {
-                        Task {
-                            let title = "Mini-Null " + Date().formatted(date: .numeric, time: .omitted)
-                            if let url = await controller.exportGoodnotes(title: title) { exportFile = ExportFile(url: url) }
-                        }
-                    }
-                    Divider()
-                    Button("Handschrift kalibrieren", systemImage: "signature") { showCalibration = true }
-                    Button(showDiagnostics ? "Diagnose ausblenden" : "Diagnose anzeigen", systemImage: "stethoscope") { showDiagnostics.toggle() }
-                } label: { Image(systemName: "ellipsis.circle").font(.system(size: 20)).frame(width: 34, height: 34) }
-            }
+        VStack(alignment: .leading, spacing: CompanionStyle.m) {
+            header
+            if let offer = controller.solveOffer { solveOfferCard.id(offer.pageIndex) }
+            content
+            footer
         }
-        .padding(14)
+        .padding(CompanionStyle.l)
         .foregroundStyle(.white)
     }
 
-    /// Status strip + "Test connection & send test stroke" for checking the setup on the real iPad.
-    private var diagnosticsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(controller.statusStrip).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(controller.diagnostics) { line in
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: line.ok == nil ? "info.circle" : (line.ok == true ? "checkmark.circle.fill" : "xmark.octagon.fill"))
-                        .foregroundStyle(line.ok == nil ? Color.secondary : (line.ok == true ? Color.green : Color.red))
-                    Text(line.text).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.system(size: 11))
+    private var header: some View {
+        HStack(spacing: CompanionStyle.s) {
+            CompanionStatusDot(tone: tone)
+            Text(statusText).font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary).lineLimit(1)
+            if needsSetup {
+                Button("Einrichten") { showConnection = true }
+                    .font(CompanionStyle.label).foregroundStyle(CompanionStyle.accent).buttonStyle(.plain)
             }
-            Button {
-                Task { await controller.runDiagnostics() }
-            } label: {
-                Label(controller.diagnosticsRunning ? "Teste …" : "Verbindung testen & Teststrich senden", systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .buttonStyle(.bordered).disabled(controller.diagnosticsRunning)
+            OfflineQueueBadge(offline: controller.offline, compact: true)
+            Spacer(minLength: 0)
+            Button { collapsed = true } label: { Image(systemName: "chevron.up").frame(width: 32, height: 32) }
+                .buttonStyle(.plain).accessibilityLabel("Einklappen")
+            Button(action: onClose) { Image(systemName: "xmark").frame(width: 32, height: 32) }
+                .buttonStyle(.plain).accessibilityLabel("Schließen")
         }
-        .padding(8)
-        .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
+        .font(.system(size: 13, weight: .semibold)).foregroundStyle(CompanionStyle.secondary)
     }
 
-    private var statusDot: some View { Circle().fill(statusColor).frame(width: 9, height: 9) }
+    @ViewBuilder private var content: some View {
+        let empty = controller.answer.isEmpty && controller.question.isEmpty && controller.transcript.isEmpty
+        if empty && controller.busyMessage.isEmpty {
+            Text(controller.listening ? "Ich höre zu. Fragen aus der Stunde werden hier beantwortet."
+                                      : "Tippe auf das Mikrofon, damit ich zuhöre, oder auf „Antworten“ für die letzte Frage.")
+                .font(CompanionStyle.body).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        if !controller.question.isEmpty {
+            Text(controller.question).font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary).lineLimit(3)
+        } else if !controller.transcript.isEmpty {
+            Text(controller.transcript).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).lineLimit(2)
+        }
+        if !controller.answer.isEmpty {
+            Text(controller.answer).font(CompanionStyle.answer)
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        if !controller.explanation.isEmpty {
+            Text(controller.explanation).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if !controller.busyMessage.isEmpty {
+            HStack(spacing: CompanionStyle.s) { ProgressView().controlSize(.small); Text(controller.busyMessage).font(CompanionStyle.caption) }
+        }
+        if !controller.statusMessage.isEmpty {
+            Text(controller.statusMessage).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.warn).lineLimit(2)
+        }
+    }
 
-    private var statusColor: Color {
+    private var solveOfferCard: some View {
+        VStack(alignment: .leading, spacing: CompanionStyle.s) {
+            Text("Gescannte Seite lösen lassen?").font(CompanionStyle.label)
+            Text("Das Seitenbild geht über Tailscale an deinen Server.").font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
+            HStack(spacing: CompanionStyle.s) {
+                Button("Lösen") { controller.acceptOffer() }.buttonStyle(.borderedProminent)
+                Button("Nein") { controller.declineOffer() }.buttonStyle(.bordered).tint(.gray)
+            }
+            .controlSize(.small)
+        }
+        .padding(CompanionStyle.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CompanionStyle.raised, in: RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous))
+    }
+
+    private var footer: some View {
+        HStack(spacing: CompanionStyle.s) {
+            CompanionIconButton(symbol: controller.listening ? "mic.fill" : "mic.slash",
+                                label: controller.listening ? "Zuhören beenden" : "Zuhören starten",
+                                tint: controller.listening ? CompanionStyle.ok : .white, filled: controller.listening) {
+                controller.setListening(!controller.listening)
+            }
+            Button { controller.answerLastQuestion() } label: {
+                Label("Antworten", systemImage: "bolt.fill").font(CompanionStyle.label)
+                    .frame(maxWidth: .infinity).frame(height: CompanionStyle.controlHeight)
+                    .background(CompanionStyle.accent, in: Capsule())
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Beantwortet die letzte Frage aus der Stunde")
+            moreMenu
+        }
+    }
+
+    /// Every secondary action, grouped. Nothing here needs to be visible all the time.
+    private var moreMenu: some View {
+        Menu {
+            Section("Auf die Seite") {
+                Button("Antwort auf Seite schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
+                Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
+                Button("Mehrere Seiten lösen …", systemImage: "square.stack.3d.up") { controller.requestedPanel = .batch }
+                Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { diagramPrompt = ""; showDiagramPrompt = true }
+                if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
+            }
+            Section("Lernen") {
+                Button("Exam Sprint", systemImage: "graduationcap") { showSprint = true }
+                Button("Vorlesung & Momente", systemImage: "waveform") { controller.requestedPanel = .lecture }
+                SubjectPresetMenu { controller.applyStudyContext() }
+            }
+            Menu {
+                Button("Mit Obsidian synchronisieren", systemImage: "arrow.triangle.2.circlepath") { controller.syncObsidian(subject: subject) }
+                Toggle(isOn: Binding(get: { controller.obsidianAuto }, set: { controller.setObsidianAuto($0) })) {
+                    Label("Obsidian automatisch", systemImage: "bolt.horizontal.circle")
+                }
+                Button("Als .goodnotes exportieren", systemImage: "square.and.arrow.up") {
+                    Task {
+                        let title = "Mini-Null " + Date().formatted(date: .numeric, time: .omitted)
+                        if let url = await controller.exportGoodnotes(title: title) { exportFile = ExportFile(url: url) }
+                    }
+                }
+            } label: { Label("Teilen & Sync", systemImage: "square.and.arrow.up.on.square") }
+            Section {
+                Button("Zen-Modus", systemImage: "eye.slash") { controller.setZen(true) }
+                Menu {
+                    Button("Server & Tailscale …", systemImage: "network") { showConnection = true }
+                    Button("Gesten & Zen-Modus …", systemImage: "hand.tap") { showQuickSettings = true }
+                    Button("Smart-Scan …", systemImage: "doc.viewfinder") { controller.requestedPanel = .scan }
+                    Button("Handschrift kalibrieren …", systemImage: "signature") { showCalibration = true }
+                } label: { Label("Einstellungen", systemImage: "gearshape") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                .frame(width: CompanionStyle.controlHeight, height: CompanionStyle.controlHeight)
+                .background(CompanionStyle.raised, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Mehr")
+    }
+
+    private var needsSetup: Bool {
+        if case .failed = controller.link { return true }
+        return CompanionConfig.load().host.isEmpty
+    }
+
+    private var tone: CompanionLinkTone {
         switch controller.link {
-        case .online: return controller.listening ? .green : .blue
-        case .connecting, .reconnecting: return .orange
-        case .off: return .gray
-        case .failed: return .red
+        case .online: return controller.listening ? .ok : .busy
+        case .connecting, .reconnecting: return .warn
+        case .off: return .idle
+        case .failed: return .bad
         }
     }
 
     private var statusText: String {
+        let preset = SubjectPreset(rawValue: subjectRaw) ?? .general
+        let suffix = preset == .general ? "" : " · \(preset.title)"
         switch controller.link {
-        case .off: return "Nicht verbunden"
+        case .off: return "Bereit" + suffix
         case .connecting: return "Verbinde …"
         case .reconnecting: return controller.bufferedSeconds > 0.5 ? "Getrennt · \(Int(controller.bufferedSeconds)) s gepuffert" : "Getrennt · verbinde neu"
-        case .online: return controller.listening ? "Hört zu" : "Verbunden"
-        case .failed(let message): return message
+        case .online: return (controller.listening ? "Hört zu" : "Verbunden") + suffix
+        case .failed: return "Server nicht erreichbar"
         }
     }
 }

@@ -37,6 +37,8 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     @Published private(set) var obsidianAuto = false
     @Published private(set) var obsidianReady = false
     @Published private(set) var busyMessage = ""
+    /// Lecture / batch / scan panel the HUD asked the editor to open (shown by `CompanionExtrasLayer`).
+    @Published var requestedPanel: CompanionExtrasPanel?
 
     let audioSocket = CompanionSocket(path: "/ws/audio")
     let inkSocket = CompanionSocket(path: "/ws/ink")

@@ -10,14 +10,14 @@ struct LectureTimelinePanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: CompanionStyle.m) {
             HStack {
-                Image(systemName: "waveform").foregroundStyle(.secondary)
-                Text(timeline.lectureTitle.isEmpty ? "Keine Aufnahme" : timeline.lectureTitle).font(.headline).lineLimit(1)
+                Text(timeline.lectureTitle.isEmpty ? "Keine Aufnahme" : timeline.lectureTitle).font(CompanionStyle.label).lineLimit(1)
                 Spacer()
-                Text(InkAudioLookup.timeLabel(timeline.durationMs)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Button { timeline.startLecture() } label: { Label("Neue Aufnahme", systemImage: "plus") }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: CompanionStyle.m) {
                 Button { timeline.togglePause() } label: {
                     Image(systemName: timeline.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.title2)
                 }
@@ -25,20 +25,22 @@ struct LectureTimelinePanel: View {
                 Slider(value: Binding(get: { Double(timeline.playheadMs) },
                                       set: { timeline.seek(toMs: Int($0)) }),
                        in: 0...Double(max(1_000, timeline.durationMs)))
-                Text(InkAudioLookup.timeLabel(timeline.playheadMs)).font(.caption.monospacedDigit()).frame(minWidth: 44)
+                Text("\(InkAudioLookup.timeLabel(timeline.playheadMs)) / \(InkAudioLookup.timeLabel(timeline.durationMs))")
+                    .font(CompanionStyle.caption.monospacedDigit()).foregroundStyle(CompanionStyle.secondary)
             }
+            .padding(CompanionStyle.m)
+            .background(CompanionStyle.raised, in: RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous))
             Toggle(isOn: $timeline.replayMode) {
                 Label("Notiz antippen = Audio abspielen", systemImage: "hand.tap")
             }
-            .font(.subheadline)
+            .font(CompanionStyle.body)
             HStack {
-                Button { timeline.markNow() } label: { Label("Moment markieren", systemImage: "bookmark") }
-                    .buttonStyle(.bordered)
+                Text("Schlüsselmomente").font(CompanionStyle.label).foregroundStyle(CompanionStyle.secondary)
                 Spacer()
-                Button { timeline.startLecture() } label: { Label("Neue Aufnahme", systemImage: "plus") }
-                    .buttonStyle(.borderless).font(.caption)
+                Button { timeline.markNow() } label: { Label("Jetzt markieren", systemImage: "bookmark") }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
             }
-            ScrollView(.horizontal, showsIndicators: false) {
+            if !timeline.bookmarks.isEmpty { ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     chip(nil, "Alle")
                     chip(.examHint, "Klausur")
@@ -46,10 +48,10 @@ struct LectureTimelinePanel: View {
                     chip(.topicShift, "Themen")
                     chip(.manual, "Eigene")
                 }
-            }
+            } }
             if visible.isEmpty {
                 Text("Noch keine Schlüsselmomente. Hausaufgaben, Klausurhinweise und Themenwechsel erscheinen hier automatisch.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) {
