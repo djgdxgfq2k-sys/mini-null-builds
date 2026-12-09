@@ -1,0 +1,486 @@
+import Combine
+import PencilKit
+import SwiftUI
+import UIKit
+
+/// What to do with a freshly scanned worksheet. Default: ask first (never surprise the user with an upload).
+enum SolveOnImportMode: String, CaseIterable, Identifiable {
+    case off, prompt, auto
+    static let key = "companionSolveOnImport"
+    static var current: SolveOnImportMode { SolveOnImportMode(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .prompt }
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Aus"
+        case .prompt: return "Nachfragen"
+        case .auto: return "Automatisch lösen"
+        }
+    }
+}
+
+/// Ties the live audio stream, the answer HUD and the server ink stream together for one editor window.
+/// - `/ws/audio`: microphone frames out; `transcript`, `question`, `answer` frames in -> HUD.
+/// - `/ws/ink`: `solve_page` / `write_text` out; `explanation` and paced `ink_strokes` in -> HUD + canvas.
+@MainActor final class CompanionController: ObservableObject {
+    struct SolveOffer: Equatable { var image: UIImage; var pageIndex: Int }
+
+    @Published private(set) var transcript = ""
+    @Published private(set) var question = ""
+    @Published private(set) var answer = ""
+    @Published private(set) var explanation = ""
+    @Published private(set) var statusMessage = ""
+    @Published private(set) var inkJobRunning = false
+    @Published var solveOffer: SolveOffer?
+    @Published private(set) var diagnostics: [DiagnosticLine] = []
+    @Published private(set) var diagnosticsRunning = false
+    @Published private(set) var aiRoute = "–"
+    @Published private(set) var obsidianAuto = false
+    @Published private(set) var obsidianReady = false
+    @Published private(set) var busyMessage = ""
+
+    let audioSocket = CompanionSocket(path: "/ws/audio")
+    let inkSocket = CompanionSocket(path: "/ws/ink")
+    let streamer: LiveAudioStreamer
+
+    private weak var commands: CanvasCommands?
+    private var pageSource: (() -> (pages: [NotebookPage], directory: URL)?)?
+    private var currentPageIndex = 0
+    private var pendingInk: [ServerInkFrame] = []
+    private var activeJob: String?
+    private var lastAnswerPageIndex = 0
+    private var forwarding: [AnyCancellable] = []
+    private var diagJob: (id: String, started: Date)?
+    private var diagFirstInkMillis: Int?
+
+    init() {
+        streamer = LiveAudioStreamer(socket: audioSocket)
+        // The views observe this controller only; pass the children's changes through.
+        forwarding = [audioSocket.objectWillChange, inkSocket.objectWillChange, streamer.objectWillChange]
+            .map { $0.sink { [weak self] _ in self?.objectWillChange.send() } }
+        audioSocket.onFrame = { [weak self] in self?.handleAudio($0) }
+        audioSocket.onConnected = { [weak self] hello in self?.streamer.socketConnected(hello) }
+        inkSocket.onFrame = { [weak self] in self?.handleInk($0) }
+        inkSocket.onConnected = { [weak self] hello in self?.inkReconnected(hello) }
+    }
+
+    // MARK: Wiring
+
+    func attach(commands: CanvasCommands, pageIndex: Int, pageSource: @escaping () -> (pages: [NotebookPage], directory: URL)?) {
+        self.commands = commands; self.currentPageIndex = pageIndex; self.pageSource = pageSource
+    }
+
+    /// Editor went away: stop the microphone and close both sockets.
+    func detach() {
+        streamer.stop(); audioSocket.disconnect(); inkSocket.disconnect()
+        pendingInk.removeAll()
+    }
+
+    /// Applies ink that arrived while another page was showing.
+    func pageChanged(to index: Int) {
+        currentPageIndex = index
+        let ready = pendingInk.filter { $0.pageIndex == index }
+        pendingInk.removeAll { $0.pageIndex == index }
+        ready.forEach(applyInk)
+        if pendingInk.isEmpty, statusMessage.hasPrefix("Antwort wartet") { statusMessage = "" }
+    }
+
+    // MARK: Connection status for the HUD
+
+    enum Link { case off, connecting, online, reconnecting, failed(String) }
+    var link: Link {
+        let socket = streamer.isStreaming ? audioSocket : (inkSocket.state == .idle ? audioSocket : inkSocket)
+        switch socket.state {
+        case .idle: return .off
+        case .connecting: return .connecting
+        case .connected: return .online
+        case .waiting: return .reconnecting
+        case .failed(let message): return .failed(message)
+        }
+    }
+    var listening: Bool { streamer.isStreaming }
+    var bufferedSeconds: Double { Double(streamer.bufferedFrames) / 10 }
+
+    // MARK: Live audio
+
+    func setListening(_ on: Bool) {
+        if on {
+            audioSocket.connect()
+            Task { await streamer.start(); if case .failed(let message) = streamer.state { statusMessage = message } }
+        } else {
+            streamer.stop()
+            audioSocket.disconnect()
+        }
+    }
+
+    /// Manual trigger: "answer what was just asked".
+    func answerLastQuestion() {
+        Task {
+            audioSocket.connect()
+            if await audioSocket.sendJSONWhenConnected(["type": "ask_now"]) { statusMessage = "Antwort wird erstellt …" }
+            else { statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+        }
+    }
+
+    private func handleAudio(_ frame: [String: Any]) {
+        func text(_ key: String) -> String { (frame[key] as? String) ?? "" }
+        switch frame["type"] as? String {
+        case "transcript":
+            let t = text("text")
+            transcript = String(t.suffix(220))
+        case "question":
+            question = text("text"); answer = ""; explanation = ""
+            statusMessage = "Frage erkannt …"
+        case "answer":
+            answer = text("text"); explanation = text("explanation"); statusMessage = ""
+        case "error":
+            statusMessage = text("message")
+        default: break
+        }
+    }
+
+    // MARK: Solve and write
+
+    /// Renders the current page (background + ink) and asks the server to solve it onto the page.
+    func solveCurrentPage(prompt: String = "") {
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        commands?.flush()
+        let page = source.pages[currentPageIndex], directory = source.directory, index = currentPageIndex
+        statusMessage = "Seite wird gesendet …"
+        Task {
+            do {
+                let image = try await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
+                await sendSolve(image: image, pageIndex: index, pageSize: page.size, prompt: prompt)
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    /// Called by `EditorPageImport` after a scan/camera import created a page at `pageIndex`.
+    func offerSolve(images: [UIImage], pageIndex: Int) {
+        guard let first = images.first else { return }
+        switch SolveOnImportMode.current {
+        case .off: return
+        case .auto:
+            Task { await sendSolveForImported(first, pageIndex: pageIndex) }
+        case .prompt:
+            solveOffer = SolveOffer(image: first, pageIndex: pageIndex)
+            UserDefaults.standard.set(true, forKey: CompanionDefaults.hudVisibleKey)   // show the HUD so the offer is visible
+        }
+    }
+
+    func acceptOffer() {
+        guard let offer = solveOffer else { return }
+        solveOffer = nil
+        Task { await sendSolveForImported(offer.image, pageIndex: offer.pageIndex) }
+    }
+    func declineOffer() { solveOffer = nil }
+
+    private func sendSolveForImported(_ image: UIImage, pageIndex: Int) async {
+        let size = pageSource?().flatMap { $0.pages.indices.contains(pageIndex) ? $0.pages[pageIndex].size : nil } ?? CGSize(width: 595, height: 842)
+        await sendSolve(image: image, pageIndex: pageIndex, pageSize: size, prompt: "")
+    }
+
+    private func sendSolve(image: UIImage, pageIndex: Int, pageSize: CGSize, prompt: String) async {
+        // Resize + JPEG + base64 of a full scan takes ~100 ms: keep it off the main thread (Pencil latency).
+        let encoded = await Task.detached(priority: .userInitiated) { CompanionController.jpegBase64(image) }.value
+        guard let b64 = encoded else { statusMessage = "Bild konnte nicht kodiert werden."; return }
+        let id = UUID().uuidString
+        var message: [String: Any] = ["type": "solve_page", "request_id": id, "page_index": pageIndex,
+                                      "page_size": [Double(pageSize.width), Double(pageSize.height)], "image_b64": b64]
+        if !prompt.isEmpty { message["prompt"] = prompt }
+        activeJob = id; inkJobRunning = true
+        let sent = await inkSocket.sendJSONWhenConnected(message)
+        if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+    }
+
+    /// Writes the HUD answer onto the page in the user's handwriting, below the last line of ink.
+    func writeAnswerOnPage() {
+        guard !answer.isEmpty, let commands, let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        let page = source.pages[currentPageIndex]
+        let drawing = commands.snapshot()
+        let style = SynthInkStyle.matching(drawing)
+        // The drawing is in native (unrotated) page space; the server expects displayed page points.
+        let toNative = ServerInkDecoder.displayToNative(quarterTurns: page.quarterTurns, nativeSize: page.nativeSize)
+        let anchor = PKStrokeSynthesizer.anchor(below: drawing, pageSize: page.nativeSize, style: style).applying(toNative.inverted())
+        let id = UUID().uuidString, index = currentPageIndex
+        let message: [String: Any] = ["type": "write_text", "request_id": id, "page_index": index, "text": answer,
+                                      "page_size": [Double(page.size.width), Double(page.size.height)],
+                                      "origin": [Double(anchor.x), Double(anchor.y)], "size": Double(style.capHeight * 0.85),
+                                      "neatness": HandwritingNeatness.current]
+        activeJob = id; inkJobRunning = true
+        Task {
+            let sent = await inkSocket.sendJSONWhenConnected(message)
+            if !sent { inkJobRunning = false; statusMessage = "Server nicht erreichbar." }
+        }
+    }
+
+    func cancelInkJob() {
+        guard let id = activeJob else { return }
+        inkSocket.sendJSON(["type": "cancel", "request_id": id])
+        activeJob = nil; inkJobRunning = false
+    }
+
+    // MARK: Ink frames
+
+    /// The server lost frames we never saw (restart, session expired, replay buffer overflow): the running job's
+    /// ink may be incomplete or gone. Say so instead of waiting forever for `done`.
+    private func inkReconnected(_ hello: [String: Any]) {
+        let lost = (hello["gap"] as? Bool) == true || (hello["reset"] as? Bool) == true
+        guard lost, inkJobRunning else { return }
+        inkJobRunning = false; activeJob = nil
+        statusMessage = "Verbindung unterbrochen – Antwort evtl. unvollständig. Bitte erneut lösen."
+    }
+
+    private func handleInk(_ frame: [String: Any]) {
+        func text(_ key: String) -> String { (frame[key] as? String) ?? "" }
+        switch frame["type"] as? String {
+        case "status": statusMessage = text("message")
+        case "diagram": statusMessage = "Zeichne Diagramm …"
+        case "explanation":
+            let spoken = text("answer")
+            if !spoken.isEmpty { answer = spoken }
+            explanation = text("why")
+            question = ""
+            if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
+        case "ink_strokes":
+            if let parsed = ServerInkDecoder.parse(frame) {
+                if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
+                    diagFirstInkMillis = Int(Date().timeIntervalSince(job.started) * 1000)
+                }
+                lastAnswerPageIndex = parsed.pageIndex; applyInk(parsed)
+            }
+        case "done", "cancelled":
+            inkJobRunning = false; activeJob = nil
+            if statusMessage.hasPrefix("Seite") || statusMessage.hasSuffix("…") { statusMessage = "" }
+        case "error":
+            inkJobRunning = false; activeJob = nil; statusMessage = text("message")
+        default: break
+        }
+    }
+
+    private func applyInk(_ frame: ServerInkFrame) {
+        guard let commands else { return }
+        guard frame.pageIndex == currentPageIndex else {
+            pendingInk.append(frame)
+            if pendingInk.count > 400 { pendingInk.removeFirst() }
+            statusMessage = "Antwort wartet auf Seite \(frame.pageIndex + 1)"
+            return
+        }
+        var pageSize: CGSize?
+        var transform = CGAffineTransform.identity
+        if let pages = pageSource?()?.pages, pages.indices.contains(frame.pageIndex) {
+            let page = pages[frame.pageIndex]
+            pageSize = page.size
+            transform = ServerInkDecoder.displayToNative(quarterTurns: page.quarterTurns, nativeSize: page.nativeSize)
+        }
+        let strokes = ServerInkDecoder.strokes(from: frame, targetPageSize: pageSize, pageTransform: transform)
+        guard !strokes.isEmpty else { return }
+        // One undo group per answer: only the first chunk of a group registers an undo step.
+        commands.appendStreaming(strokes, startsUndoGroup: frame.startsUndoGroup)
+    }
+
+    // MARK: Real-device diagnostics
+
+    struct DiagnosticLine: Identifiable, Equatable {
+        let id = UUID()
+        var ok: Bool?            // nil = info
+        var text: String
+    }
+
+    /// Live one-liner for the HUD's status strip: both sockets, audio buffer and the AI route.
+    var statusStrip: String {
+        func name(_ s: CompanionSocket.State) -> String {
+            switch s {
+            case .idle: return "aus"
+            case .connecting: return "verbinde"
+            case .connected: return "verbunden"
+            case .waiting(let n): return "neu in \(n) s"
+            case .failed: return "Fehler"
+            }
+        }
+        var parts = ["Audio \(name(audioSocket.state))", "Tinte \(name(inkSocket.state))"]
+        if streamer.bufferedFrames > 0 { parts.append(String(format: "%.1f s gepuffert", bufferedSeconds)) }
+        if streamer.droppedFrames > 0 { parts.append("\(streamer.droppedFrames) verworfen") }
+        parts.append("KI \(aiRoute)")
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Test connection & send test stroke": health check, AI route, then a real `write_text` round trip that writes
+    /// a small "Test ✓" in the top margin of the current page (one undo step removes it).
+    func runDiagnostics() async {
+        guard !diagnosticsRunning else { return }
+        diagnosticsRunning = true
+        defer { diagnosticsRunning = false; diagJob = nil }
+        let config = CompanionConfig.load()
+        diagnostics = [DiagnosticLine(ok: nil, text: "Server: \(config.host):\(config.port)\(config.tls ? " (TLS)" : "")")]
+        do {
+            let (_, ms) = try await CompanionHTTP.request("/health", config: config)
+            diagnostics.append(DiagnosticLine(ok: true, text: "Erreichbar über Tailscale · \(ms) ms"))
+        } catch {
+            diagnostics.append(DiagnosticLine(ok: false, text: "Nicht erreichbar: \(error.localizedDescription) Läuft Tailscale auf iPad und Server?"))
+            return
+        }
+        do {
+            let (status, _) = try await CompanionHTTP.request("/ai/status", config: config)
+            diagnostics.append(Self.describeAIStatus(status))
+            aiRoute = (status["active"] as? String) ?? "keiner"
+        } catch {
+            diagnostics.append(DiagnosticLine(ok: false, text: "KI-Status: \(error.localizedDescription)"))
+        }
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else {
+            diagnostics.append(DiagnosticLine(ok: nil, text: "Teststrich übersprungen: kein Dokument offen."))
+            return
+        }
+        let page = source.pages[currentPageIndex]
+        let id = "diag-" + UUID().uuidString.prefix(8)
+        diagJob = (id, Date()); diagFirstInkMillis = nil
+        let sent = await inkSocket.sendJSONWhenConnected(["type": "write_text", "request_id": id, "page_index": currentPageIndex, "text": "Test ✓",
+                                                          "page_size": [Double(page.size.width), Double(page.size.height)],
+                                                          "origin": [36.0, 34.0], "size": 12.0])
+        guard sent else { diagnostics.append(DiagnosticLine(ok: false, text: "Tinten-WebSocket nicht verbunden.")); return }
+        let deadline = Date().addingTimeInterval(10)
+        while diagFirstInkMillis == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        if let ms = diagFirstInkMillis {
+            diagnostics.append(DiagnosticLine(ok: true, text: "Teststrich angekommen nach \(ms) ms (oben links, mit Rückgängig entfernbar)."))
+        } else {
+            diagnostics.append(DiagnosticLine(ok: false, text: "Kein Teststrich innerhalb von 10 s erhalten."))
+        }
+    }
+
+    nonisolated static func describeAIStatus(_ status: [String: Any]) -> DiagnosticLine {
+        let providers = status["providers"] as? [[String: Any]] ?? []
+        let active = status["active"] as? String
+        var text = "KI-Route: \(active ?? "kein gesunder Anbieter")"
+        if let gemini = providers.first(where: { ($0["name"] as? String) == "gemini" }), let keys = gemini["keys"] as? [[String: Any]] {
+            let ready = keys.filter { ($0["disabled"] as? Bool) != true && (($0["cooldown_s"] as? NSNumber)?.doubleValue ?? 0) == 0 }.count
+            text += " · Gemini-Schlüssel \(ready)/\(keys.count) bereit"
+        }
+        if let browser = providers.first(where: { ($0["name"] as? String) == "browser" }) {
+            text += ((browser["available"] as? Bool) == true) ? " · Browser-Worker bereit" : " · Browser-Worker nicht bereit"
+        }
+        if let last = (status["last_route"] as? [String: Any])?["provider"] as? String { text += " · zuletzt: \(last)" }
+        return DiagnosticLine(ok: active != nil, text: text)
+    }
+
+    // MARK: Diagrams, Obsidian, .goodnotes export, Exam Sprint material
+
+    /// Asks the server to sketch a diagram (free text like "Kräftediagramm schiefe Ebene" or "f(x)=x² mit Tangente
+    /// bei x=1") in a free spot of the current page. Existing ink and the printed page are sent so nothing is covered.
+    func drawDiagram(prompt: String) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let commands, let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        commands.flush()
+        let page = source.pages[currentPageIndex], directory = source.directory, index = currentPageIndex
+        let toDisplay = ServerInkDecoder.displayToNative(quarterTurns: page.quarterTurns, nativeSize: page.nativeSize).inverted()
+        let bounds = commands.snapshot().strokes.map { $0.renderBounds.applying(toDisplay) }
+        statusMessage = "Diagramm wird geplant …"
+        Task {
+            let boxes = await Task.detached(priority: .userInitiated) { CompanionController.mergedBoxes(bounds) }.value
+            let image = try? await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
+            let b64 = await Task.detached(priority: .userInitiated) { image.flatMap { CompanionController.jpegBase64($0) } }.value
+            let id = UUID().uuidString
+            var message: [String: Any] = ["type": "draw_diagram", "request_id": id, "page_index": index, "prompt": text,
+                                          "page_size": [Double(page.size.width), Double(page.size.height)],
+                                          "existing_boxes": boxes.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }]
+            if let b64 { message["image_b64"] = b64 }
+            activeJob = id; inkJobRunning = true
+            let sent = await inkSocket.sendJSONWhenConnected(message)
+            if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+        }
+    }
+
+    /// Stroke bounds merged into blocks (fewer, larger boxes for the server's collision check; at most `limit`).
+    nonisolated static func mergedBoxes(_ rects: [CGRect], gap: CGFloat = 6, limit: Int = 500) -> [CGRect] {
+        var merged: [CGRect] = []
+        for r in rects.filter({ !$0.isNull && !$0.isInfinite && $0.width.isFinite && $0.height.isFinite }).sorted(by: { $0.minY < $1.minY }) {
+            var box = r
+            while let i = merged.firstIndex(where: { $0.insetBy(dx: -gap, dy: -gap).intersects(box) }) {
+                box = box.union(merged.remove(at: i))
+            }
+            merged.append(box)
+        }
+        if merged.count > limit {   // still too many: fold the smallest into horizontal bands
+            merged.sort { $0.width * $0.height > $1.width * $1.height }
+            let rest = merged[limit - 1 ..< merged.count].reduce(CGRect.null) { $0.union($1) }
+            merged = Array(merged.prefix(limit - 1)) + [rest]
+        }
+        return merged
+    }
+
+    func refreshObsidian() async {
+        guard let result = try? await CompanionHTTP.request("/companion/obsidian/settings") else { obsidianReady = false; return }
+        let body = result.body
+        obsidianAuto = (body["auto"] as? Bool) ?? false
+        obsidianReady = (body["vault_exists"] as? Bool) ?? false
+    }
+
+    func setObsidianAuto(_ on: Bool) {
+        Task {
+            do {
+                let (body, _) = try await CompanionHTTP.request("/companion/obsidian/settings", method: "POST", json: ["auto": on])
+                obsidianAuto = (body["auto"] as? Bool) ?? on
+                obsidianReady = (body["vault_exists"] as? Bool) ?? false
+                statusMessage = on ? (obsidianReady ? "Obsidian-Auto-Sync an" : "Auto-Sync an, aber Vault-Ordner fehlt am Server") : "Obsidian-Auto-Sync aus"
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    func setObsidianNote(subject: String, title: String) {
+        Task { _ = try? await CompanionHTTP.request("/companion/obsidian/settings", method: "POST", json: ["subject": subject, "title": title]) }
+    }
+
+    func syncObsidian(subject: String = "", title: String = "") {
+        Task {
+            do {
+                let (body, _) = try await CompanionHTTP.request("/companion/obsidian/sync", method: "POST", json: ["subject": subject, "title": title], timeout: 20)
+                let added = (body["added"] as? NSNumber)?.intValue ?? 0
+                let name = ((body["path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }) ?? ""
+                statusMessage = added > 0 ? "Obsidian: \(added) Abschnitt(e) → \(name)" : "Obsidian: nichts Neues"
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    /// Exports every page of the open notebook (own + AI strokes) as an editable .goodnotes file and returns its URL.
+    func exportGoodnotes(title: String) async -> URL? {
+        guard let source = pageSource?() else { statusMessage = "Kein Dokument offen."; return nil }
+        commands?.flush()
+        busyMessage = "Exportiere \(source.pages.count) Seite(n) …"
+        defer { busyMessage = "" }
+        do {
+            let pages = source.pages, directory = source.directory
+            let payload = try await Task.detached(priority: .userInitiated) { try GoodnotesInkExport.payload(pages: pages, directory: directory, title: title) }.value
+            let data = try await CompanionHTTP.download("/companion/export-goodnotes", json: payload, timeout: 180)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(GoodnotesInkExport.fileName(title))
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            statusMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// The current page as JPEG base64 (Exam Sprint material). `nil` when no notebook is open.
+    func currentPageImageBase64() async -> String? {
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return nil }
+        commands?.flush()
+        let page = source.pages[currentPageIndex], directory = source.directory
+        let image = try? await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
+        guard let image else { return nil }
+        return await Task.detached(priority: .userInitiated) { CompanionController.jpegBase64(image) }.value
+    }
+
+    // MARK: Helpers
+
+    /// JPEG (quality 0.8, longest side <= `maxSide` px) as plain base64 (no data-URL prefix).
+    nonisolated static func jpegBase64(_ image: UIImage, maxSide: CGFloat = 1600) -> String? {
+        let longest = max(image.size.width, image.size.height)
+        let scale = longest > maxSide ? maxSide / longest : 1
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        return resized.jpegData(compressionQuality: 0.8)?.base64EncodedString()
+    }
+}
+
+enum CompanionDefaults {
+    static let hudVisibleKey = "nullmini.companion.hud"
+}
