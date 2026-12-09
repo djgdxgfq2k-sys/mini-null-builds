@@ -8,6 +8,7 @@ import SwiftUI
     @AppStorage("nullmini.companion.hud.collapsed") private var collapsed = false
     @State private var center: CGPoint?
     @GestureState private var drag: CGSize = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showCalibration = false
     @State private var showQuickSettings = false
     @State private var showSprint = false
@@ -20,15 +21,18 @@ import SwiftUI
 
     private struct ExportFile: Identifiable { let url: URL; var id: URL { url } }
 
-    private let cardWidth: CGFloat = CompanionStyle.hudWidth
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Wider with large accessibility text sizes, never wider than the screen.
+    private var cardWidth: CGFloat { typeSize.isAccessibilitySize ? 440 : CompanionStyle.hudWidth }
     private let margin: CGFloat = 12
 
     var body: some View {
         GeometryReader { geo in
-            let size = collapsed ? CGSize(width: 190, height: 44) : CGSize(width: cardWidth, height: 10)
+            let width = min(collapsed ? 220 : cardWidth, geo.size.width - 2 * margin)
+            let size = collapsed ? CGSize(width: width, height: 44) : CGSize(width: width, height: 10)
             let base = center ?? CGPoint(x: geo.size.width - size.width / 2 - margin - 8, y: 110)
             card
-                .frame(width: collapsed ? 190 : cardWidth)
+                .frame(width: width)
                 .companionCard(radius: collapsed ? 22 : CompanionStyle.cardRadius)
                 // The drag gesture sits on the card BEFORE .position, so only the card (not the full-size
                 // container) takes touches and Pencil strokes everywhere else reach the canvas.
@@ -38,11 +42,15 @@ import SwiftUI
                 .position(clamped(CGPoint(x: base.x + drag.width, y: base.y + drag.height), in: geo.size, card: size))
         }
         .coordinateSpace(name: "hud")
-        .animation(.easeInOut(duration: 0.18), value: collapsed)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: collapsed)
+        // VoiceOver: say new answers and connection changes out loud.
+        .onChange(of: controller.answer) { _, answer in if !answer.isEmpty { AccessibilityNotification.Announcement(answer).post() } }
+        .onChange(of: tone) { _, _ in AccessibilityNotification.Announcement(statusText).post() }
+        .accessibilityAction(named: "Position zurücksetzen") { center = nil }
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
         .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false }.presentationBackground(GoodnotesModalTheme.background) }
         .fullScreenCover(isPresented: $showSprint) { ExamSprintView(controller: controller) { showSprint = false } }
-        .sheet(isPresented: $showConnection) { ServerConnectionSettingsView(companion: controller).presentationBackground(GoodnotesModalTheme.background) }
+        .sheet(isPresented: $showConnection, onDismiss: reconnectIfNeeded) { ServerConnectionSettingsView(companion: controller).presentationBackground(GoodnotesModalTheme.background) }
         .sheet(item: $exportFile) { file in ShareView(url: file.url) { exportFile = nil } }
         .alert("Diagramm zeichnen", isPresented: $showDiagramPrompt) {
             TextField("z.B. f(x)=x² mit Tangente bei x=1", text: $diagramPrompt)
@@ -66,16 +74,23 @@ import SwiftUI
     /// Collapsed: one pill with the status dot and the latest answer.
     private var collapsedCard: some View {
         HStack(spacing: CompanionStyle.s) {
-            CompanionStatusDot(tone: tone)
-            Text(controller.answer.isEmpty ? statusText : controller.answer)
-                .font(CompanionStyle.label).lineLimit(1).foregroundStyle(.white)
-            Spacer(minLength: 0)
+            Button { collapsed = false } label: {
+                HStack(spacing: CompanionStyle.s) {
+                    CompanionStatusDot(tone: tone)
+                    Text(controller.answer.isEmpty ? statusText : controller.answer)
+                        .font(CompanionStyle.label).lineLimit(1).foregroundStyle(.white)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.down").font(.caption.weight(.bold)).foregroundStyle(CompanionStyle.secondary)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Assistent")
+            .accessibilityValue(controller.answer.isEmpty ? statusText : controller.answer)
+            .accessibilityHint("Zum Aufklappen tippen")
             OfflineQueueBadge(offline: controller.offline, compact: true)
-            Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(CompanionStyle.secondary)
         }
-        .padding(.horizontal, CompanionStyle.l).frame(height: 44).contentShape(Rectangle())
-        .onTapGesture { collapsed = false }
-        .accessibilityAddTraits(.isButton).accessibilityLabel("Assistent aufklappen")
+        .padding(.horizontal, CompanionStyle.l)
     }
 
     /// Expanded: status line, the answer, and three controls (mic, answer, more). Everything else is in "Mehr".
@@ -97,15 +112,18 @@ import SwiftUI
             if needsSetup {
                 Button("Einrichten") { showConnection = true }
                     .font(CompanionStyle.label).foregroundStyle(CompanionStyle.accent).buttonStyle(.plain)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }
             OfflineQueueBadge(offline: controller.offline, compact: true)
             Spacer(minLength: 0)
-            Button { collapsed = true } label: { Image(systemName: "chevron.up").frame(width: 32, height: 32) }
+            Button { collapsed = true } label: { Image(systemName: "chevron.up").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .buttonStyle(.plain).accessibilityLabel("Einklappen")
-            Button(action: onClose) { Image(systemName: "xmark").frame(width: 32, height: 32) }
-                .buttonStyle(.plain).accessibilityLabel("Schließen")
+            Button(action: onClose) { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Fertig")
+                .padding(.trailing, -10)
         }
-        .font(.system(size: 13, weight: .semibold)).foregroundStyle(CompanionStyle.secondary)
+        .font(.subheadline.weight(.semibold)).foregroundStyle(CompanionStyle.secondary)
+        .padding(.vertical, -6)
     }
 
     @ViewBuilder private var content: some View {
@@ -207,7 +225,7 @@ import SwiftUI
                 } label: { Label("Einstellungen", systemImage: "gearshape") }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            Image(systemName: "ellipsis").font(.body.weight(.bold)).foregroundStyle(.white)
                 .frame(width: CompanionStyle.controlHeight, height: CompanionStyle.controlHeight)
                 .background(CompanionStyle.raised, in: Circle())
                 .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -215,9 +233,15 @@ import SwiftUI
         .accessibilityLabel("Mehr")
     }
 
+    /// After fixing the address in "Server & Tailscale", reconnect right away instead of waiting for the backoff.
+    private func reconnectIfNeeded() {
+        guard case .failed = controller.link, controller.listening else { return }
+        controller.setListening(false); controller.setListening(true)
+    }
+
     private var needsSetup: Bool {
         if case .failed = controller.link { return true }
-        return CompanionConfig.load().host.isEmpty
+        return UserDefaults.standard.string(forKey: AgentSettings.hostKey) == nil
     }
 
     private var tone: CompanionLinkTone {
@@ -237,7 +261,7 @@ import SwiftUI
         case .connecting: return "Verbinde …"
         case .reconnecting: return controller.bufferedSeconds > 0.5 ? "Getrennt · \(Int(controller.bufferedSeconds)) s gepuffert" : "Getrennt · verbinde neu"
         case .online: return (controller.listening ? "Hört zu" : "Verbunden") + suffix
-        case .failed: return "Server nicht erreichbar"
+        case .failed(let message): return message.isEmpty ? "Server nicht erreichbar" : message
         }
     }
 }

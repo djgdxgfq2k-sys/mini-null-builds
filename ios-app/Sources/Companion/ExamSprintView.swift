@@ -121,8 +121,9 @@ struct SprintDeck: Equatable {
 
     var body: some View {
         GoodnotesModalContainer(title: "Exam Sprint", onDone: onClose) {
-            Picker("Modus", selection: $mode) { ForEach(Mode.allCases) { Text($0.title).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden()
+            GoodnotesGroupedCard {
+                CompanionSegmentRow(items: Mode.allCases, selection: $mode, tag: { $0 }, title: { $0.title })
+            }
             setupSection
             if !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -135,6 +136,10 @@ struct SprintDeck: Equatable {
             }
             if canSave {
                 GoodnotesModalSection(footer: info.isEmpty ? nil : info) {
+                    if subject.trimmingCharacters(in: .whitespaces).isEmpty {
+                        GoodnotesTextFieldRow(title: "Fach", placeholder: "z. B. Biologie", text: $subject)
+                        GoodnotesCardDivider()
+                    }
                     GoodnotesActionRow(title: "In Obsidian speichern", isLoading: loading, disabled: loading) { Task { await save() } }
                 }
             }
@@ -142,6 +147,7 @@ struct SprintDeck: Equatable {
     }
 
     @State private var showOptions = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Options folded into one card; the start button is the only thing that stands out.
     private var setupSection: some View {
@@ -153,16 +159,17 @@ struct SprintDeck: Equatable {
                 }
                 GoodnotesCardDivider()
             }
-            Button { withAnimation(.easeInOut(duration: 0.2)) { showOptions.toggle() } } label: {
+            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { showOptions.toggle() } } label: {
                 HStack {
-                    Text("Optionen").font(.system(size: 16)).foregroundStyle(.white)
+                    Text("Optionen").font(.body).foregroundStyle(.white)
                     Spacer()
-                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
                         .foregroundStyle(GoodnotesModalTheme.chevron).rotationEffect(.degrees(showOptions ? 180 : 0))
                 }
                 .padding(.horizontal, 18).frame(minHeight: GoodnotesModalTheme.rowHeight).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(showOptions ? "ausgeklappt" : "eingeklappt")
             if showOptions {
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Aktuelle Seite einbeziehen", isOn: $includePage)
@@ -192,14 +199,18 @@ struct SprintDeck: Equatable {
                             .fill(deck.flipped ? CompanionStyle.ok.opacity(0.16) : CompanionStyle.accent.opacity(0.16))
                         Text(deck.flipped ? card.a : card.q).font(.title3.weight(.semibold)).foregroundStyle(.white)
                             .multilineTextAlignment(.center).padding(CompanionStyle.xl)
-                            .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+                            .rotation3DEffect(.degrees(deck.flipped && !reduceMotion ? 180 : 0), axis: (x: 0, y: 1, z: 0))
                     }
                     .frame(minHeight: 200)
-                    .rotation3DEffect(.degrees(deck.flipped ? 180 : 0), axis: (x: 0, y: 1, z: 0))
-                    .animation(.easeInOut(duration: 0.3), value: deck.flipped)
+                    .rotation3DEffect(.degrees(deck.flipped && !reduceMotion ? 180 : 0), axis: (x: 0, y: 1, z: 0))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: deck.flipped)
                     .contentShape(Rectangle())
                     .onTapGesture { self.deck?.flipped.toggle() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(deck.flipped ? "Antwort" : "Frage")
+                    .accessibilityValue(deck.flipped ? card.a : card.q)
                     .accessibilityAddTraits(.isButton).accessibilityHint("Tippen zum Umdrehen")
+                    .accessibilityAction { self.deck?.flipped.toggle() }
                     HStack(spacing: CompanionStyle.m) {
                         Button { self.deck?.mark(.review) } label: { Label("Nochmal", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered).tint(CompanionStyle.warn)

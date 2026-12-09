@@ -27,7 +27,7 @@ enum CompanionStyle {
     static let ok = Theme.toggleGreen
     static let warn = Color(hex: "#FF9F0A")
     static let bad = Theme.destructive
-    static let idle = Color(hex: "#636366")
+    static let idle = GoodnotesModalTheme.chevron
 
     // Type: system text styles, so Dynamic Type and Bold Text work like everywhere else on iPadOS
     static let caption = Font.footnote
@@ -66,12 +66,19 @@ struct CompanionStatusDot: View {
 /// ultra-thin material under the app's dark surface, a hairline edge and a soft shadow.
 struct CompanionCardBackground: ViewModifier {
     var radius: CGFloat = CompanionStyle.cardRadius
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
-            .background { ZStack { shape.fill(.ultraThinMaterial); shape.fill(Color(hex: "#1C1C1E").opacity(0.92)) } }
+            .background {
+                ZStack {
+                    if !reduceTransparency { shape.fill(.ultraThinMaterial) }
+                    shape.fill(CompanionStyle.card.opacity(reduceTransparency ? 1 : 0.92))
+                }
+            }
             .clipShape(shape)
-            .overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75) }
+            .overlay { shape.strokeBorder(Color.white.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 0.75) }
             .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
     }
 }
@@ -125,7 +132,7 @@ struct CompanionStepperRow: View {
 
     var body: some View {
         Stepper(value: $value, in: range) {
-            Text(title).font(.system(size: 16)).foregroundStyle(.white)
+            Text(title).font(.body).foregroundStyle(.white)
         }
         .padding(.horizontal, 18)
         .frame(minHeight: GoodnotesModalTheme.rowHeight)

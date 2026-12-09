@@ -46,9 +46,15 @@ import SwiftUI
 
     /// Validates and stores the fields (host/port in UserDefaults, token in the keychain), then checks the link.
     func saveAndCheck() async {
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "http://", with: "").replacingOccurrences(of: "https://", with: "")
-        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains(" ") else {
+        var cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^(wss?|https?)://", with: "", options: [.regularExpression, .caseInsensitive])
+        if cleanHost.hasSuffix("/") { cleanHost.removeLast() }
+        // "100.1.2.3:8000" typed into the address field: move the port where it belongs.
+        if let colon = cleanHost.lastIndex(of: ":"), cleanHost.filter({ $0 == ":" }).count == 1,
+           let typedPort = Int(cleanHost[cleanHost.index(after: colon)...]) {
+            port = String(typedPort); cleanHost = String(cleanHost[..<colon])
+        }
+        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains(" "), !cleanHost.contains(":") else {
             formError = "Bitte nur die Adresse eintragen, z. B. 100.95.154.45 oder dell.tail1234.ts.net."; return
         }
         guard let portNumber = Int(port.trimmingCharacters(in: .whitespaces)), (1...65535).contains(portNumber) else {
@@ -65,6 +71,7 @@ import SwiftUI
     }
 
     func check() async {
+        guard status != .checking else { return }
         status = .checking
         do {
             let (_, ms) = try await CompanionHTTP.request("/health", timeout: 6, config: config)
@@ -139,21 +146,21 @@ import SwiftUI
         HStack(alignment: .top, spacing: CompanionStyle.m) {
             CompanionStatusDot(tone: model.status.tone, size: 12).padding(.top, 5)
             VStack(alignment: .leading, spacing: CompanionStyle.xs) {
-                Text(headline).font(CompanionStyle.title).foregroundStyle(.white)
+                Text(headline).accessibilityAddTraits(.isHeader).font(CompanionStyle.title).foregroundStyle(.white)
                 Text(detail).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Button { Task { await model.check() } } label: {
-                Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .semibold))
+                Image(systemName: "arrow.clockwise").font(.body.weight(.semibold))
                     .frame(width: 40, height: 40).background(CompanionStyle.raised, in: Circle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(.white).disabled(model.status == .checking)
             .accessibilityLabel("Verbindung erneut prüfen")
         }
         .padding(CompanionStyle.l)
         .background(GoodnotesModalTheme.card, in: RoundedRectangle(cornerRadius: GoodnotesModalTheme.cardCornerRadius, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
     private var headline: String {
@@ -174,12 +181,14 @@ import SwiftUI
 
     private func step(_ number: Int, _ text: String) -> some View {
         HStack(alignment: .top, spacing: CompanionStyle.m) {
-            Text("\(number)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+            Text("\(number)").font(.footnote.weight(.bold)).foregroundStyle(.white)
                 .frame(width: 24, height: 24).background(CompanionStyle.accent, in: Circle())
-            Text(LocalizedStringKey(text)).font(.system(size: 15)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Schritt \(number)")
+            Text(LocalizedStringKey(text)).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 18).padding(.vertical, 14)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -194,7 +203,7 @@ private struct TestStrokeSection: View {
                 HStack(alignment: .top, spacing: CompanionStyle.s) {
                     Image(systemName: line.ok == nil ? "info.circle" : (line.ok == true ? "checkmark.circle.fill" : "xmark.octagon.fill"))
                         .foregroundStyle(line.ok == nil ? CompanionStyle.secondary : (line.ok == true ? CompanionStyle.ok : CompanionStyle.bad))
-                    Text(line.text).font(.system(size: 14)).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+                    Text(line.text).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 10)

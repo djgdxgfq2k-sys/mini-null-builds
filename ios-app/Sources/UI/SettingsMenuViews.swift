@@ -649,15 +649,22 @@ struct GoodnotesActionRow: View {
                     NavigationLink {
                         ServerConnectionSettingsView(showBack: true, onDismissSheet: { dismiss() })
                     } label: {
-                        HStack(spacing: 12) {
-                            CompanionStatusDot(tone: connection.status.tone, size: 9).padding(.leading, 18)
-                            GoodnotesNavigationRowLabel(title: "Server & Tailscale", detail: connection.status.short,
-                                                        detailColor: connection.status.tone == .bad ? CompanionStyle.bad : GoodnotesModalTheme.secondaryText)
-                                .padding(.leading, -18)
+                        HStack(spacing: 10) {
+                            Text("Server & Tailscale").font(.system(size: 16)).foregroundStyle(.white).lineLimit(1)
+                            Spacer(minLength: 8)
+                            CompanionStatusDot(tone: connection.status.tone, size: 8)
+                            Text(connection.status.short).font(.system(size: 15))
+                                .foregroundStyle(connection.status.tone == .bad ? CompanionStyle.bad : GoodnotesModalTheme.secondaryText).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(GoodnotesModalTheme.chevron)
                         }
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: GoodnotesModalTheme.rowHeight)
+                        .contentShape(Rectangle())
+                        .accessibilityElement(children: .combine)
                     }
                     .buttonStyle(.solidPlain)
                 }
+                // Re-check each time Settings shows again (e.g. after fixing the address on the next screen).
                 .onAppear { Task { await connection.check() } }
 
                 // Card 1: Dokumentbearbeitung, Datenschutz des Dokuments, Stylus- & Handballenerkennung

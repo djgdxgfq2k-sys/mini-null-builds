@@ -23,6 +23,7 @@ enum CompanionExtrasPanel: String, Identifiable {
 
     @StateObject private var batch = BatchSolveController()
     @ObservedObject private var timeline = LectureTimeline.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -38,11 +39,12 @@ enum CompanionExtrasPanel: String, Identifiable {
                         .companionCard(radius: 20)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityHint("Öffnet \(pill.panel.title)")
                     .padding(.leading, CompanionStyle.l).padding(.bottom, CompanionStyle.xl)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: statusPill?.text)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: statusPill?.text)
             .onAppear {
                 timeline.attach(to: companion)
                 batch.attach(to: companion)
@@ -107,9 +109,9 @@ private struct BatchPanel: View {
             } else {
                 Text("Öffne ein Dokument mit Seiten, um sie zu lösen.").font(CompanionStyle.body).foregroundStyle(CompanionStyle.secondary)
             }
-            if batch.job != nil {
+            if batch.job != nil || batch.sending || !batch.error.isEmpty {
                 GoodnotesModalSection(header: "Fortschritt") {
-                    BatchQueueView(controller: batch) { index in pageIndex = index }.padding(CompanionStyle.l)
+                    BatchQueueView(controller: batch) { index in pageIndex = index }
                 }
             }
         }

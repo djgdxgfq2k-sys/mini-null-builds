@@ -13,21 +13,22 @@ struct OfflineQueueBadge: View {
                     Image(systemName: "tray.and.arrow.up.fill")
                     Text(compact ? "\(offline.stats.total)" : title).lineLimit(1)
                 }
-                .font(.system(size: 11, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(CompanionStyle.warn.opacity(0.22), in: Capsule())
                 .overlay { Capsule().stroke(CompanionStyle.warn.opacity(0.55)) }
                 .foregroundStyle(CompanionStyle.warn)
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Warteschlange: \(title). Tippen, um jetzt zu senden.")
+            .accessibilityLabel(title).accessibilityHint("Tippen, um jetzt zu senden")
         }
     }
 
     private var title: String {
         var parts: [String] = []
-        if offline.queuedJobs > 0 { parts.append(offline.queuedJobs == 1 ? "1 Seite" : "\(offline.queuedJobs) Aufträge") }
-        if offline.queuedAudioSegments > 0 { parts.append("\(offline.queuedAudioSegments)× Audio") }
-        return "Warteschlange – wartet auf Server · " + parts.joined(separator: ", ")
+        if offline.queuedJobs > 0 { parts.append(offline.queuedJobs == 1 ? "1 Auftrag" : "\(offline.queuedJobs) Aufträge") }
+        if offline.queuedAudioSegments > 0 { parts.append(offline.queuedAudioSegments == 1 ? "1 Audioteil" : "\(offline.queuedAudioSegments) Audioteile") }
+        return "Wartet auf Server · " + parts.joined(separator: ", ")
     }
 }

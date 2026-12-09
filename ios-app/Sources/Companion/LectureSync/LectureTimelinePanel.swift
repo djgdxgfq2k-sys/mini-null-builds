@@ -15,7 +15,8 @@ struct LectureTimelinePanel: View {
                 HStack(spacing: CompanionStyle.m) {
                     Button { timeline.togglePause() } label: {
                         Image(systemName: timeline.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 34)).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                            .font(.largeTitle).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(timeline.isPlaying ? "Pause" : "Abspielen")
@@ -40,7 +41,7 @@ struct LectureTimelinePanel: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Schlüsselmomente").font(.system(size: 14, weight: .medium)).foregroundStyle(GoodnotesModalTheme.sectionHeader)
+                Text("Schlüsselmomente").font(.subheadline.weight(.medium)).foregroundStyle(GoodnotesModalTheme.sectionHeader)
                     .padding(.horizontal, 18)
                 if !timeline.bookmarks.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -56,7 +57,7 @@ struct LectureTimelinePanel: View {
                 GoodnotesGroupedCard {
                     if visible.isEmpty {
                         Text("Hausaufgaben, Klausurhinweise und Themenwechsel erscheinen hier automatisch.")
-                            .font(.system(size: 15)).foregroundStyle(CompanionStyle.secondary)
+                            .font(.subheadline).foregroundStyle(CompanionStyle.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 14)
                     } else {
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, bookmark in
@@ -78,6 +79,8 @@ struct LectureTimelinePanel: View {
             .foregroundStyle(filter == kind ? .white : CompanionStyle.secondary)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(filter == kind ? CompanionStyle.accent : GoodnotesModalTheme.card, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+            .accessibilityAddTraits(filter == kind ? .isSelected : [])
             .buttonStyle(.plain)
     }
 
@@ -86,10 +89,10 @@ struct LectureTimelinePanel: View {
             Image(systemName: bookmark.symbol).foregroundStyle(color(bookmark.kind)).frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(bookmark.label).font(.subheadline.weight(.semibold))
-                if !bookmark.text.isEmpty { Text(bookmark.text).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if !bookmark.text.isEmpty { Text(bookmark.text).font(.footnote).foregroundStyle(CompanionStyle.secondary).lineLimit(3) }
             }
             Spacer()
-            Text(bookmark.recordingMs.map(InkAudioLookup.timeLabel) ?? "–").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Text(bookmark.recordingMs.map(InkAudioLookup.timeLabel) ?? "–").font(.footnote.monospacedDigit()).foregroundStyle(CompanionStyle.secondary)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 18).padding(.vertical, 12)
@@ -98,10 +101,10 @@ struct LectureTimelinePanel: View {
 
     private func color(_ kind: LectureBookmark.Kind) -> Color {
         switch kind {
-        case .examHint: return .red
-        case .homework: return .orange
-        case .topicShift: return .blue
-        case .manual: return .purple
+        case .examHint: return CompanionStyle.bad
+        case .homework: return CompanionStyle.warn
+        case .topicShift: return CompanionStyle.accent
+        case .manual: return Color(hex: "#BF5AF2")
         }
     }
 }
