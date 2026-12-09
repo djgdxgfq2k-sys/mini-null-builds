@@ -169,7 +169,7 @@ struct QuickControlsSettingsView: View {
     var body: some View {
         GoodnotesModalContainer(title: "Gesten & Zen-Modus", onDone: onDone) {
             GoodnotesModalSection(header: "Gesten",
-                                  footer: "Nur mit den Fingern, nie mit dem Apple Pencil. Zwei und drei Finger tippen bleiben Rückgängig und Wiederholen. Tastatur: ⌥⌘H Zen, ⌥⌘A Antwort, ⌥⌘M Mikrofon.") {
+                                  footer: "Nur mit den Fingern. Tastatur: ⌥⌘H Zen, ⌥⌘A Antwort, ⌥⌘M Mikrofon.") {
                 ForEach(Array(QuickAction.allCases.enumerated()), id: \.element.id) { index, action in
                     if index > 0 { GoodnotesCardDivider() }
                     GoodnotesMenuPickerRow(title: action.title, selectionLabel: quick.map.gesture(for: action).title) {
@@ -181,7 +181,7 @@ struct QuickControlsSettingsView: View {
                 }
             }
             GoodnotesModalSection(header: "Zen-Modus",
-                                  footer: "Blendet den Assistenten aus und pausiert das Schreiben auf die Seite. Die Aufnahme läuft weiter, geparkte Antworten erscheinen, wenn du Zen beendest.") {
+                                  footer: "Blendet den Assistenten aus. Die Aufnahme läuft weiter, Antworten erscheinen danach.") {
                 GoodnotesToggleRow(title: "Punkt zum Zurückholen anzeigen", isOn: $showDot)
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Haptisches Feedback", isOn: $haptics)

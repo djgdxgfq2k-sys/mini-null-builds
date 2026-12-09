@@ -35,9 +35,9 @@ struct LectureTimelinePanel: View {
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Notiz antippen = Audio abspielen", isOn: $timeline.replayMode)
                 GoodnotesCardDivider()
-                GoodnotesActionRow(title: "Moment jetzt markieren") { timeline.markNow() }
+                GoodnotesActionRow(title: "Moment markieren") { timeline.markNow() }
                 GoodnotesCardDivider()
-                GoodnotesActionRow(title: "Neue Aufnahme starten") { timeline.startLecture() }
+                GoodnotesActionRow(title: "Neue Aufnahme") { timeline.startLecture() }
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -56,7 +56,7 @@ struct LectureTimelinePanel: View {
                 }
                 GoodnotesGroupedCard {
                     if visible.isEmpty {
-                        Text("Hausaufgaben, Klausurhinweise und Themenwechsel erscheinen hier automatisch.")
+                        Text("Hausaufgaben und Klausurhinweise erscheinen hier automatisch.")
                             .font(.subheadline).foregroundStyle(CompanionStyle.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 14)
                     } else {

@@ -151,8 +151,7 @@ struct SprintDeck: Equatable {
 
     /// Options folded into one card; the start button is the only thing that stands out.
     private var setupSection: some View {
-        GoodnotesModalSection(footer: mode == .feynman ? "Erkläre einen Begriff, die KI prüft, was fehlt."
-                                                       : "Aus der Mitschrift der Stunde\(includePage ? " und der aktuellen Seite" : "").") {
+        GoodnotesModalSection(footer: mode == .feynman ? "Erkläre einen Begriff, die KI prüft, was fehlt." : nil) {
             if mode != .feynman {
                 GoodnotesActionRow(title: loading ? "Erstelle …" : "Sprint starten", isLoading: loading, disabled: loading) {
                     Task { await generate() }

@@ -129,8 +129,7 @@ import SwiftUI
     @ViewBuilder private var content: some View {
         let empty = controller.answer.isEmpty && controller.question.isEmpty && controller.transcript.isEmpty
         if empty && controller.busyMessage.isEmpty {
-            Text(controller.listening ? "Ich höre zu. Fragen aus der Stunde werden hier beantwortet."
-                                      : "Tippe auf das Mikrofon, damit ich zuhöre, oder auf „Antworten“ für die letzte Frage.")
+            Text(controller.listening ? "Fragen aus der Stunde erscheinen hier." : "Mikrofon an, und ich höre mit.")
                 .font(CompanionStyle.body).foregroundStyle(CompanionStyle.secondary).fixedSize(horizontal: false, vertical: true)
         }
         if !controller.question.isEmpty {
@@ -156,8 +155,7 @@ import SwiftUI
 
     private var solveOfferCard: some View {
         VStack(alignment: .leading, spacing: CompanionStyle.s) {
-            Text("Gescannte Seite lösen lassen?").font(CompanionStyle.label)
-            Text("Das Seitenbild geht über Tailscale an deinen Server.").font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
+            Text("Gescannte Seite lösen?").font(CompanionStyle.label)
             HStack(spacing: CompanionStyle.s) {
                 Button("Lösen") { controller.acceptOffer() }.buttonStyle(.borderedProminent)
                 Button("Nein") { controller.declineOffer() }.buttonStyle(.bordered).tint(.gray)
@@ -200,7 +198,7 @@ import SwiftUI
             }
             Section("Lernen") {
                 Button("Exam Sprint", systemImage: "graduationcap") { showSprint = true }
-                Button("Vorlesung & Momente", systemImage: "waveform") { controller.requestedPanel = .lecture }
+                Button("Vorlesung", systemImage: "waveform") { controller.requestedPanel = .lecture }
                 SubjectPresetMenu { controller.applyStudyContext() }
             }
             Menu {
@@ -218,10 +216,10 @@ import SwiftUI
             Section {
                 Button("Zen-Modus", systemImage: "eye.slash") { controller.setZen(true) }
                 Menu {
-                    Button("Server & Tailscale …", systemImage: "network") { showConnection = true }
-                    Button("Gesten & Zen-Modus …", systemImage: "hand.tap") { showQuickSettings = true }
-                    Button("Smart-Scan …", systemImage: "doc.viewfinder") { controller.requestedPanel = .scan }
-                    Button("Handschrift kalibrieren …", systemImage: "signature") { showCalibration = true }
+                    Button("Server & Tailscale", systemImage: "network") { showConnection = true }
+                    Button("Gesten & Zen", systemImage: "hand.tap") { showQuickSettings = true }
+                    Button("Smart-Scan", systemImage: "doc.viewfinder") { controller.requestedPanel = .scan }
+                    Button("Handschrift kalibrieren", systemImage: "signature") { showCalibration = true }
                 } label: { Label("Einstellungen", systemImage: "gearshape") }
             }
         } label: {

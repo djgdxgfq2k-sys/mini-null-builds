@@ -94,7 +94,7 @@ private struct BatchPanel: View {
         let count = pageSource()?.pages.count ?? 0
         VStack(alignment: .leading, spacing: 20) {
             if count > 0 {
-                GoodnotesModalSection(footer: "Die Seiten werden zusammen gelesen, damit Aufgaben, die sich auf Material anderer Seiten beziehen, den Zusammenhang kennen.") {
+                GoodnotesModalSection(footer: "Die Seiten werden zusammen gelesen, Bezüge zwischen Aufgaben bleiben erhalten.") {
                     CompanionStepperRow(title: "Von Seite \(from)", value: $from, range: 1...count)
                     GoodnotesCardDivider()
                     CompanionStepperRow(title: "Bis Seite \(to)", value: $to, range: from...count)
@@ -133,11 +133,11 @@ struct SmartScanSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            GoodnotesModalSection(footer: "Entzerrt schräge Fotos von Tafel, Beamer und Arbeitsblatt und entfernt Schatten und Spiegelungen. Ohne Server läuft eine einfachere Version auf dem iPad.") {
+            GoodnotesModalSection(footer: "Entzerrt Fotos von Tafel und Arbeitsblatt und entfernt Schatten.") {
                 GoodnotesToggleRow(title: "Fotos beim Import aufräumen", isOn: $enabled)
             }
             if enabled {
-                GoodnotesModalSection(header: "Was fotografierst du meistens?") {
+                GoodnotesModalSection(header: "Motiv") {
                     CompanionSegmentRow(items: SmartScanSettings.Mode.allCases, selection: $mode, tag: { $0.rawValue }, title: { $0.title })
                 }
                 if mode != SmartScanSettings.Mode.document.rawValue {

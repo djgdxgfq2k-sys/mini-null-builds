@@ -102,7 +102,7 @@ import SwiftUI
             statusCard
 
             GoodnotesModalSection(header: "Server-Adresse",
-                                  footer: "Die Tailscale-IP des Servers (beginnt mit 100.) oder sein MagicDNS-Name. Den Token findest du in der .env des Servers unter AGENT_TOKEN.") {
+                                  footer: "Tailscale-IP (beginnt mit 100.) oder ts.net-Name. Token = AGENT_TOKEN aus der .env des Servers.") {
                 GoodnotesTextFieldRow(title: "Adresse", placeholder: "100.x.y.z oder name.ts.net", text: $model.host, keyboard: .URL)
                 GoodnotesCardDivider()
                 GoodnotesTextFieldRow(title: "Port", placeholder: "8000", text: $model.port, keyboard: .numberPad)
@@ -123,16 +123,17 @@ import SwiftUI
 
             if let companion { TestStrokeSection(companion: companion) }
 
-            GoodnotesModalSection(header: "So verbindest du Tailscale") {
-                step(1, "Tailscale-App auf dem iPad öffnen, anmelden und den Schalter einschalten (VPN aktiv).")
+            // The how-to only shows while the server is not reachable; once connected it is noise.
+            if case .online = model.status {} else { GoodnotesModalSection(header: "So verbindest du Tailscale") {
+                step(1, "Tailscale-App auf dem iPad öffnen und einschalten.")
                 GoodnotesCardDivider()
-                step(2, "Auf dem Server dasselbe Tailscale-Konto verwenden. Die Adresse zeigt `tailscale ip -4` oder die Tailscale-App unter „Dieses Gerät“.")
+                step(2, "Die Server-Adresse zeigt `tailscale ip -4` auf dem Server (gleiches Tailscale-Konto).")
                 GoodnotesCardDivider()
-                step(3, "Adresse und Token oben eintragen und „Speichern und testen“ tippen. Der Punkt wird grün, wenn der Server antwortet.")
-            }
+                step(3, "Adresse und Token oben eintragen und „Speichern und testen“ tippen.")
+            } }
 
             if let url = model.dashboardURL {
-                GoodnotesModalSection(footer: "Öffnet sich nur, wenn dieses Gerät im Tailnet ist. Fragt einmal nach dem Token.") {
+                GoodnotesModalSection {
                     Link(destination: url) {
                         GoodnotesNavigationRowLabel(title: "Server-Dashboard öffnen", detail: url.host.map { "\($0)/dashboard" })
                     }
@@ -197,8 +198,8 @@ private struct TestStrokeSection: View {
     @ObservedObject var companion: CompanionController
 
     var body: some View {
-        GoodnotesModalSection(header: "Ende-zu-Ende-Test",
-                              footer: "Schreibt ein kleines „Test ✓“ oben auf die aktuelle Seite. Einmal Rückgängig entfernt es wieder.") {
+        GoodnotesModalSection(header: "Test",
+                              footer: "Schreibt „Test ✓“ oben auf die Seite. Rückgängig entfernt es.") {
             ForEach(companion.diagnostics) { line in
                 HStack(alignment: .top, spacing: CompanionStyle.s) {
                     Image(systemName: line.ok == nil ? "info.circle" : (line.ok == true ? "checkmark.circle.fill" : "xmark.octagon.fill"))
