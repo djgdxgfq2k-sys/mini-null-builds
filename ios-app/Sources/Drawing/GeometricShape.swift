@@ -28,7 +28,13 @@ enum GeometricShape: String, CaseIterable, Codable {
         case .curve:
             return (0...48).map { i in
                 let t = CGFloat(i) / 48, u = 1 - t
-                return CGPoint(x: u*u*u*start.x + 3*u*u*t*end.x + 3*u*t*t*start.x + t*t*t*end.x, y: u*u*u*start.y + 3*u*u*t*start.y + 3*u*t*t*end.y + t*t*t*end.y)
+                let a = u * u * u
+                let b = 3 * u * u * t
+                let c = 3 * u * t * t
+                let d = t * t * t
+                let x = (a + c) * start.x + (b + d) * end.x
+                let y = (a + b) * start.y + (c + d) * end.y
+                return CGPoint(x: x, y: y)
             }
         case .rectangle: return [r.origin, CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY), r.origin]
         case .ellipse:

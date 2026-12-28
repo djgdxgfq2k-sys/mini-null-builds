@@ -43,7 +43,12 @@ struct PageShape: Identifiable, Codable, Equatable {
             let a = pts[0], c = pts[1], b = pts[2]
             return (0...48).map { i in
                 let t = CGFloat(i) / 48, u = 1 - t
-                return CGPoint(x: u*u*a.x + 2*u*t*c.x + t*t*b.x, y: u*u*a.y + 2*u*t*c.y + t*t*b.y)
+                let first = u * u
+                let control = 2 * u * t
+                let last = t * t
+                let x = first * a.x + control * c.x + last * b.x
+                let y = first * a.y + control * c.y + last * b.y
+                return CGPoint(x: x, y: y)
             }
         default:
             if closed, let first = pts.first, let last = pts.last, hypot(first.x - last.x, first.y - last.y) > 0.5 {

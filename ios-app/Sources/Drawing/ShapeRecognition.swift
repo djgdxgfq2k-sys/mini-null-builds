@@ -55,8 +55,24 @@ enum ShapeRecognition {
             let projected = points.map { (($0.x - first.x) * (last.x - first.x) + ($0.y - first.y) * (last.y - first.y)) / (chord * chord) }
             let backwards = zip(projected, projected.dropFirst()).filter { $0.1 < $0.0 - 0.02 }.count
             guard backwards < max(2, points.count / 10), length < chord * 2 else { return nil }
-            let curve = (0...48).map { i in let t = CGFloat(i) / 48, u = 1 - t; return CGPoint(x: u*u*first.x + 2*u*t*control.x + t*t*last.x, y: u*u*first.y + 2*u*t*control.y + t*t*last.y) }
-            let squaredError = points.reduce(CGFloat(0)) { sum, p in sum + (curve.map { ($0.x - p.x) * ($0.x - p.x) + ($0.y - p.y) * ($0.y - p.y) }.min() ?? 0) }
+            let curve = (0...48).map { i -> CGPoint in
+                let t = CGFloat(i) / 48
+                let u = 1 - t
+                let a = u * u
+                let b = 2 * u * t
+                let c = t * t
+                let x = a * first.x + b * control.x + c * last.x
+                let y = a * first.y + b * control.y + c * last.y
+                return CGPoint(x: x, y: y)
+            }
+            let squaredError = points.reduce(CGFloat(0)) { sum, p in
+                let distances = curve.map { q -> CGFloat in
+                    let dx = q.x - p.x
+                    let dy = q.y - p.y
+                    return dx * dx + dy * dy
+                }
+                return sum + (distances.min() ?? 0)
+            }
             guard sqrt(squaredError / CGFloat(points.count)) < diagonal * 0.06 else { return nil }
             return RecognizedShape(points: curve, closed: false)
         }

@@ -287,8 +287,7 @@ final class AudioTapProcessor: @unchecked Sendable {
     /// and the HUD never stall.
     nonisolated private static func activateSession() throws {
         let session = AVAudioSession.sharedInstance()
-        var options: AVAudioSession.CategoryOptions = [.mixWithOthers]
-        if #available(iOS 26.0, *) { options.insert(.allowBluetoothHFP) } else { options.insert(.allowBluetooth) }
+        let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetooth]
         try session.setCategory(.playAndRecord, mode: .default, options: options)
         try? session.setPreferredSampleRate(16_000)
         try session.setActive(true)

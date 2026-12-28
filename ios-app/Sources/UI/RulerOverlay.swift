@@ -14,7 +14,11 @@ import PencilKit
     /// The two long edges as (point, unit direction) in window coordinates.
     var edges: [(CGPoint, CGVector)] {
         let d = CGVector(dx: cos(angle), dy: sin(angle)), n = CGVector(dx: -sin(angle), dy: cos(angle))
-        return [-1.0, 1.0].map { side in (CGPoint(x: center.x + n.dx * Self.height / 2 * side, y: center.y + n.dy * Self.height / 2 * side), d) }
+        let halfHeight = Self.height / 2
+        let dx = n.dx * halfHeight
+        let dy = n.dy * halfHeight
+        return [(CGPoint(x: center.x - dx, y: center.y - dy), d),
+                (CGPoint(x: center.x + dx, y: center.y + dy), d)]
     }
 
     /// Straightens `stroke` onto an edge when every point lies close to it; nil when it was drawn elsewhere.
