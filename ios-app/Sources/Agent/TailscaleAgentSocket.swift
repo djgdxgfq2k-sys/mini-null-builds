@@ -76,7 +76,7 @@ struct AgentSettings: Equatable {
         let defaults = UserDefaults.standard
         let host = defaults.string(forKey: hostKey).flatMap { $0.isEmpty ? nil : $0 } ?? defaultHost
         let port = defaults.integer(forKey: portKey)
-        return AgentSettings(host: host, port: port == 0 ? 8000 : port, token: SecureStore.get(tokenKey))
+        return AgentSettings(host: host, port: port == 0 ? 8088 : port, token: SecureStore.get(tokenKey))
     }
     /// Plain ws:// is fine here: Tailscale already encrypts the link end to end (WireGuard).
     var url: URL? {

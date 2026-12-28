@@ -139,7 +139,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
             GoodnotesModalSection(header: "Server-Verbindung (Dell-Server / Tailscale)") {
                 GoodnotesTextFieldRow(title: "Host", placeholder: "Host oder IP", text: $host, keyboard: .URL)
                 GoodnotesCardDivider()
-                GoodnotesTextFieldRow(title: "Port", placeholder: "8000", text: $port, keyboard: .numberPad)
+                GoodnotesTextFieldRow(title: "Port", placeholder: "8088", text: $port, keyboard: .numberPad)
                 GoodnotesCardDivider()
                 GoodnotesTextFieldRow(title: "API-Token", placeholder: "Optional", text: $token, secure: true)
                 GoodnotesCardDivider()

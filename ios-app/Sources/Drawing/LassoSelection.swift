@@ -384,7 +384,8 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         more.menu = UIMenu(children: [
             UIAction(title: "Einsetzen", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromClipboard() },
             UIAction(title: "90° drehen", image: UIImage(systemName: "rotate.right")) { [weak self] _ in self?.rotateSelection(by: .pi / 2) },
-            UIAction(title: "Als Bild kopieren", image: UIImage(systemName: "photo")) { [weak self] _ in self?.copyAsImage() }
+            UIAction(title: "Als Bild kopieren", image: UIImage(systemName: "photo")) { [weak self] _ in self?.copyAsImage() },
+            UIAction(title: "Vorlesungs-Audio abspielen", image: UIImage(systemName: "waveform")) { [weak self] _ in self?.playLectureAudio() }
         ])
         more.showsMenuAsPrimaryAction = true
         menu.addArrangedSubview(more)
@@ -977,6 +978,13 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
                 for i in selectedTexts where texts.indices.contains(i) { texts[i].draw(in: c, paperColor: nil) }
             }
         }
+    }
+    /// Plays the lecture recording from the moment the selected ink was written (see `LectureTimeline`).
+    private func playLectureAudio() {
+        guard let drawing = drawing?(), !selection.isEmpty else { return }
+        let strokes = selection.compactMap { drawing.strokes.indices.contains($0) ? drawing.strokes[$0] : nil }
+        LectureReplay.play(strokes: strokes)
+        hideMenu()
     }
     private func copyAsImage() {
         guard let img = renderSelectionImage() else { return }

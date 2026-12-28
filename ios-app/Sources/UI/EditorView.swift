@@ -50,6 +50,8 @@ import PDFKit
     @State private var pencilHistory = PencilToolHistory()
     @State private var pencilPalette: PencilPalette?
     @State private var pencilAnchor: CGPoint?
+    @StateObject private var companion = CompanionController()
+    @AppStorage(CompanionDefaults.hudVisibleKey) private var hudVisible = false
     init(bookID: String, separateWindow: Bool = false, initialPageID: String? = nil) {
         self.bookID = bookID; self.separateWindow = separateWindow; self.initialPageID = initialPageID
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
@@ -101,7 +103,7 @@ import PDFKit
     var body: some View {
         mainBody
             .statusBarHidden(!goodnotesSettings.state.statusBarVisible)
-            .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID) }
+            .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID); companion.pageChanged(to: index) }
             .onChange(of: item?.pages.count) { _, count in pageIndex = min(pageIndex, max(0, (count ?? 1) - 1)) }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searchResults = [] }
             .onChange(of: goodnotesSettings.state.autoLockEnabled) { _, _ in syncIdleTimer() }
@@ -113,6 +115,11 @@ import PDFKit
                 }
             }
             .onAppear {
+                let store = self.store, bookID = self.bookID
+                companion.attach(commands: commands, pageIndex: pageIndex) { [weak store] in
+                    guard let store, let pages = store.item(bookID)?.pages else { return nil }
+                    return (pages, store.directory(bookID))
+                }
                 OrphanSweep.editorAppeared()
                 syncIdleTimer()
                 syncScrollDirectionFromSettings()
@@ -121,6 +128,7 @@ import PDFKit
                 syncIdleTimer(active: false)
                 searchTask?.cancel()
                 commands.flush()
+                companion.detach()
                 OrphanSweep.editorDisappeared()
             }
     }
@@ -272,7 +280,8 @@ import PDFKit
         .background(Self.row1.ignoresSafeArea(edges: .top))
         .buttonStyle(.solidPlain)
         .overlay { pencilGestures }
-        .modifier(EditorPageImport(bookID: bookID, commands: commands, pageIndex: $pageIndex, request: $pageMedia))
+        .modifier(EditorPageImport(bookID: bookID, commands: commands, pageIndex: $pageIndex, request: $pageMedia, onScanImported: { images, index in companion.offerSolve(images: images, pageIndex: index) }))
+        .modifier(CompanionExtrasLayer(companion: companion, pageIndex: $pageIndex, pageSource: { [store, bookID] in store.item(bookID).map { ($0.pages, store.directory(bookID)) } }))
         .overlay { if ruler.visible { RulerOverlay(state: ruler) } }
         .animation(.easeInOut(duration: 0.2), value: ruler.visible)
         .overlay(alignment: .bottom) {
@@ -284,6 +293,8 @@ import PDFKit
         .animation(.spring(response: 0.38, dampingFraction: 0.9), value: zoom.visible)
         .overlay(alignment: .bottom) { if studyTimer.visible { StudyTimerPill(timer: studyTimer).padding(.bottom, zoom.visible ? 316 : 28) } }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: studyTimer.visible)
+        .overlay { if hudVisible && !companion.quick.zen { AnswerHUD(controller: companion, onClose: { hudVisible = false }) } }
+        .overlay { QuickControlsLayer(controller: companion, quick: companion.quick, hudVisible: $hudVisible) }
         .fullScreenCover(isPresented: $presenting) { if let item { PresentationView(pages: item.pages, directory: store.directory(bookID), index: pageIndex, close: { presenting = false }) } }
         .fullScreenCover(isPresented: $studying) { if let item { FlashcardStudyView(item: item, directory: store.directory(bookID)) } }
         .onAppear {
@@ -383,6 +394,7 @@ import PDFKit
                         iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { dismissAllPopovers(); sidebar = sidebar == .search ? nil : .search }
                         Button { dismissAllPopovers(); sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
                         iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { dismissAllPopovers(); commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } }
+                        Button { dismissAllPopovers(); hudVisible.toggle() } label: { Image(systemName: hudVisible ? "waveform.circle.fill" : "waveform.circle").font(.system(size: 18)).frame(width: 36, height: 36).background(hudVisible ? Color(referenceHex: "#263A60") : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel("Live-Assistent")
                         Button { toggleEditMode() } label: {
                             let asset = OriginalAssets.image(editMode.toolbarAssetName, in: OriginalAssets.toolbar) != nil ? editMode.toolbarAssetName : "navbar/pen"
                             if editMode.readOnly {
