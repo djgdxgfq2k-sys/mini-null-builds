@@ -1018,11 +1018,13 @@ final class PaperView: UIView {
             for y in stride(from: CGFloat(15), to: bounds.height, by: 16) { for x in stride(from: CGFloat(10), to: bounds.width, by: 16) { c.fillEllipse(in: CGRect(x: x, y: y, width: 1, height: 1)) } }
             return
         }
-        let gap: CGFloat = paper == "wide" ? 25 : 16
-        let top: CGFloat = paper == "grid" ? 8 : 50
-        let bottom = paper == "grid" ? bounds.height : min(bounds.height, top + bounds.height * 0.8)
+        // Generated calculation pages use physical 5 mm squares. Keep the existing 16 pt template intact.
+        let grid = paper == "grid" || paper == "grid5mm"
+        let gap: CGFloat = paper == "grid5mm" ? 72 * 5 / 25.4 : (paper == "wide" ? 25 : 16)
+        let top: CGFloat = grid ? 8 : 50
+        let bottom = grid ? bounds.height : min(bounds.height, top + bounds.height * 0.8)
         for y in stride(from: top, to: bottom, by: gap) { c.move(to: CGPoint(x:0,y:y)); c.addLine(to: CGPoint(x:bounds.width,y:y)) }
-        if paper == "grid" { for x in stride(from: CGFloat(8), to: bounds.width, by: 16) { c.move(to: CGPoint(x:x,y:0)); c.addLine(to: CGPoint(x:x,y:bounds.height)) } }
+        if grid { for x in stride(from: CGFloat(8), to: bounds.width, by: gap) { c.move(to: CGPoint(x:x,y:0)); c.addLine(to: CGPoint(x:x,y:bounds.height)) } }
         c.strokePath()
     }
 }

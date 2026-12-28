@@ -1,6 +1,65 @@
 import Foundation
 import Network
 
+/// A question ID ties the provisional and checked answers together across reconnects.
+struct AnswerHUDState: Equatable {
+    enum Phase { case idle, pending, flash, verified, failed }
+    enum Source: String {
+        case notebook, worksheet, modelKnowledge = "model_knowledge"
+        var label: String {
+            switch self {
+            case .notebook: return "Heft"
+            case .worksheet: return "Blatt"
+            case .modelKnowledge: return "Fachwissen"
+            }
+        }
+    }
+
+    private(set) var phase: Phase = .idle
+    private(set) var questionID = ""
+    private(set) var headline = ""
+    private(set) var anchor = ""
+    private(set) var bullets: [String] = []
+    private(set) var source: Source?
+    private(set) var confidence: Double?
+    private(set) var corrected = false
+
+    @discardableResult
+    mutating func apply(_ frame: [String: Any]) -> Bool {
+        guard let kind = frame["type"] as? String, let id = frame["question_id"] as? String, !id.isEmpty else { return false }
+        if kind == "question" {
+            self = AnswerHUDState()
+            questionID = id
+            phase = .pending
+            return true
+        }
+        guard id == questionID, phase == .pending || phase == .flash else { return false }
+        if kind == "error" {
+            phase = .failed
+            return true
+        }
+        guard let core = frame["headline"] as? String, !core.isEmpty,
+              let term = frame["anchor"] as? String, !term.isEmpty else { return false }
+        if kind == "hud_flash" {
+            guard phase == .pending else { return false }
+            phase = .flash
+        } else if kind == "hud_verified" {
+            guard let points = frame["bullets"] as? [String], (2...3).contains(points.count),
+                  points.allSatisfy({ !$0.isEmpty }), let raw = frame["grounding_source"] as? String,
+                  let grounding = Source(rawValue: raw), let score = (frame["confidence"] as? NSNumber)?.doubleValue,
+                  (0...1).contains(score), let isCorrected = frame["correction_override"] as? Bool else { return false }
+            phase = .verified
+            bullets = points
+            source = grounding
+            confidence = score
+            corrected = isCorrected
+        } else { return false }
+        headline = core
+        anchor = term
+        return true
+    }
+}
+
 /// Remembers the highest server sequence number seen so far. After a reconnect the server replays frames
 /// newer than `resume_from`; anything at or below `last` is dropped here so no frame is applied twice.
 struct SeqTracker: Equatable {
@@ -46,8 +105,9 @@ struct CompanionConfig: Equatable {
         c.host = host.trimmingCharacters(in: .whitespaces)
         c.port = port
         c.path = path
-        c.queryItems = [URLQueryItem(name: "session_id", value: sessionID), URLQueryItem(name: "resume_from", value: String(max(0, resumeFrom)))]
-            + metadata
+        var items = [URLQueryItem(name: "session_id", value: sessionID), URLQueryItem(name: "resume_from", value: String(max(0, resumeFrom)))]
+        if path == "/ws/audio" { items.append(URLQueryItem(name: "hud", value: "2")) }
+        c.queryItems = items + metadata
         guard let host = c.host, !host.isEmpty else { return nil }
         return c.url
     }

@@ -483,14 +483,16 @@ struct PaperTemplatePreview: View {
             if paper != "blank" {
                 var lines = Path()
                 let scale = size.width / 595
-                let gap: CGFloat = (paper == "wide" ? 25 : 16) * scale
-                let top: CGFloat = paper == "grid" ? 8 * scale : (paper == "dotted" ? 15 * scale : 50 * scale)
-                let bottom: CGFloat = paper == "grid" || paper == "dotted" ? size.height : min(size.height, top + size.height * 0.8)
+                let grid = paper == "grid" || paper == "grid5mm"
+                let spacing: CGFloat = paper == "grid5mm" ? 72 * 5 / 25.4 : (paper == "wide" ? 25 : 16)
+                let gap = spacing * scale
+                let top: CGFloat = grid ? 8 * scale : (paper == "dotted" ? 15 * scale : 50 * scale)
+                let bottom: CGFloat = grid || paper == "dotted" ? size.height : min(size.height, top + size.height * 0.8)
                 for y in stride(from: top, to: bottom, by: gap) {
                     if paper == "dotted" { for x in stride(from: CGFloat(10) * scale, to: size.width, by: gap) { lines.addEllipse(in: CGRect(x: x, y: y, width: scale, height: scale)) } }
                     else { lines.move(to: CGPoint(x: 0, y: y)); lines.addLine(to: CGPoint(x: size.width, y: y)) }
                 }
-                if paper == "grid" { for x in stride(from: CGFloat(8) * scale, to: size.width, by: gap) { lines.move(to: CGPoint(x: x, y: 0)); lines.addLine(to: CGPoint(x: x, y: size.height)) } }
+                if grid { for x in stride(from: CGFloat(8) * scale, to: size.width, by: gap) { lines.move(to: CGPoint(x: x, y: 0)); lines.addLine(to: CGPoint(x: x, y: size.height)) } }
                 if paper == "dotted" { context.fill(lines, with: .color(.gray.opacity(0.4))) } else { context.stroke(lines, with: .color(Color(hex: "#D0D2D3")), lineWidth: 0.5 * scale) }
             }
         }.clipShape(UnevenRoundedRectangle(topLeadingRadius: notebookCorners ? 2 : 3, bottomLeadingRadius: notebookCorners ? 2 : 3, bottomTrailingRadius: notebookCorners ? 8 : 3, topTrailingRadius: notebookCorners ? 8 : 3))

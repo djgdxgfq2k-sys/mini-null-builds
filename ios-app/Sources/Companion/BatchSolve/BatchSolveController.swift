@@ -122,6 +122,8 @@ struct BatchJob: Equatable {
                 var body = MultipartBody()
                 body.add(field: "session_id", value: sessionID)
                 body.add(field: "request_id", value: String(requestID))
+                body.add(field: "subject", value: StudyContextDefaults.subject().rawValue)
+                body.add(field: "notebook_pages", value: companion.canAppendAnswerPage ? "1" : "0")
                 if !prompt.isEmpty { body.add(field: "prompt", value: prompt) }
                 var sizes: [[Double]] = []
                 for (n, index) in chosen.enumerated() {

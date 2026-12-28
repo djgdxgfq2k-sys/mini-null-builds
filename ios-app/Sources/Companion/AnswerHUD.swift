@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Floating answer HUD: live transcript snippet, the answer, a one-line "why", connection status and two
-/// buttons. Draggable, collapsible, and only the card itself takes touches (Pencil strokes pass through everywhere else).
+/// The editor anchors the card at the top trailing edge of the canvas.
 @MainActor struct AnswerHUD: View {
+    static let alignment: Alignment = .topTrailing
     @ObservedObject var controller: CompanionController
     var onClose: () -> Void
     @AppStorage("nullmini.companion.hud.collapsed") private var collapsed = false
-    @State private var center: CGPoint?
-    @GestureState private var drag: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showCalibration = false
     @State private var showQuickSettings = false
@@ -22,32 +20,27 @@ import SwiftUI
 
     private struct ExportFile: Identifiable { let url: URL; var id: URL { url } }
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-    /// Wider with large accessibility text sizes, never wider than the screen.
-    private var cardWidth: CGFloat { typeSize.isAccessibilitySize ? 440 : CompanionStyle.hudWidth }
-    private let margin: CGFloat = 12
-
     var body: some View {
-        GeometryReader { geo in
-            let width = min(collapsed ? 220 : cardWidth, geo.size.width - 2 * margin)
-            let size = collapsed ? CGSize(width: width, height: 44) : CGSize(width: width, height: 10)
-            let base = center ?? CGPoint(x: geo.size.width - size.width / 2 - margin - 8, y: 110)
-            card
-                .frame(width: width)
-                .companionCard(radius: collapsed ? 22 : CompanionStyle.cardRadius)
-                // The drag gesture sits on the card BEFORE .position, so only the card (not the full-size
-                // container) takes touches and Pencil strokes everywhere else reach the canvas.
-                .gesture(DragGesture(coordinateSpace: .named("hud"))
-                    .updating($drag) { value, state, _ in state = value.translation }
-                    .onEnded { value in center = clamped(CGPoint(x: base.x + value.translation.width, y: base.y + value.translation.height), in: geo.size, card: size) })
-                .position(clamped(CGPoint(x: base.x + drag.width, y: base.y + drag.height), in: geo.size, card: size))
-        }
-        .coordinateSpace(name: "hud")
+        let radius = collapsed ? 22 : CompanionStyle.cardRadius
+        card
+        .frame(maxWidth: collapsed ? 220 : CompanionStyle.hudWidth)
+        .companionCard(radius: radius)
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .allowsHitTesting(!controller.quick.zen)
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+            if value.translation.height < -40, abs(value.translation.width) < -value.translation.height {
+                onClose()
+            }
+        })
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: collapsed)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: controller.answerHUDState)
+        .onChange(of: controller.answerHUDState.phase) { _, phase in
+            if phase == .flash { collapsed = false }
+        }
         // VoiceOver: say new answers and connection changes out loud.
         .onChange(of: controller.answer) { _, answer in if !answer.isEmpty { AccessibilityNotification.Announcement(answer).post() } }
         .onChange(of: tone) { _, _ in AccessibilityNotification.Announcement(statusText).post() }
-        .accessibilityAction(named: "Position zurücksetzen") { center = nil }
+        .accessibilityAction(named: "Ausblenden") { onClose() }
         .fullScreenCover(isPresented: $showCalibration) { HandwritingCalibrationView { showCalibration = false } }
         .sheet(isPresented: $showQuickSettings) { QuickControlsSettingsView(quick: controller.quick) { showQuickSettings = false }.presentationBackground(GoodnotesModalTheme.background) }
         .fullScreenCover(isPresented: $showStyleSample) { StyleSampleCaptureView { showStyleSample = false } }
@@ -62,11 +55,6 @@ import SwiftUI
             Text("Graph, Kräfte, Schaltkreis, Welle, Linse, Ablauf oder beschriftete Skizze. Wird an eine freie Stelle der Seite gezeichnet.")
         }
         .task { await controller.refreshObsidian() }
-    }
-
-    private func clamped(_ p: CGPoint, in bounds: CGSize, card: CGSize) -> CGPoint {
-        let halfW = card.width / 2 + margin, halfH = max(card.height, 44) / 2 + margin
-        return CGPoint(x: min(max(p.x, halfW), max(halfW, bounds.width - halfW)), y: min(max(p.y, halfH), max(halfH, bounds.height - halfH)))
     }
 
     @ViewBuilder private var card: some View {
@@ -140,8 +128,44 @@ import SwiftUI
             Text(controller.transcript).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).lineLimit(2)
         }
         if !controller.answer.isEmpty {
-            Text(controller.answer).font(CompanionStyle.answer)
-                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            let state = controller.answerHUDState
+            let live = !controller.question.isEmpty && state.headline == controller.answer
+            HStack(alignment: .firstTextBaseline, spacing: CompanionStyle.s) {
+                Text(controller.answer).font(CompanionStyle.answer)
+                    .fontWeight(live ? .bold : .semibold)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .contentTransition(.opacity)
+                if live && state.phase == .flash {
+                    VerificationDot(reduceMotion: reduceMotion)
+                }
+            }
+            if live {
+                HStack(spacing: CompanionStyle.s) {
+                    Text(state.anchor).font(CompanionStyle.label).foregroundStyle(CompanionStyle.accent)
+                    Spacer(minLength: 0)
+                    if state.corrected {
+                        Text("Korrigiert").font(CompanionStyle.caption).foregroundStyle(CompanionStyle.warn)
+                    }
+                    if let source = state.source, let confidence = state.confidence {
+                        HStack(spacing: CompanionStyle.xs) {
+                            CompanionStatusDot(tone: .ok, size: 5)
+                            Text(source.label).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(source.label)
+                        .accessibilityValue(confidence.formatted(.percent.precision(.fractionLength(0))))
+                    }
+                }
+                if state.phase == .verified {
+                    VStack(alignment: .leading, spacing: CompanionStyle.xs) {
+                        ForEach(state.bullets.indices, id: \.self) { index in
+                            Text("• " + state.bullets[index]).font(CompanionStyle.body)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
         }
         if !controller.explanation.isEmpty {
             Text(controller.explanation).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
@@ -201,7 +225,10 @@ import SwiftUI
             Section("Lernen") {
                 Button("Exam Sprint", systemImage: "graduationcap") { showSprint = true }
                 Button("Vorlesung", systemImage: "waveform") { controller.requestedPanel = .lecture }
-                SubjectPresetMenu { controller.applyStudyContext() }
+                SubjectPresetMenu {
+                    controller.applyStudyContext()
+                    controller.sendPageContext()
+                }
             }
             Menu {
                 Button("Mit Obsidian synchronisieren", systemImage: "arrow.triangle.2.circlepath") { controller.syncObsidian(subject: subject) }
@@ -264,5 +291,21 @@ import SwiftUI
         case .online: return (controller.listening ? "Hört zu" : "Verbunden") + suffix
         case .failed(let message): return message.isEmpty ? "Server nicht erreichbar" : message
         }
+    }
+}
+
+private struct VerificationDot: View {
+    let reduceMotion: Bool
+    @State private var pulsing = false
+    var body: some View {
+        CompanionStatusDot(tone: .busy, size: 6)
+            .opacity(pulsing ? 0.35 : 1)
+            .onAppear {
+                if !reduceMotion {
+                    withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { pulsing = true }
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Antwort wird geprüft")
     }
 }

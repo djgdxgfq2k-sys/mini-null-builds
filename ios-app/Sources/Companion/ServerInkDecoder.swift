@@ -5,6 +5,10 @@ import UIKit
 /// One point of a server stroke: `[x, y, t, force, width]` in page points (y down); `t` is seconds since stroke start.
 struct ServerInkPoint: Equatable {
     var x: Double, y: Double, t: Double, force: Double, width: Double
+    // Older frames only have the five fields in pts. Tilt is in radians, speed in page points/s.
+    var azimuth: Double = 0
+    var altitude: Double = .pi / 2
+    var velocity: Double? = nil
 }
 
 struct ServerInkStroke: Equatable {
@@ -29,6 +33,7 @@ struct ServerInkFrame: Equatable {
     var delayMs: Int
     var replay: Bool
     var strokes: [ServerInkStroke]
+    var targetPageID: String? = nil
 }
 
 /// JSON stroke frames -> `[PKStroke]` in page coordinates, ready for `CanvasCommands.appendStreaming`.
@@ -48,10 +53,23 @@ enum ServerInkDecoder {
         var strokes: [ServerInkStroke] = []
         for (index, item) in raw.enumerated() {
             guard let pts = item["pts"] as? [[Any]] else { continue }
-            let points: [ServerInkPoint] = pts.compactMap { p in
+            func samples(_ key: String) -> [NSNumber]? {
+                guard let values = item[key] as? [NSNumber], values.count == pts.count else { return nil }
+                return values
+            }
+            let azimuths = samples("azimuth")
+            let altitudes = samples("altitude")
+            let velocities = samples("velocity")
+            let points: [ServerInkPoint] = pts.enumerated().compactMap { offset, p in
                 guard p.count >= 5, let x = double(p[0]), let y = double(p[1]), let t = double(p[2]),
                       let f = double(p[3]), let w = double(p[4]), x.isFinite, y.isFinite, t.isFinite, f.isFinite, w.isFinite else { return nil }
-                return ServerInkPoint(x: x, y: y, t: t, force: f, width: w)
+                let azimuth = azimuths?[offset].doubleValue ?? 0
+                let altitude = altitudes?[offset].doubleValue ?? .pi / 2
+                let speed = velocities?[offset].doubleValue
+                return ServerInkPoint(x: x, y: y, t: t, force: f, width: w,
+                                      azimuth: azimuth.isFinite ? min(max(azimuth, 0), 2 * .pi) : 0,
+                                      altitude: altitude.isFinite ? min(max(altitude, 0), .pi / 2) : .pi / 2,
+                                      velocity: speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil })
             }
             guard points.count >= 2 else { continue }
             strokes.append(ServerInkStroke(id: (item["id"] as? NSNumber)?.intValue ?? index,
@@ -71,7 +89,8 @@ enum ServerInkDecoder {
                               unit: json["unit"] as? String ?? "",
                               delayMs: (json["delay_ms"] as? NSNumber)?.intValue ?? 0,
                               replay: json["replay"] as? Bool ?? false,
-                              strokes: strokes)
+                              strokes: strokes,
+                              targetPageID: json["target_page_id"] as? String)
     }
 
     /// The server works in the page as displayed (`NotebookPage.size`, the rendered image is rotated), but a
@@ -98,6 +117,7 @@ enum ServerInkDecoder {
             let rx = target.width / frame.pageSize.width, ry = target.height / frame.pageSize.height
             if abs(rx - 1) > 0.01 || abs(ry - 1) > 0.01 { sx = rx; sy = ry }
         }
+        let rotation = atan2(pageTransform.b, pageTransform.a)
         return frame.strokes.compactMap { stroke -> PKStroke? in
             guard stroke.points.count >= 2 else { return nil }
             let isMarker = stroke.ink == "marker"
@@ -108,9 +128,11 @@ enum ServerInkDecoder {
             let controls = stroke.points.map { p -> PKStrokePoint in
                 lastTime = max(lastTime, p.t)             // PencilKit needs non-decreasing time offsets
                 let width = max(InkBuilder.minimumWidth(ink.inkType), CGFloat(p.width) * (sx + sy) / 2)
+                let angle = CGFloat(p.azimuth) + rotation
+                let azimuth = angle < 0 ? angle + 2 * .pi : angle.truncatingRemainder(dividingBy: 2 * .pi)
                 return PKStrokePoint(location: CGPoint(x: CGFloat(p.x) * sx, y: CGFloat(p.y) * sy).applying(pageTransform), timeOffset: lastTime,
                                      size: CGSize(width: width, height: width), opacity: 1,
-                                     force: CGFloat(min(max(p.force, 0), 1)), azimuth: 0, altitude: .pi / 2)
+                                     force: CGFloat(min(max(p.force, 0), 1)), azimuth: azimuth, altitude: CGFloat(p.altitude))
             }
             return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: creationDate),
                             randomSeed: UInt32(truncatingIfNeeded: stroke.id))

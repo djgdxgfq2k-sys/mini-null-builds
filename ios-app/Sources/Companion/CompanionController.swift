@@ -19,7 +19,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 }
 
 /// Ties the live audio stream, the answer HUD and the server ink stream together for one editor window.
-/// - `/ws/audio`: microphone frames out; `transcript`, `question`, `answer` frames in -> HUD.
+/// - `/ws/audio`: microphone frames out; transcript, question and progressive HUD frames in.
 /// - `/ws/ink`: `solve_page` / `write_text` out; `explanation` and paced `ink_strokes` in -> HUD + canvas.
 @MainActor final class CompanionController: ObservableObject {
     struct SolveOffer: Equatable { var image: UIImage; var pageIndex: Int }
@@ -28,6 +28,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     @Published private(set) var question = ""
     @Published private(set) var answer = ""
     @Published private(set) var explanation = ""
+    @Published private(set) var answerHUDState = AnswerHUDState()
     @Published private(set) var statusMessage = ""
     @Published private(set) var inkJobRunning = false
     @Published var solveOffer: SolveOffer?
@@ -51,6 +52,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private weak var commands: CanvasCommands?
     private var pageSource: (() -> (pages: [NotebookPage], directory: URL)?)?
     private var currentPageIndex = 0
+    private var pageContextTask: Task<Void, Never>?
     private var pendingInk: [ServerInkFrame] = []
     private var activeJob: String?
     private var lastAnswerPageIndex = 0
@@ -65,7 +67,14 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                       offline.objectWillChange, quick.objectWillChange]
             .map { $0.sink { [weak self] _ in self?.objectWillChange.send() } }
         audioSocket.onFrame = { [weak self] in self?.handleAudio($0) }
-        audioSocket.onConnected = { [weak self] hello in self?.streamer.socketConnected(hello) }
+        audioSocket.onConnected = { [weak self] hello in
+            guard let self else { return }
+            if hello["reset"] as? Bool == true || hello["gap"] as? Bool == true {
+                self.answerHUDState = AnswerHUDState()
+            }
+            self.sendPageContext()
+            self.streamer.socketConnected(hello)
+        }
         inkSocket.onFrame = { [weak self] in self?.handleInk($0) }
         inkSocket.onConnected = { [weak self] hello in self?.inkReconnected(hello) }
         offline.attach(audioSocket: audioSocket, inkSocket: inkSocket, streamer: streamer)
@@ -83,17 +92,28 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     func attach(commands: CanvasCommands, pageIndex: Int, pageSource: @escaping () -> (pages: [NotebookPage], directory: URL)?) {
         self.commands = commands; self.currentPageIndex = pageIndex; self.pageSource = pageSource
         restoreParkedInk()
+        sendPageContext()
     }
 
     /// Editor went away: stop the microphone and close both sockets.
     func detach() {
+        appendAnswerPage = nil
+        pageContextTask?.cancel()
         streamer.stop(); audioSocket.disconnect(); inkSocket.disconnect()
         pendingInk.removeAll()
     }
 
     /// Applies ink that arrived while another page was showing.
     func pageChanged(to index: Int) {
+        let changed = index != currentPageIndex
         currentPageIndex = index
+        if changed { sendPageContext() }
+        if !pendingInk.isEmpty, let pages = pageSource?()?.pages {
+            let indices = Dictionary(pages.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+            for i in pendingInk.indices {
+                if let id = pendingInk[i].targetPageID { pendingInk[i].pageIndex = indices[id] ?? -1 }
+            }
+        }
         let (ready, remaining) = InkParkingPolicy.release(pendingInk, page: { $0.pageIndex }, currentPage: index, zen: quick.zen)
         pendingInk = remaining
         ready.forEach(applyInk)
@@ -119,11 +139,43 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 
     // MARK: Live audio
 
+    /// Send the page identity immediately, then enrich it with a short on-device OCR excerpt.
+    /// Rendering and recognition use the existing thumbnail queue and a detached task.
+    func sendPageContext() {
+        pageContextTask?.cancel()
+        guard audioSocket.state == .connected, let source = pageSource?(),
+              source.pages.indices.contains(currentPageIndex) else { return }
+        let page = source.pages[currentPageIndex]
+        var fields = StudyContextDefaults.messageFields()
+        fields["type"] = "set_context"
+        if fields["notebook"] == nil { fields["notebook"] = source.directory.lastPathComponent }
+        fields["page_id"] = page.id
+        fields["worksheet"] = page.pdf != nil
+        let title = page.outlineTitle ?? ""
+        let enabled = StudyContextDefaults.notebookMemory()
+        fields["page_summary"] = enabled ? String(title.prefix(3000)) : ""
+        audioSocket.sendJSON(fields)
+        guard enabled else { return }
+        pageContextTask = Task { [weak self] in
+            guard let image = await NotebookThumbnail.image(page: page, directory: source.directory, width: 900),
+                  let cg = image.cgImage, !Task.isCancelled else { return }
+            let excerpt = await Task.detached(priority: .utility) {
+                PageAssistant.recognizeText(cg).joined(separator: "\n")
+            }.value
+            guard let self, !Task.isCancelled, !excerpt.isEmpty,
+                  self.audioSocket.state == .connected, StudyContextDefaults.notebookMemory() else { return }
+            let summary = [title, excerpt].filter { !$0.isEmpty }.joined(separator: "\n")
+            self.audioSocket.sendJSON(["type": "set_context", "page_id": page.id,
+                                       "worksheet": page.pdf != nil, "page_summary": String(summary.prefix(3000))])
+        }
+    }
+
     func setListening(_ on: Bool) {
         if on {
             audioSocket.connect()
             Task { await streamer.start(); if case .failed(let message) = streamer.state { statusMessage = message } }
         } else {
+            pageContextTask?.cancel()
             streamer.stop()
             audioSocket.disconnect()
         }
@@ -145,17 +197,28 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             let t = text("text")
             transcript = String(t.suffix(220))
         case "question":
+            answerHUDState.apply(frame)
             question = text("text"); answer = ""; explanation = ""
             statusMessage = "Frage erkannt …"
+        case "hud_flash", "hud_verified":
+            guard answerHUDState.apply(frame) else { return }
+            answer = answerHUDState.headline
+            statusMessage = ""
         case "answer":
+            answerHUDState = AnswerHUDState()
             answer = text("text"); explanation = text("explanation"); statusMessage = ""
         case "error":
+            if frame["question_id"] != nil, !answerHUDState.apply(frame) { return }
             statusMessage = text("message")
         default: break
         }
     }
 
     // MARK: Solve and write
+
+    var appendAnswerPage: ((String) -> String?)?
+    var canAppendAnswerPage: Bool { appendAnswerPage != nil }
+    private var answerPages = NotebookAnswerPages()
 
     /// Renders the current page (background + ink) and asks the server to solve it onto the page.
     func solveCurrentPage(prompt: String = "") {
@@ -202,6 +265,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         guard let b64 = encoded else { statusMessage = "Bild konnte nicht kodiert werden."; return }
         let id = UUID().uuidString
         var message: [String: Any] = ["type": "solve_page", "request_id": id, "page_index": pageIndex,
+                                      "notebook_pages": canAppendAnswerPage,
                                       "page_size": [Double(pageSize.width), Double(pageSize.height)], "image_b64": b64]
         if !prompt.isEmpty { message["prompt"] = prompt }
         message.merge(StudyContextDefaults.messageFields()) { current, _ in current }
@@ -259,30 +323,42 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         if statusMessage.hasPrefix("Warteschlange"), offline.queuedJobs == 0 { statusMessage = "" }
         switch frame["type"] as? String {
         case "duplicate": return
+        case "notebook_page":
+            guard let append = appendAnswerPage, answerPages.register(frame, append: append) else {
+                statusMessage = "Lösungsseite konnte nicht angelegt werden."
+                return
+            }
         case "status": statusMessage = text("message")
         case "diagram": statusMessage = "Zeichne Diagramm …"
         case "explanation":
+            answerHUDState = AnswerHUDState()
             let spoken = text("answer")
             if !spoken.isEmpty { answer = spoken }
             explanation = text("why")
             question = ""
             if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
         case "ink_strokes":
-            if let parsed = ServerInkDecoder.parse(frame) {
+            guard let local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? []) else {
+                statusMessage = "Die Lösungsseite fehlt. Bitte erneut lösen."
+                return
+            }
+            if let parsed = ServerInkDecoder.parse(local) {
                 if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
                     diagFirstInkMillis = Int(Date().timeIntervalSince(job.started) * 1000)
                 }
                 lastAnswerPageIndex = parsed.pageIndex
                 if InkParkingPolicy.shouldPark(framePage: parsed.pageIndex, currentPage: currentPageIndex, zen: quick.zen),
                    let notebook = notebookKey {
-                    offline.parkedInk.park(frame, notebook: notebook)   // survives a crash or background kill
+                    offline.parkedInk.park(local, notebook: notebook)   // survives a crash or background kill
                 }
                 applyInk(parsed)
             }
         case "done", "cancelled":
+            answerPages.finish(text("request_id"))
             inkJobRunning = false; activeJob = nil
             if statusMessage.hasPrefix("Seite") || statusMessage.hasSuffix("…") { statusMessage = "" }
         case "error":
+            answerPages.finish(text("request_id"))
             inkJobRunning = false; activeJob = nil; statusMessage = text("message")
         default: break
         }

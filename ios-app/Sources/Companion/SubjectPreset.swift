@@ -96,7 +96,7 @@ extension CompanionController {
     func applyStudyContext() {
         var message = StudyContextDefaults.messageFields()
         message["type"] = "set_context"
-        audioSocket.sendJSON(message)
+        sendPageContext()
         inkSocket.sendJSON(message)
     }
 }

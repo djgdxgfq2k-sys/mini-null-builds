@@ -116,6 +116,16 @@ import PDFKit
             }
             .onAppear {
                 let store = self.store, bookID = self.bookID
+                if !isInfiniteWhiteboard {
+                    companion.appendAnswerPage = { [weak store] paper in
+                        guard let store, var book = store.item(bookID), !book.isInfiniteWhiteboard else { return nil }
+                        let page = NotebookPage(paper: paper)
+                        book.pages.append(page)
+                        book.modified = Date()
+                        store.update(book, deferred: true)
+                        return store.item(bookID)?.pages.last?.id == page.id ? page.id : nil
+                    }
+                }
                 companion.attach(commands: commands, pageIndex: pageIndex) { [weak store] in
                     guard let store, let pages = store.item(bookID)?.pages else { return nil }
                     return (pages, store.directory(bookID))
@@ -252,6 +262,11 @@ import PDFKit
                 }
                 .animation(EditorMotion.editMode, value: settings.readOnly)
                 .animation(EditorMotion.subbar, value: showPageNumber)
+                .overlay(alignment: AnswerHUD.alignment) {
+                    if hudVisible && !companion.quick.zen {
+                        AnswerHUD(controller: companion, onClose: { hudVisible = false })
+                    }
+                }
                 if assistantDrawerOpen, let page {
                     NoteAgentSection(
                         commands: commands,
@@ -293,7 +308,6 @@ import PDFKit
         .animation(.spring(response: 0.38, dampingFraction: 0.9), value: zoom.visible)
         .overlay(alignment: .bottom) { if studyTimer.visible { StudyTimerPill(timer: studyTimer).padding(.bottom, zoom.visible ? 316 : 28) } }
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: studyTimer.visible)
-        .overlay { if hudVisible && !companion.quick.zen { AnswerHUD(controller: companion, onClose: { hudVisible = false }) } }
         .overlay { QuickControlsLayer(controller: companion, quick: companion.quick, hudVisible: $hudVisible) }
         .fullScreenCover(isPresented: $presenting) { if let item { PresentationView(pages: item.pages, directory: store.directory(bookID), index: pageIndex, close: { presenting = false }) } }
         .fullScreenCover(isPresented: $studying) { if let item { FlashcardStudyView(item: item, directory: store.directory(bookID)) } }
