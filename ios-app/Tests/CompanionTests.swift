@@ -178,7 +178,7 @@ final class CompanionTests: XCTestCase {
                        "ws://100.95.154.45:8000/ws/ink?session_id=ipad-abc12345&resume_from=5")
         let secure = CompanionConfig(host: "nullmini-server.tail1234.ts.net", port: 443, token: "t", tls: true)
         XCTAssertEqual(secure.url(path: "/ws/audio", sessionID: "ipad-abc12345", resumeFrom: -3)?.absoluteString,
-                       "wss://nullmini-server.tail1234.ts.net:443/ws/audio?session_id=ipad-abc12345&resume_from=0")
+                       "wss://nullmini-server.tail1234.ts.net:443/ws/audio?session_id=ipad-abc12345&resume_from=0&hud=2")
         XCTAssertNil(CompanionConfig(host: "  ", port: 8000, token: "", tls: false).url(path: "/ws/ink", sessionID: "x", resumeFrom: 0))
     }
 

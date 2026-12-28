@@ -40,6 +40,9 @@ final class ServerInkDynamicsTests: XCTestCase {
         let transform = ServerInkDecoder.displayToNative(quarterTurns: 1, nativeSize: CGSize(width: 595, height: 842))
         let strokes = ServerInkDecoder.strokes(from: frame, pageTransform: transform)
         let point = try XCTUnwrap(strokes.first?.path.first)
-        XCTAssertEqual(point.azimuth, 0.7 + 1.5 * .pi, accuracy: 0.01)
+        // PencilKit can return the equivalent signed angle after quantization.
+        let expected = 0.7 - CGFloat.pi / 2
+        let delta = point.azimuth - expected
+        XCTAssertEqual(atan2(sin(delta), cos(delta)), 0, accuracy: 0.01)
     }
 }
