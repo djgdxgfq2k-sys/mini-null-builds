@@ -195,7 +195,13 @@ final class SmartScanAudioSyncTests: XCTestCase {
                 return true
             }
             guard ok else { return .infinity }
-            let columns = (2..<(w - 2)).map { x in (0..<8).map { Double(pixels[$0 * w + x]) }.reduce(0, +) / 8 }
+            let columns = (2..<(w - 2)).map { x -> Double in
+                var sum = 0.0
+                for y in 0..<8 {
+                    sum += Double(pixels[y * w + x])
+                }
+                return sum / 8
+            }
             return (columns.max() ?? 0) - (columns.min() ?? 0)
         }
         XCTAssertLessThan(spread(cleaned), spread(photo))

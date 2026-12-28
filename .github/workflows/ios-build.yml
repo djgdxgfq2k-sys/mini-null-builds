@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       APP_PATH: ios-app/build/Build/Products/Release-iphoneos/NullMini.app
       SERVER_HOST: ${{ inputs.server_host || '192.168.1.100' }}
