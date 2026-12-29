@@ -133,7 +133,7 @@ enum PortableStrokes {
 
     static func baseURL(settings: AgentSettings = AgentSettings.load()) throws -> URL {
         var components = URLComponents()
-        components.scheme = "http"
+        components.scheme = settings.tls ? "https" : "http"
         components.host = settings.host.trimmingCharacters(in: .whitespacesAndNewlines)
         components.port = settings.port
         guard let host = components.host, !host.isEmpty, let url = components.url else {
@@ -155,6 +155,7 @@ enum PortableStrokes {
         request.httpMethod = method
         if !settings.token.isEmpty {
             request.setValue("Bearer \(settings.token)", forHTTPHeaderField: "Authorization")
+            request.url = url.appending(queryItems: [URLQueryItem(name: "token", value: settings.token)])
         }
         return request
     }
@@ -162,6 +163,7 @@ enum PortableStrokes {
     func sync(store: LibraryStore) async {
         guard !isSyncing else { return }
         state = .syncing("Verbinde mit Server …")
+        _ = await ServerRouter.shared.resolve()
         let settings = AgentSettings.load()
         let session = makeSession()
         defer { session.invalidateAndCancel() }
@@ -342,8 +344,8 @@ enum PortableStrokes {
     @ObservedObject var sync: LibrarySyncService
     @ObservedObject var store: LibraryStore
     var onSynced: () -> Void = {}
-    @State private var host = AgentSettings.load().host
-    @State private var port = String(AgentSettings.load().port)
+    @State private var host = AgentSettings.primary().host
+    @State private var port = String(AgentSettings.primary().port)
     @State private var token = AgentSettings.load().token
     @State private var validationError: String?
 
@@ -356,7 +358,7 @@ enum PortableStrokes {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Server (dell-server / Tailscale)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+                Text("Server").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
                 HStack(spacing: 8) {
                     TextField("Host oder IP", text: $host)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -436,15 +438,13 @@ enum PortableStrokes {
     }
 
     private func saveAndSync() {
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains(" "),
-              let portNum = Int(port), (1...65535).contains(portNum) else {
+        guard let typed = Int(port), let endpoint = ServerEndpoint.parse(host, defaultPort: typed) else {
             validationError = "Bitte gültigen Server-Host und Port (1–65535) eingeben."
             return
         }
         validationError = nil
-        UserDefaults.standard.set(cleanHost, forKey: AgentSettings.hostKey)
-        UserDefaults.standard.set(portNum, forKey: AgentSettings.portKey)
+        AgentSettings.save(primary: endpoint)
+        host = endpoint.host; port = String(endpoint.port)
         try? SecureStore.set(token.trimmingCharacters(in: .whitespacesAndNewlines), key: AgentSettings.tokenKey)
         Task {
             await sync.sync(store: store)

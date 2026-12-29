@@ -17,6 +17,7 @@ import UIKit
                     if ProcessInfo.processInfo.arguments.contains("--notebook"), let item = store.items.first(where: { !$0.folder }) { store.open(item.id) }
                     ScreenshotRun.startIfRequested()
                     HangMonitor.shared.start()
+                    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil { ServerRouter.shared.startMonitoring() }
                     // One guarded, recoverable sweep per launch (see OrphanSweep); extra scenes are no-ops.
                     OrphanSweep.runOnce(store: store)
                 }

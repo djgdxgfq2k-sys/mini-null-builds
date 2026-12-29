@@ -257,7 +257,7 @@ import PhotosUI
                         if listLayout {
                             LazyVStack(spacing: 0) { ForEach(visible) { item in itemRow(item); Divider().overlay(Theme.border) } }.padding(.horizontal, 20).padding(.top, 20)
                         } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 18, alignment: .top)], alignment: .leading, spacing: 58) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 18, alignment: .top)], alignment: .leading, spacing: 80) {
                                 ForEach(visible) { item in itemCard(item) }
                             }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 40)
                         }
@@ -530,7 +530,7 @@ import PhotosUI
                         if item.folder { FolderArtwork(color: item.color, symbol: item.symbol).frame(width: 146, height: 126).frame(height: 152, alignment: .bottom) }
                         else if let page = item.pages.first {
                             if item.kind == .whiteboard { WhiteboardArtwork(page: page, directory: store.directory(item.id), revision: thumbnailRevision).frame(width: 162, height: 122).frame(height: 152, alignment: .bottom) }
-                            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision).frame(width: 134, height: 152) }
+                            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision).compositingGroup().shadow(color: .black.opacity(0.32), radius: 5, y: 3).frame(width: 134, height: 152) }
                         }
                     }.frame(width: 146, height: 152, alignment: .bottom)
                 }
@@ -552,7 +552,7 @@ import PhotosUI
                 .padding(selecting ? .top : .bottom, selecting ? (item.folder ? 39 : 5) : 8)
                 .accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
-            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 9)
+            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 14)
             if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
                 Text(snippet).font(.system(size: 10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
             }

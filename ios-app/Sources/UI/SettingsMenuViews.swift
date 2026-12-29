@@ -1265,7 +1265,7 @@ struct GoodnotesActionRow: View {
                 GoodnotesCardDivider()
                 GoodnotesValueRow(title: "Eigene Vorlagen", value: "\(CustomTemplateStore.shared.templates.count)")
                 GoodnotesCardDivider()
-                GoodnotesValueRow(title: "Server-Host", value: AgentSettings.load().host)
+                GoodnotesValueRow(title: "Server", value: AgentSettings.load().host)
             }
 
             GoodnotesModalSection(header: "Wartung") {

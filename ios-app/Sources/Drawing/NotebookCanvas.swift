@@ -147,6 +147,9 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var pageFrames: [String: CGRect] = [:]
     private var orderedFrames: [CGRect] = []
     private var retainedRange: ClosedRange<Int>?
+    /// Neighbour pages still to be built while the user scrolls, one per frame.
+    private var deferredPages: [String] = []
+    private var prefetch: Task<Void, Never>?
     private var currentSettings = ToolSettings()
     private var pages: [NotebookPage] = []
     private var isInfiniteWhiteboard = false
@@ -334,7 +337,10 @@ private final class InfiniteWhiteboardPatternView: UIView {
         for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
         let layoutChanged = flowChanged || self.pages.count != activePages.count || zip(self.pages, activePages).contains { before, after in before.id != after.id || before.size != after.size }
         let boardChanged = modeChanged || self.pages.first?.id != activePages.first?.id
-        if self.pages.map(\.id) != activePages.map(\.id) { retainedRange = nil }
+        if self.pages.map(\.id) != activePages.map(\.id) {
+            retainedRange = nil
+            PaperView.prewarm(activePages, directory: directory)
+        }
         self.pages = activePages
         if isInfiniteWhiteboard, let board = activePages.first {
             if boardChanged || whiteboardLogicalSize.width <= 0 || whiteboardLogicalSize.height <= 0 {
@@ -465,7 +471,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
         }
         if upper - lower + 1 > 16 { lower = max(lower, index - 8); upper = min(upper, lower + 15) }
         let range = lower...upper
-        guard retainedRange != range else { return }
+        guard retainedRange != range || !deferredPages.isEmpty else { return }
         retainedRange = range
         let wanted = Set(pages[lower...upper].map(\.id))
         for id in Array(entries.keys) where !wanted.contains(id) {
@@ -476,24 +482,48 @@ private final class InfiniteWhiteboardPatternView: UIView {
             entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview(); entries.removeValue(forKey: id)
             whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
         }
-        for page in pages[lower...upper] where entries[page.id] == nil {
-            let buildPage = effectivePage(page)
-            let (viewport, coordinator) = HangMonitor.measure("build page") { () -> (PageViewport, CanvasSurface.Coordinator) in
-                let viewport = PageViewport(page: buildPage, directory: directory)
-                let coordinator = CanvasSurface.Coordinator(page: buildPage, directory: directory, commands: commands)
-                coordinator.attach(viewport)
-                return (viewport, coordinator)
-            }
-            coordinator.onActivate = { [weak self] in self?.select(page.id, notify: true) }
-            stack.addSubview(viewport.content)
-            viewport.content.frame = pageFrames[page.id] ?? CGRect(origin: .zero, size: buildPage.size)
-            let visible = stack.convert(scroll.bounds, from: scroll)
-            viewport.outerZoom = pageFrames[page.id]?.intersects(visible) == true ? scroll.zoomScale : 1
-            coordinator.configure(currentSettings)
-            let entry = Entry(page: page, viewport: viewport, coordinator: coordinator)
-            entries[page.id] = entry
-            configureWhiteboardSurface(for: entry)
+        // Building a page costs several milliseconds. While the finger or the momentum moves the notebook only the
+        // pages on screen are built at once, the neighbours follow one per frame.
+        var urgent = range
+        if fitted, scroll.isDragging || scroll.isDecelerating {
+            let onScreen = visibleIndices(in: stack.convert(scroll.bounds, from: scroll))
+            if let first = onScreen.first, let last = onScreen.last, range.contains(first), range.contains(last) { urgent = first...last }
         }
+        for position in urgent where entries[pages[position].id] == nil { buildEntry(pages[position]) }
+        deferredPages = range.filter { !urgent.contains($0) && entries[pages[$0].id] == nil }.map { pages[$0].id }
+        startPrefetch()
+    }
+
+    private func startPrefetch() {
+        guard !deferredPages.isEmpty, prefetch == nil else { return }
+        prefetch = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self else { return }
+                guard !self.deferredPages.isEmpty else { self.prefetch = nil; return }
+                let id = self.deferredPages.removeFirst()
+                if self.entries[id] == nil, let page = self.pages.first(where: { $0.id == id }) { self.buildEntry(page) }
+            }
+        }
+    }
+
+    private func buildEntry(_ page: NotebookPage) {
+        let buildPage = effectivePage(page)
+        let (viewport, coordinator) = HangMonitor.measure("build page") { () -> (PageViewport, CanvasSurface.Coordinator) in
+            let viewport = PageViewport(page: buildPage, directory: directory)
+            let coordinator = CanvasSurface.Coordinator(page: buildPage, directory: directory, commands: commands)
+            coordinator.attach(viewport)
+            return (viewport, coordinator)
+        }
+        coordinator.onActivate = { [weak self] in self?.select(page.id, notify: true) }
+        stack.addSubview(viewport.content)
+        viewport.content.frame = pageFrames[page.id] ?? CGRect(origin: .zero, size: buildPage.size)
+        let visible = stack.convert(scroll.bounds, from: scroll)
+        viewport.outerZoom = pageFrames[page.id]?.intersects(visible) == true ? scroll.zoomScale : 1
+        coordinator.configure(currentSettings)
+        let entry = Entry(page: page, viewport: viewport, coordinator: coordinator)
+        entries[page.id] = entry
+        configureWhiteboardSurface(for: entry)
     }
 
     override func safeAreaInsetsDidChange() {

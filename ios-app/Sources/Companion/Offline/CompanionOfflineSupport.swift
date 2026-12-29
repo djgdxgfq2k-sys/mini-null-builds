@@ -33,7 +33,7 @@ import UIKit
         request.httpMethod = "POST"
         request.setValue(item.id, forHTTPHeaderField: "Idempotency-Key")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
+        config.authorize(&request)
         do {
             let (data, response) = try await session.upload(for: request, from: payload)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0

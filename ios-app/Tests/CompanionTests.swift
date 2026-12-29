@@ -175,10 +175,10 @@ final class CompanionTests: XCTestCase {
     func testConfigBuildsResumeURL() {
         let plain = CompanionConfig(host: "100.95.154.45", port: 8000, token: "t", tls: false)
         XCTAssertEqual(plain.url(path: "/ws/ink", sessionID: "ipad-abc12345", resumeFrom: 5)?.absoluteString,
-                       "ws://100.95.154.45:8000/ws/ink?session_id=ipad-abc12345&resume_from=5")
+                       "ws://100.95.154.45:8000/ws/ink?session_id=ipad-abc12345&resume_from=5&token=t")
         let secure = CompanionConfig(host: "nullmini-server.tail1234.ts.net", port: 443, token: "t", tls: true)
         XCTAssertEqual(secure.url(path: "/ws/audio", sessionID: "ipad-abc12345", resumeFrom: -3)?.absoluteString,
-                       "wss://nullmini-server.tail1234.ts.net:443/ws/audio?session_id=ipad-abc12345&resume_from=0&hud=2")
+                       "wss://nullmini-server.tail1234.ts.net:443/ws/audio?session_id=ipad-abc12345&resume_from=0&hud=2&token=t")
         XCTAssertNil(CompanionConfig(host: "  ", port: 8000, token: "", tls: false).url(path: "/ws/ink", sessionID: "x", resumeFrom: 0))
     }
 

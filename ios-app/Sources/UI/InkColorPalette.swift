@@ -69,69 +69,66 @@ struct InkColorSwatch: View {
     }
 }
 
-/// 7 circular 24pt color swatches for the Pen / Highlighter / Tape floating glass sub-bar (gn-0008).
-struct InkQuickSwatchRow: View {
-    @Binding var settings: ToolSettings
-    var isTape: Bool = false
-    var maxSwatches: Int = 7
-    var onTapSelected: (() -> Void)? = nil
+/// Three colour slots per tool. Picking a new colour replaces the slot that was active, so the other two stay.
+enum InkColorSlots {
+    static let count = 3
+    static func key(_ tool: EditorTool, tape: Bool) -> String { "nullmini.colorSlots." + (tape ? "tape" : tool.rawValue) }
 
-    private var activeColor: String { isTape ? settings.tapeColor : settings.color }
-    private var swatches: [String] {
-        var base = isTape ? ToolPalettes.tape : ToolPalettes.row(for: settings.tool, current: settings.color)
-        if !isTape && (settings.tool == .pen || settings.tool == .pencil) {
-            // Avoid an invisible white dot on white paper unless white is explicitly selected; keep Black first.
-            let activeUpper = activeColor.uppercased()
-            base.removeAll { $0.uppercased() == "#FFFFFF" && activeUpper != "#FFFFFF" }
-            if let blackIdx = base.firstIndex(where: { $0.uppercased() == "#1D1B1B" || $0.uppercased() == "#000000" }) {
-                let black = base.remove(at: blackIdx)
-                base.insert(black, at: 0)
-            }
+    static func defaults(_ tool: EditorTool, tape: Bool) -> [String] {
+        if tape { return Array(ToolPalettes.tape.prefix(count)) }
+        switch tool {
+        case .pen: return ["#000001", Theme.inks[1], Theme.inks[0]]   // black, blue, red
+        default: return Array(ToolPalettes.colors(for: tool).prefix(count))
         }
-        return Array(base.prefix(maxSwatches))
     }
+    static func updated(_ slots: [String], from old: String?, to new: String) -> [String] {
+        guard !slots.contains(new) else { return slots }
+        var next = slots
+        let index = old.flatMap { slots.firstIndex(of: $0) } ?? max(0, slots.count - 1)
+        if next.indices.contains(index) { next[index] = new } else { next = [new] }
+        return next
+    }
+    static func load(_ key: String, fallback: [String], from defaults: UserDefaults = .standard) -> [String] {
+        guard let saved = defaults.stringArray(forKey: key), saved.count == count else { return fallback }
+        return saved
+    }
+}
+
+/// The colour part of the floating capsule. Give it `.id(InkColorSlots.key(…))` so each tool keeps its own slots.
+struct InkColorSlotRow: View {
+    @Binding var settings: ToolSettings
+    private let isTape: Bool
+    private let key: String
+    private let openPalette: () -> Void
+    @State private var slots: [String]
+
+    init(settings: Binding<ToolSettings>, isTape: Bool, openPalette: @escaping () -> Void) {
+        _settings = settings; self.isTape = isTape; self.openPalette = openPalette
+        let tool = settings.wrappedValue.tool
+        key = InkColorSlots.key(tool, tape: isTape)
+        let saved = InkColorSlots.load(key, fallback: InkColorSlots.defaults(tool, tape: isTape))
+        _slots = State(initialValue: InkColorSlots.updated(saved, from: nil, to: isTape ? settings.wrappedValue.tapeColor : settings.wrappedValue.color))
+    }
+
+    private var active: String { isTape ? settings.tapeColor : settings.color }
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(swatches, id: \.self) { color in
-                let isSelected = activeColor == color
+            ForEach(slots, id: \.self) { color in
+                let selected = active == color
                 Button {
-                    if isSelected {
-                        onTapSelected?()
-                    } else if isTape {
-                        settings.tapeColor = color
-                    } else {
-                        settings.color = color
-                    }
+                    if selected { openPalette() } else if isTape { settings.tapeColor = color } else { settings.color = color }
                 } label: {
-                    InkColorSwatch(color: color, selected: isSelected, diameter: 24)
-                        .frame(width: 34, height: 36)
+                    InkColorSwatch(color: color, selected: selected, diameter: 22).frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Farbe \(color)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if !isTape {
-                Button {
-                    onTapSelected?()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(
-                                AngularGradient(
-                                    colors: [.red, .orange, .yellow, .green, .blue, .purple, .red],
-                                    center: .center
-                                ),
-                                lineWidth: 2.5
-                            )
-                            .frame(width: 24, height: 24)
-                        Image(systemName: "plus")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 34, height: 36)
-                }
-                .accessibilityLabel("Farbpalette")
-            }
+        }
+        .onChange(of: active) { old, new in
+            slots = InkColorSlots.updated(slots, from: old, to: new)
+            UserDefaults.standard.set(slots, forKey: key)
         }
     }
 }

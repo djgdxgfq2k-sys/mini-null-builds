@@ -80,11 +80,13 @@ enum GoodnotesInkExport {
 extension CompanionHTTP {
     /// Like `request`, but returns the raw body (file downloads such as the .goodnotes export).
     static func download(_ path: String, method: String = "POST", json: Any? = nil, timeout: TimeInterval = 60,
-                         config: CompanionConfig = .load()) async throws -> Data {
-        guard let url = config.httpURL(path: path) else { throw Failure.noAddress }
+                         config: CompanionConfig? = nil) async throws -> Data {
+        let route: CompanionConfig
+        if let config { route = config } else { route = try await routed() }
+        guard let url = route.httpURL(path: path) else { throw Failure.noAddress }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
-        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
+        route.authorize(&request)
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)

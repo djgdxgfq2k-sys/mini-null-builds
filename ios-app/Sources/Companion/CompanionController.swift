@@ -24,11 +24,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 @MainActor final class CompanionController: ObservableObject {
     struct SolveOffer: Equatable { var image: UIImage; var pageIndex: Int }
 
-    @Published private(set) var transcript = ""
-    @Published private(set) var question = ""
+    /// Live transcript: changes several times per second and nothing on the page shows it, so it is not published.
+    private(set) var transcript = ""
     @Published private(set) var answer = ""
     @Published private(set) var explanation = ""
-    @Published private(set) var answerHUDState = AnswerHUDState()
     @Published private(set) var statusMessage = ""
     @Published private(set) var inkJobRunning = false
     @Published var solveOffer: SolveOffer?
@@ -38,8 +37,16 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     @Published private(set) var obsidianAuto = false
     @Published private(set) var obsidianReady = false
     @Published private(set) var busyMessage = ""
-    /// Lecture / batch / scan panel the HUD asked the editor to open (shown by `CompanionExtrasLayer`).
+    /// Lecture / batch / scan panel to open (shown by `CompanionExtras`).
     @Published var requestedPanel: CompanionExtrasPanel?
+    /// Sheet or alert opened from the lecture menu (shown by `CompanionPresenter`).
+    @Published var destination: CompanionDestination?
+    @Published var askingForDiagram = false
+    @Published var showingExplanation = false
+
+    /// Summary card and status dot. Each is observed by one small view only.
+    let hud = LectureHUDModel()
+    let indicator = LectureIndicatorModel()
 
     let audioSocket = CompanionSocket(path: "/ws/audio")
     let inkSocket = CompanionSocket(path: "/ws/ink")
@@ -56,21 +63,20 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private var pendingInk: [ServerInkFrame] = []
     private var activeJob: String?
     private var lastAnswerPageIndex = 0
-    private var forwarding: [AnyCancellable] = []
+    private var indicatorUpdates: AnyCancellable?
     private var diagJob: (id: String, started: Date)?
     private var diagFirstInkMillis: Int?
 
     init() {
         streamer = LiveAudioStreamer(socket: audioSocket)
-        // The views observe this controller only; pass the children's changes through.
-        forwarding = [audioSocket.objectWillChange, inkSocket.objectWillChange, streamer.objectWillChange,
-                      offline.objectWillChange, quick.objectWillChange]
-            .map { $0.sink { [weak self] _ in self?.objectWillChange.send() } }
+        // Socket and microphone changes reach the status dot only, never this object's observers.
+        indicatorUpdates = Publishers.CombineLatest3(audioSocket.$state, inkSocket.$state, streamer.$state)
+            .sink { [weak self] audio, ink, microphone in self?.indicator.update(audio: audio, ink: ink, microphone: microphone) }
         audioSocket.onFrame = { [weak self] in self?.handleAudio($0) }
         audioSocket.onConnected = { [weak self] hello in
             guard let self else { return }
             if hello["reset"] as? Bool == true || hello["gap"] as? Bool == true {
-                self.answerHUDState = AnswerHUDState()
+                self.hud.connectionReset()
             }
             self.sendPageContext()
             self.streamer.socketConnected(hello)
@@ -121,7 +127,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         if pendingInk.isEmpty, statusMessage.hasPrefix("Antwort wartet") { statusMessage = "" }
     }
 
-    // MARK: Connection status for the HUD
+    // MARK: Connection status
 
     enum Link { case off, connecting, online, reconnecting, failed(String) }
     var link: Link {
@@ -135,7 +141,6 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         }
     }
     var listening: Bool { streamer.isStreaming }
-    var bufferedSeconds: Double { Double(streamer.bufferedFrames) / 10 }
 
     // MARK: Live audio
 
@@ -173,6 +178,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     func setListening(_ on: Bool) {
         if on {
             audioSocket.connect()
+            Task { await refreshObsidian() }
             Task { await streamer.start(); if case .failed(let message) = streamer.state { statusMessage = message } }
         } else {
             pageContextTask?.cancel()
@@ -186,7 +192,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         Task {
             audioSocket.connect()
             if await audioSocket.sendJSONWhenConnected(["type": "ask_now"]) { statusMessage = "Antwort wird erstellt …" }
-            else { statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+            else { statusMessage = "Server nicht erreichbar" }
         }
     }
 
@@ -197,18 +203,18 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             let t = text("text")
             transcript = String(t.suffix(220))
         case "question":
-            answerHUDState.apply(frame)
-            question = text("text"); answer = ""; explanation = ""
+            hud.apply(frame)
+            answer = ""; explanation = ""
             statusMessage = "Frage erkannt …"
         case "hud_flash", "hud_verified":
-            guard answerHUDState.apply(frame) else { return }
-            answer = answerHUDState.headline
+            guard hud.apply(frame) else { return }
+            answer = hud.state.headline
             statusMessage = ""
         case "answer":
-            answerHUDState = AnswerHUDState()
+            hud.clear()
             answer = text("text"); explanation = text("explanation"); statusMessage = ""
         case "error":
-            if frame["question_id"] != nil, !answerHUDState.apply(frame) { return }
+            if frame["question_id"] != nil, !hud.apply(frame) { return }
             statusMessage = text("message")
         default: break
         }
@@ -242,8 +248,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         case .auto:
             Task { await sendSolveForImported(first, pageIndex: pageIndex) }
         case .prompt:
-            solveOffer = SolveOffer(image: first, pageIndex: pageIndex)
-            UserDefaults.standard.set(true, forKey: CompanionDefaults.hudVisibleKey)   // show the HUD so the offer is visible
+            Task {
+                try? await Task.sleep(for: .milliseconds(700))   // the scanner is still closing
+                solveOffer = SolveOffer(image: first, pageIndex: pageIndex)
+            }
         }
     }
 
@@ -331,11 +339,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         case "status": statusMessage = text("message")
         case "diagram": statusMessage = "Zeichne Diagramm …"
         case "explanation":
-            answerHUDState = AnswerHUDState()
+            hud.clear()
             let spoken = text("answer")
             if !spoken.isEmpty { answer = spoken }
             explanation = text("why")
-            question = ""
             if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
         case "ink_strokes":
             guard let local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? []) else {
@@ -414,37 +421,20 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         var text: String
     }
 
-    /// Live one-liner for the HUD's status strip: both sockets, audio buffer and the AI route.
-    var statusStrip: String {
-        func name(_ s: CompanionSocket.State) -> String {
-            switch s {
-            case .idle: return "aus"
-            case .connecting: return "verbinde"
-            case .connected: return "verbunden"
-            case .waiting(let n): return "neu in \(n) s"
-            case .failed: return "Fehler"
-            }
-        }
-        var parts = ["Audio \(name(audioSocket.state))", "Tinte \(name(inkSocket.state))"]
-        if streamer.bufferedFrames > 0 { parts.append(String(format: "%.1f s gepuffert", bufferedSeconds)) }
-        if streamer.droppedFrames > 0 { parts.append("\(streamer.droppedFrames) verworfen") }
-        parts.append("KI \(aiRoute)")
-        return parts.joined(separator: " · ")
-    }
-
     /// "Test connection & send test stroke": health check, AI route, then a real `write_text` round trip that writes
     /// a small "Test ✓" in the top margin of the current page (one undo step removes it).
     func runDiagnostics() async {
         guard !diagnosticsRunning else { return }
         diagnosticsRunning = true
         defer { diagnosticsRunning = false; diagJob = nil }
+        let probe = await ServerRouter.shared.resolve(maxAge: 0)
         let config = CompanionConfig.load()
         diagnostics = [DiagnosticLine(ok: nil, text: "Server: \(config.host):\(config.port)\(config.tls ? " (TLS)" : "")")]
         do {
             let (_, ms) = try await CompanionHTTP.request("/health", config: config)
-            diagnostics.append(DiagnosticLine(ok: true, text: "Erreichbar über Tailscale · \(ms) ms"))
+            diagnostics.append(DiagnosticLine(ok: true, text: "Erreichbar über \(probe?.endpoint.route.title ?? "LAN") · \(ms) ms"))
         } catch {
-            diagnostics.append(DiagnosticLine(ok: false, text: "Nicht erreichbar: \(error.localizedDescription) Läuft Tailscale auf iPad und Server?"))
+            diagnostics.append(DiagnosticLine(ok: false, text: "Nicht erreichbar: \(ServerDiagnostics.message(for: error))"))
             return
         }
         do {
@@ -513,7 +503,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             message.merge(StudyContextDefaults.messageFields()) { current, _ in current }
             activeJob = id; inkJobRunning = true
             let sent = await inkSocket.sendJSONWhenConnected(message)
-            if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar. Läuft Tailscale?" }
+            if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar" }
         }
     }
 
@@ -608,8 +598,4 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         let resized = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         return resized.jpegData(compressionQuality: 0.8)?.base64EncodedString()
     }
-}
-
-enum CompanionDefaults {
-    static let hudVisibleKey = "nullmini.companion.hud"
 }

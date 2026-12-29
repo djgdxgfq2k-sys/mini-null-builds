@@ -968,6 +968,12 @@ final class PaperView: UIView {
         let generation = baseGeneration, page = page, size = page.nativeSize
         backgroundColor = UIColor(hex: page.paperColor ?? "#FFFFFF")
         guard size.width > 0, size.height > 0 else { return }
+        // Pages without imported highlights look the same every time they scroll back in: reuse the picture.
+        let key: NSString? = detail.locked { tileHighlights.strokes.isEmpty } ? Self.baseKey(page, directory: directory) : nil
+        if let key, let cached = Self.baseImages.object(forKey: key)?.cgImage {
+            layer.contents = cached; layer.contentsGravity = .resize
+            return
+        }
         Self.baseQueue.addOperation { [weak self] in
             guard let self else { return }
             let scale = min(1.5, 900 / max(size.width, size.height))
@@ -977,9 +983,23 @@ final class PaperView: UIView {
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.baseGeneration == generation else { return }
+                if let key { Self.baseImages.setObject(image, forKey: key, cost: Int(size.width * scale * size.height * scale) * 4) }
                 self.layer.contents = image.cgImage; self.layer.contentsGravity = .resize
             }
         }
+    }
+    /// Rendered backgrounds shared by every page view (about 40 A4 pages). iOS empties it under memory pressure.
+    private static let baseImages: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.totalCostLimit = 96 << 20; return c }()
+    static func baseKey(_ page: NotebookPage, directory: URL) -> NSString {
+        // Plain templates are the same in every notebook, imported PDFs belong to one.
+        let source = page.pdf.map { "\(directory.lastPathComponent)/\($0)#\(page.pdfPage)" } ?? page.paper
+        return "\(source)|\(page.paperColor ?? "#FFFFFF")|\(Int(page.nativeSize.width))x\(Int(page.nativeSize.height))" as NSString
+    }
+    /// Opens the background PDFs of a notebook off the main thread, so scrolling to one never waits for the file.
+    static func prewarm(_ pages: [NotebookPage], directory: URL) {
+        let names = Set(pages.compactMap(\.pdf))
+        guard !names.isEmpty else { return }
+        baseQueue.addOperation { for name in names.prefix(12) { _ = document(directory.appendingPathComponent(name)) } }
     }
     /// Imported notebooks share one background PDF across many pages; open each file only once.
     private static let documents = NSCache<NSURL, PDFDocument>()
@@ -1011,11 +1031,18 @@ final class PaperView: UIView {
     }
     nonisolated static func paint(_ c: CGContext, bounds: CGRect, paper: String) {
         guard paper != "blank" else { return }
+        // Tiles only show a part of the page; draw just the lines that fall into it.
+        let clip = c.boundingBoxOfClipPath.intersection(bounds)
+        guard !clip.isNull, !clip.isEmpty else { return }
+        func steps(_ start: CGFloat, _ end: CGFloat, _ gap: CGFloat, _ low: CGFloat, _ high: CGFloat) -> StrideTo<CGFloat> {
+            let skipped = max(0, ((low - 2 - start) / gap).rounded(.down))
+            return stride(from: start + skipped * gap, to: min(end, high + 2), by: gap)
+        }
         // Pattern geometry from the supplied GNDynamicTemplates bundle.
         c.setStrokeColor(UIColor(hex: "#D0D2D3").cgColor); c.setLineWidth(0.5)
         if paper == "dotted" {
             c.setFillColor(UIColor(hex: "#D0D2D3").cgColor)
-            for y in stride(from: CGFloat(15), to: bounds.height, by: 16) { for x in stride(from: CGFloat(10), to: bounds.width, by: 16) { c.fillEllipse(in: CGRect(x: x, y: y, width: 1, height: 1)) } }
+            for y in steps(15, bounds.height, 16, clip.minY, clip.maxY) { for x in steps(10, bounds.width, 16, clip.minX, clip.maxX) { c.fillEllipse(in: CGRect(x: x, y: y, width: 1, height: 1)) } }
             return
         }
         // Generated calculation pages use physical 5 mm squares. Keep the existing 16 pt template intact.
@@ -1023,8 +1050,8 @@ final class PaperView: UIView {
         let gap: CGFloat = paper == "grid5mm" ? 72 * 5 / 25.4 : (paper == "wide" ? 25 : 16)
         let top: CGFloat = grid ? 8 : 50
         let bottom = grid ? bounds.height : min(bounds.height, top + bounds.height * 0.8)
-        for y in stride(from: top, to: bottom, by: gap) { c.move(to: CGPoint(x:0,y:y)); c.addLine(to: CGPoint(x:bounds.width,y:y)) }
-        if grid { for x in stride(from: CGFloat(8), to: bounds.width, by: gap) { c.move(to: CGPoint(x:x,y:0)); c.addLine(to: CGPoint(x:x,y:bounds.height)) } }
+        for y in steps(top, bottom, gap, clip.minY, clip.maxY) { c.move(to: CGPoint(x:0,y:y)); c.addLine(to: CGPoint(x:bounds.width,y:y)) }
+        if grid { for x in steps(8, bounds.width, gap, clip.minX, clip.maxX) { c.move(to: CGPoint(x:x,y:0)); c.addLine(to: CGPoint(x:x,y:bounds.height)) } }
         c.strokePath()
     }
 }

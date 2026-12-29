@@ -71,12 +71,14 @@ struct MultipartBody {
     func finished() -> Data { data + Data("--\(boundary)--\r\n".utf8) }
 
     /// POSTs the body to a companion route with the bearer token. Returns body and HTTP response.
-    func post(_ path: String, timeout: TimeInterval = 60, config: CompanionConfig = .load()) async throws -> (Data, HTTPURLResponse) {
-        guard let url = config.httpURL(path: path) else { throw CompanionHTTP.Failure.noAddress }
+    func post(_ path: String, timeout: TimeInterval = 60, config: CompanionConfig? = nil) async throws -> (Data, HTTPURLResponse) {
+        let route: CompanionConfig
+        if let config { route = config } else { route = try await CompanionHTTP.routed() }
+        guard let url = route.httpURL(path: path) else { throw CompanionHTTP.Failure.noAddress }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
+        route.authorize(&request)
         let (body, response) = try await URLSession.shared.upload(for: request, from: finished())
         guard let http = response as? HTTPURLResponse else { throw CompanionHTTP.Failure.badResponse }
         guard (200..<300).contains(http.statusCode) else { throw CompanionHTTP.Failure.status(http.statusCode, String(decoding: body, as: UTF8.self)) }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Lecture / batch / scan panels the HUD's "Mehr" menu can open.
+/// Lecture / batch / scan panels the lecture menu can open.
 enum CompanionExtrasPanel: String, Identifiable {
     case lecture, batch, scan
     var id: String { rawValue }
@@ -13,40 +13,20 @@ enum CompanionExtrasPanel: String, Identifiable {
     }
 }
 
-/// Editor overlay for the smart-scan / lecture-timeline / batch features. The panels open from the HUD's
-/// "Mehr" menu as one sheet. A small status pill appears bottom-left only while something runs in the
-/// background (a batch, or "tap note = replay"), so the page stays clean the rest of the time.
-@MainActor struct CompanionExtrasLayer: ViewModifier {
+/// The smart-scan, lecture and batch sheets. A view of its own with nothing on screen, so progress updates
+/// never re-render the editor.
+@MainActor struct CompanionExtras: View {
     @ObservedObject var companion: CompanionController
     @Binding var pageIndex: Int
     let pageSource: () -> (pages: [NotebookPage], directory: URL)?
 
     @StateObject private var batch = BatchSolveController()
-    @ObservedObject private var timeline = LectureTimeline.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
-        content
-            .overlay(alignment: .bottomLeading) {
-                if let pill = statusPill {
-                    Button { companion.requestedPanel = pill.panel } label: {
-                        HStack(spacing: CompanionStyle.s) {
-                            if pill.spinning { ProgressView().controlSize(.small) } else { Image(systemName: pill.symbol) }
-                            Text(pill.text).font(CompanionStyle.label).lineLimit(1)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, CompanionStyle.l).frame(height: 40)
-                        .companionCard(radius: 20)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Öffnet \(pill.panel.title)")
-                    .padding(.leading, CompanionStyle.l).padding(.bottom, CompanionStyle.xl)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: statusPill?.text)
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false).accessibilityHidden(true)
             .onAppear {
-                timeline.attach(to: companion)
+                LectureTimeline.shared.attach(to: companion)
                 batch.attach(to: companion)
             }
             .sheet(item: $companion.requestedPanel) { which in
@@ -58,19 +38,10 @@ enum CompanionExtrasPanel: String, Identifiable {
             }
     }
 
-    private struct Pill { let text: String; let symbol: String; let spinning: Bool; let panel: CompanionExtrasPanel }
-
-    private var statusPill: Pill? {
-        if let job = batch.job, !job.finished { return Pill(text: job.headline, symbol: "square.stack.3d.up", spinning: true, panel: .batch) }
-        if timeline.isPlaying { return Pill(text: "Wiedergabe · " + InkAudioLookup.timeLabel(timeline.playheadMs), symbol: "waveform", spinning: false, panel: .lecture) }
-        if timeline.replayMode { return Pill(text: "Notiz antippen = abspielen", symbol: "hand.tap", spinning: false, panel: .lecture) }
-        return nil
-    }
-
     @ViewBuilder private func panelView(_ which: CompanionExtrasPanel) -> some View {
         switch which {
         case .lecture:
-            LectureTimelinePanel(timeline: timeline)
+            LectureTimelinePanel(timeline: .shared)
         case .batch:
             BatchPanel(batch: batch, pageIndex: $pageIndex, pageSource: pageSource, close: { companion.requestedPanel = nil })
         case .scan:

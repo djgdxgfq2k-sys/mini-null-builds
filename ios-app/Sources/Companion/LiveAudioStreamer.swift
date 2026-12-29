@@ -182,9 +182,10 @@ final class AudioTapProcessor: @unchecked Sendable {
     enum State: Equatable { case stopped, starting, streaming, interrupted, failed(String) }
 
     @Published private(set) var state: State = .stopped
-    @Published private(set) var levelDB: Float = -90
-    @Published private(set) var bufferedFrames = 0
-    @Published private(set) var droppedFrames = 0
+    // Updated for every audio block (10 to 40 times per second): deliberately not published.
+    private(set) var levelDB: Float = -90
+    private(set) var bufferedFrames = 0
+    private(set) var droppedFrames = 0
 
     static let sampleRate: Double = 16_000
     /// Every PCM block right after it got its `seq` (lecture recording, `LectureTimeline`). The date is the

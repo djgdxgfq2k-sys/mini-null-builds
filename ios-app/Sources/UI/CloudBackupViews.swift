@@ -111,8 +111,8 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     var onSynced: () -> Void = {}
     var onDismissSheet: (() -> Void)? = nil
 
-    @State private var host = AgentSettings.load().host
-    @State private var port = String(AgentSettings.load().port)
+    @State private var host = AgentSettings.primary().host
+    @State private var port = String(AgentSettings.primary().port)
     @State private var token = AgentSettings.load().token
     @State private var isSyncing = false
     @State private var statusMessage: String?
@@ -166,14 +166,13 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     }
 
     private func saveServerAndSync() {
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains(" "),
-              let portNum = Int(port), (1...65535).contains(portNum) else {
+        guard let typed = Int(port), let endpoint = ServerEndpoint.parse(host, defaultPort: typed) else {
             statusMessage = "Bitte gültigen Host und Port (1–65535) eingeben."
             return
         }
-        UserDefaults.standard.set(cleanHost, forKey: AgentSettings.hostKey)
-        UserDefaults.standard.set(portNum, forKey: AgentSettings.portKey)
+        statusMessage = nil
+        AgentSettings.save(primary: endpoint)
+        host = endpoint.host; port = String(endpoint.port)
         try? SecureStore.set(token.trimmingCharacters(in: .whitespacesAndNewlines), key: AgentSettings.tokenKey)
 
         guard let store, let sync else {

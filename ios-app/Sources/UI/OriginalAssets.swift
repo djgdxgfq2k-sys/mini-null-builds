@@ -28,10 +28,29 @@ struct OriginalIcon: View {
     var catalog: Bundle? = OriginalAssets.toolbar
     var size: CGFloat = 24
     var original = false
+    /// System symbols for builds without the local catalogs, so no button is ever blank.
+    private static let symbols = [
+        "navbar/home": "house", "navbar/sidebar": "square.grid.2x2", "navbar/search": "magnifyingglass", "navbar/bookmark": "bookmark",
+        "navbar/microphone": "mic", "navbar/addPage": "doc.badge.plus", "navbar/share": "square.and.arrow.up", "navbar/more-circle": "ellipsis.circle",
+        "navbar/pen": "pencil.slash", "nexus/agent": "sparkles",
+        "newToolbar/writing_tools/tools/fountain_pen": "pencil.tip", "newToolbar/writing_tools/tools/ball_pen": "pencil",
+        "newToolbar/writing_tools/tools/brush_pen": "paintbrush.pointed", "newToolbar/writing_tools/tools/highlighter": "highlighter",
+        "newToolbar/writing_tools/tools/pencil": "pencil.line", "newToolbar/writing_tools/tools/tape": "bandage",
+        "newToolbar/eraser/eraser_stroke": "eraser", "newToolbar/shapes": "square.on.circle", "newToolbar/pen_shapes": "scribble.variable",
+        "newToolbar/lasso/lasso": "lasso", "newToolbar/lasso/lasso_rectangular": "rectangle.dashed", "newToolbar/element": "face.smiling",
+        "newToolbar/text": "character.textbox", "newToolbar/laser_pointer": "laser.burst", "newToolbar/selection": "hand.draw",
+        "newToolbar/image": "photo", "newToolbar/sticky_note": "note.text",
+        "newToolbar/accessories/zoom": "plus.magnifyingglass", "newToolbar/accessories/ruler": "ruler", "newToolbar/accessories/timer": "timer",
+        "toolbar/tool_undo": "arrow.uturn.backward", "toolbar/tool_redo": "arrow.uturn.forward", "general/search-lg": "magnifyingglass",
+        "tabbar/documents": "folder", "tabbar/documents-active": "folder.fill", "tabbar/favorite": "bookmark", "tabbar/favorite-active": "bookmark.fill",
+        "tabbar/shared-documents": "person.2", "tabbar/shared-documents-active": "person.2.fill", "tabbar/marketplace": "storefront", "tabbar/marketplace-active": "storefront.fill",
+    ]
     var body: some View {
         Group {
             if let image = OriginalAssets.image(name, in: catalog) {
                 Image(uiImage: image).renderingMode(original ? .original : .template).resizable().scaledToFit()
+            } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected", with: "")] {
+                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.light).padding(size * 0.16)
             }
         }.frame(width: size, height: size).accessibilityHidden(true)
     }

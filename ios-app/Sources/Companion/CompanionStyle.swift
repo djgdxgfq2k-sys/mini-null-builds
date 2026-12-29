@@ -15,7 +15,7 @@ enum CompanionStyle {
     static let cardRadius: CGFloat = GoodnotesModalTheme.cardCornerRadius
     static let controlRadius: CGFloat = 14
     static let controlHeight: CGFloat = 40
-    static let hudWidth: CGFloat = 340
+    static let hudWidth: CGFloat = 288
 
     // Color
     static let card = GoodnotesModalTheme.background
@@ -29,11 +29,17 @@ enum CompanionStyle {
     static let bad = Theme.destructive
     static let idle = GoodnotesModalTheme.chevron
 
+    // Frosted paper (lecture summary card on the page)
+    static let paper = Color(hex: "#FBF8F1")
+    static let paperInk = Color(hex: "#1D1B1B")
+    static let paperSecondary = Color(hex: "#6E6A62")
+
     // Type: system text styles, so Dynamic Type and Bold Text work like everywhere else on iPadOS
     static let caption = Font.footnote
     static let label = Font.subheadline.weight(.semibold)
     static let body = Font.body
-    static let answer = Font.title3.weight(.semibold)
+    static let hudHeadline = Font.headline.weight(.bold)
+    static let hudBody = Font.subheadline
     static let title = Font.headline
 }
 
@@ -80,6 +86,24 @@ struct CompanionCardBackground: ViewModifier {
             .clipShape(shape)
             .overlay { shape.strokeBorder(Color.white.opacity(contrast == .increased ? 0.4 : 0.14), lineWidth: 0.75) }
             .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
+    }
+}
+
+/// Light frosted paper: readable over ink and white pages, clearly not part of the page.
+struct CompanionPaperBackground: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: CompanionStyle.controlRadius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    if !reduceTransparency { shape.fill(.regularMaterial).environment(\.colorScheme, .light) }
+                    shape.fill(CompanionStyle.paper.opacity(reduceTransparency ? 1 : 0.82))
+                }
+            }
+            .overlay { shape.strokeBorder(Color.black.opacity(0.08), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(0.16), radius: 10, y: 3)
+            .contentShape(shape)
     }
 }
 

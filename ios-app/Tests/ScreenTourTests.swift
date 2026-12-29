@@ -16,7 +16,6 @@ import UIKit
 
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: root)
-        UserDefaults.standard.removeObject(forKey: CompanionDefaults.hudVisibleKey)
     }
 
     func testTourLibraryAndEditor() async throws {
@@ -24,10 +23,15 @@ import UIKit
         await capture("tour-01-library", LibraryView().environmentObject(store))
         let book = try XCTUnwrap(store.items.first(where: { !$0.folder }))
         store.open(book.id)
-        UserDefaults.standard.set(false, forKey: CompanionDefaults.hudVisibleKey)
         await capture("tour-02-editor", EditorView(bookID: book.id).environmentObject(store), wait: 900)
-        UserDefaults.standard.set(true, forKey: CompanionDefaults.hudVisibleKey)
-        await capture("tour-03-editor-companion-hud", EditorView(bookID: book.id).environmentObject(store), wait: 900)
+        let companion = CompanionController()
+        companion.hud.apply(["type": "question", "question_id": "q1"])
+        companion.hud.apply(["type": "hud_verified", "question_id": "q1", "headline": "Wasser strömt zur höheren Konzentration", "anchor": "Osmose",
+                             "bullets": ["Die Membran lässt nur Wasser durch.", "Das Salz bleibt auf seiner Seite.", "Die Zelle schrumpft im Salzwasser."],
+                             "grounding_source": "worksheet", "confidence": 0.93, "correction_override": false])
+        XCTAssertNotNil(companion.hud.card)
+        await capture("tour-03-editor-companion-hud", EditorView(bookID: book.id).environmentObject(store)
+            .overlay(alignment: AnswerHUD.alignment) { AnswerHUD(hud: companion.hud, quick: companion.quick).padding(.top, ReferenceLayout.tabs + ReferenceLayout.toolbar) }, wait: 900)
     }
 
     func testTourSettings() async throws {
@@ -39,7 +43,8 @@ import UIKit
 
     func testTourCompanionPanels() async throws {
         let companion = CompanionController()
-        await capture("tour-20-answer-hud", ZStack { Color(white: 0.95).ignoresSafeArea(); AnswerHUD(controller: companion, onClose: {}) })
+        await capture("tour-20-handwriting-training", HandwritingTrainingView(pageStrokes: { [] }, notebook: "Bio", onDone: {}), wait: 900)
+        await capture("tour-28-handwriting-sheet", HandwritingSheetEditor(model: HandwritingTrainingModel(transport: { _, _, _, _ in [:] }), close: {}), wait: 900)
         await capture("tour-21-exam-sprint", ExamSprintView(controller: companion, onClose: {}))
         await capture("tour-22-lecture-timeline", sheet("Vorlesung") { LectureTimelinePanel(timeline: .shared) })
         await capture("tour-23-quick-controls", QuickControlsSettingsView(quick: companion.quick, onDone: {}))

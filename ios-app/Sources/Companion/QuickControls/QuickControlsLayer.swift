@@ -106,9 +106,8 @@ struct QuickGestureInstaller: UIViewRepresentable {
 /// Everything quick-control related that sits on the editor: gesture installer, keyboard shortcuts and, while
 /// Zen mode is on, a tiny dot in the bottom-right corner that brings the HUD back with one tap.
 struct QuickControlsLayer: View {
-    @ObservedObject var controller: CompanionController
+    let controller: CompanionController
     @ObservedObject var quick: QuickControlsState
-    @Binding var hudVisible: Bool
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -128,7 +127,7 @@ struct QuickControlsLayer: View {
 
             if quick.zen && quick.showZenDot {
                 Button { run(.toggleZen) } label: {
-                    Circle().fill(controller.listening ? Color.green.opacity(0.55) : Color.gray.opacity(0.45))
+                    Circle().fill(controller.indicator.snapshot.listening ? Color.green.opacity(0.55) : Color.gray.opacity(0.45))
                         .frame(width: 10, height: 10)
                         .frame(width: 44, height: 44)               // comfortable hit area, tiny visual
                         .contentShape(Rectangle())
@@ -147,12 +146,9 @@ struct QuickControlsLayer: View {
         quick.feedback()
         switch action {
         case .toggleZen:
-            let entering = !quick.zen
-            controller.setZen(entering)
-            if !entering { hudVisible = true }
+            controller.setZen(!quick.zen)
         case .answerLastQuestion:
-            controller.answerLastQuestion()
-            if !quick.zen { hudVisible = true }        // in Zen the answer waits silently until the HUD returns
+            controller.answerLastQuestion()            // in Zen the answer waits silently until Zen ends
         case .toggleMic:
             controller.setListening(!controller.listening)
         }

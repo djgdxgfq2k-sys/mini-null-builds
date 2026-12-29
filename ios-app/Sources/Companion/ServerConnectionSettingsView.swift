@@ -1,19 +1,25 @@
 import SwiftUI
 
-/// Checks whether the server answers over Tailscale (`GET /health`, then `/ai/status`). Used by the
+/// Finds the server (LAN first, then Tailscale) and says what is wrong when it does not answer. Used by the
 /// "Server & Tailscale" row in Settings (status text) and the connection screen itself.
 @MainActor final class ServerConnectionModel: ObservableObject {
+    struct Online: Equatable {
+        var probe: ServerProbe
+        var ai: String?
+        var route: ServerEndpoint.Route { probe.endpoint.route }
+    }
     enum Status: Equatable {
         case unknown, checking
-        case online(millis: Int, ai: String?)
-        case offline(String)
+        case online(Online)
+        case offline([ServerProbeFailure])
+        case rejected(ServerEndpoint)
 
         var tone: CompanionLinkTone {
             switch self {
             case .unknown: return .idle
             case .checking: return .busy
             case .online: return .ok
-            case .offline: return .bad
+            case .offline, .rejected: return .bad
             }
         }
 
@@ -22,49 +28,51 @@ import SwiftUI
             switch self {
             case .unknown: return "Nicht geprüft"
             case .checking: return "Prüfe …"
-            case .online: return "Verbunden"
+            case .online(let online): return "\(online.route.title) · \(online.probe.millis) ms"
             case .offline: return "Nicht erreichbar"
+            case .rejected: return "Token abgelehnt"
             }
         }
     }
 
     @Published var host: String
     @Published var port: String
+    @Published var tailscale: String
     @Published var token: String
     @Published var tls: Bool
     @Published private(set) var status: Status = .unknown
     @Published var formError: String?
 
     init() {
-        let config = CompanionConfig.load()
-        host = config.host; port = String(config.port); token = config.token; tls = config.tls
+        let primary = AgentSettings.primary()
+        host = primary.host; port = String(primary.port); tls = primary.tls
+        tailscale = AgentSettings.tailscale()?.display ?? ""
+        token = SecureStore.get(AgentSettings.tokenKey)
     }
 
-    var config: CompanionConfig { CompanionConfig.load() }
-    var address: String { "\(config.host):\(config.port)" }
-    var dashboardURL: URL? { config.httpURL(path: "/dashboard") }
+    var dashboardURL: URL? { CompanionConfig.load().httpURL(path: "/dashboard") }
 
-    /// Validates and stores the fields (host/port in UserDefaults, token in the keychain), then checks the link.
+    /// Validates and stores the fields (addresses in UserDefaults, token in the keychain), then tests the link.
     func saveAndCheck() async {
-        var cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "^(wss?|https?)://", with: "", options: [.regularExpression, .caseInsensitive])
-        if cleanHost.hasSuffix("/") { cleanHost.removeLast() }
-        // "100.1.2.3:8088" typed into the address field: move the port where it belongs.
-        if let colon = cleanHost.lastIndex(of: ":"), cleanHost.filter({ $0 == ":" }).count == 1,
-           let typedPort = Int(cleanHost[cleanHost.index(after: colon)...]) {
-            port = String(typedPort); cleanHost = String(cleanHost[..<colon])
-        }
-        guard !cleanHost.isEmpty, !cleanHost.contains("/"), !cleanHost.contains(" "), !cleanHost.contains(":") else {
-            formError = "Bitte nur die Adresse eintragen, z. B. 100.95.154.45 oder dell.tail1234.ts.net."; return
-        }
-        guard let portNumber = Int(port.trimmingCharacters(in: .whitespaces)), (1...65535).contains(portNumber) else {
+        guard let typedPort = Int(port.trimmingCharacters(in: .whitespaces)), (1...65535).contains(typedPort) else {
             formError = "Der Port muss zwischen 1 und 65535 liegen (Standard: 8088)."; return
         }
+        guard var primary = ServerEndpoint.parse(host, defaultPort: typedPort) else {
+            formError = "Bitte nur die Adresse eintragen, z. B. 192.168.0.12."; return
+        }
+        primary.tls = primary.tls || tls
+        let fallback = tailscale.trimmingCharacters(in: .whitespacesAndNewlines)
+        if fallback.isEmpty {
+            AgentSettings.save(tailscale: nil)
+        } else if let typed = ServerEndpoint.parse(fallback) {
+            // Unchanged discovered addresses stay automatic, so a new Tailscale IP is still picked up.
+            if typed.display != AgentSettings.tailscale()?.display { AgentSettings.save(tailscale: typed) }
+        } else {
+            formError = "Die Tailscale-Adresse ist ungültig, z. B. 100.x.y.z oder name.ts.net."; return
+        }
         formError = nil
-        host = cleanHost
-        UserDefaults.standard.set(cleanHost, forKey: AgentSettings.hostKey)
-        UserDefaults.standard.set(portNumber, forKey: AgentSettings.portKey)
-        UserDefaults.standard.set(tls, forKey: CompanionConfig.tlsKey)
+        host = primary.host; port = String(primary.port); tls = primary.tls
+        AgentSettings.save(primary: primary)
         do { try SecureStore.set(token.trimmingCharacters(in: .whitespacesAndNewlines), key: AgentSettings.tokenKey) }
         catch { formError = error.localizedDescription }
         await check()
@@ -73,21 +81,42 @@ import SwiftUI
     func check() async {
         guard status != .checking else { return }
         status = .checking
+        let report = await ServerRouter.shared.test()
+        guard var probe = report.winner else { status = .offline(report.failures); return }
+        if tailscale.isEmpty { tailscale = AgentSettings.tailscale()?.display ?? "" }
+        let config = CompanionConfig.load()
+        var ai: String?
         do {
-            let (_, ms) = try await CompanionHTTP.request("/health", timeout: 6, config: config)
-            var ai: String?
-            if let result = try? await CompanionHTTP.request("/ai/status", timeout: 6, config: config) {
-                ai = CompanionController.describeAIStatus(result.body).text
+            if probe.checkpoint == nil {
+                let info = try await CompanionHTTP.request("/api/connection-info", timeout: 6, config: config)
+                probe.checkpoint = info.body["checkpoint"] as? String
             }
-            status = .online(millis: ms, ai: ai)
-        } catch {
-            status = .offline(error.localizedDescription)
-        }
+            ai = CompanionController.describeAIStatus(try await CompanionHTTP.request("/ai/status", timeout: 6, config: config).body).text
+        } catch CompanionHTTP.Failure.status(let code, _) where code == 401 || code == 403 {
+            status = .rejected(probe.endpoint); return
+        } catch {}   // reachable, but an optional route is missing or slow
+        status = .online(Online(probe: probe, ai: ai))
+    }
+
+    /// Measures again on the open connection while the screen is visible.
+    func refreshLatency() async {
+        guard case .online(var online) = status else { return }
+        let endpoint = online.probe.endpoint
+        let config = CompanionConfig(host: endpoint.host, port: endpoint.port, token: SecureStore.get(AgentSettings.tokenKey), tls: endpoint.tls)
+        do {
+            let (_, millis) = try await CompanionHTTP.request("/api/connection-info", timeout: 4, config: config)
+            guard case .online(let latest) = status, latest.probe.endpoint == endpoint, latest.probe.millis != millis else { return }
+            online.probe.millis = max(1, millis)
+            status = .online(online)
+        } catch is CancellationError {
+        } catch where (error as? URLError)?.code == .cancelled {
+        } catch CompanionHTTP.Failure.status(_, _) {   // answered, so still reachable
+        } catch { await check() }
     }
 }
 
-/// Settings → "Server & Tailscale": the one place where the iPad is pointed at the server. Shows a live
-/// connection check, the three Tailscale steps, and a link to the server dashboard.
+/// Settings → "Server & Tailscale": the one place where the iPad is pointed at the server. Shows the active route,
+/// live latency and the handwriting checkpoint, or why neither address answers.
 @MainActor struct ServerConnectionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model = ServerConnectionModel()
@@ -101,17 +130,8 @@ import SwiftUI
                                 onDone: { (onDismissSheet ?? { dismiss() })() }) {
             statusCard
 
-            GoodnotesModalSection(header: "Server-Adresse",
-                                  footer: "Tailscale-IP (beginnt mit 100.) oder ts.net-Name. Token = AGENT_TOKEN aus der .env des Servers.") {
-                GoodnotesTextFieldRow(title: "Adresse", placeholder: "100.x.y.z oder name.ts.net", text: $model.host, keyboard: .URL)
-                GoodnotesCardDivider()
-                GoodnotesTextFieldRow(title: "Port", placeholder: "8088", text: $model.port, keyboard: .numberPad)
-                GoodnotesCardDivider()
-                GoodnotesTextFieldRow(title: "Token", placeholder: "AGENT_TOKEN", text: $model.token, secure: true)
-                GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "HTTPS (tailscale serve)", isOn: $model.tls)
-                GoodnotesCardDivider()
-                GoodnotesActionRow(title: model.status == .checking ? "Prüfe …" : "Speichern und testen",
+            GoodnotesGroupedCard {
+                GoodnotesActionRow(title: model.status == .checking ? "Verbindung wird getestet …" : "Verbindung testen",
                                    isLoading: model.status == .checking, disabled: model.status == .checking) {
                     Task { await model.saveAndCheck() }
                 }
@@ -121,18 +141,24 @@ import SwiftUI
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
             }
 
+            GoodnotesModalSection(header: "Adressen",
+                                  footer: "Zu Hause läuft alles über das WLAN, unterwegs automatisch über Tailscale. Die Tailscale-Adresse meldet der Server selbst; du musst sie nur eintragen, wenn sie fehlt.") {
+                GoodnotesTextFieldRow(title: "WLAN", placeholder: ServerEndpoint.lanDefault.host, text: $model.host, keyboard: .URL)
+                GoodnotesCardDivider()
+                GoodnotesTextFieldRow(title: "Port", placeholder: "8088", text: $model.port, keyboard: .numberPad)
+                GoodnotesCardDivider()
+                GoodnotesTextFieldRow(title: "Tailscale", placeholder: "wird automatisch erkannt", text: $model.tailscale, keyboard: .URL)
+            }
+
+            GoodnotesModalSection(header: "Zugang", footer: "Nur nötig, wenn der Server im vertrauten Netz ein Token verlangt (AGENT_TOKEN).") {
+                GoodnotesTextFieldRow(title: "Token", placeholder: "optional", text: $model.token, secure: true)
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "HTTPS (tailscale serve)", isOn: $model.tls)
+            }
+
             if let companion { TestStrokeSection(companion: companion) }
 
-            // The how-to only shows while the server is not reachable; once connected it is noise.
-            if case .online = model.status {} else { GoodnotesModalSection(header: "So verbindest du Tailscale") {
-                step(1, "Tailscale-App auf dem iPad öffnen und einschalten.")
-                GoodnotesCardDivider()
-                step(2, "Die Server-Adresse zeigt `tailscale ip -4` auf dem Server (gleiches Tailscale-Konto).")
-                GoodnotesCardDivider()
-                step(3, "Adresse und Token oben eintragen und „Speichern und testen“ tippen.")
-            } }
-
-            if let url = model.dashboardURL {
+            if case .online = model.status, let url = model.dashboardURL {
                 GoodnotesModalSection {
                     Link(destination: url) {
                         GoodnotesNavigationRowLabel(title: "Server-Dashboard öffnen", detail: url.host.map { "\($0)/dashboard" })
@@ -140,25 +166,42 @@ import SwiftUI
                 }
             }
         }
-        .task { await model.check() }
+        .task {
+            await model.check()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { await model.refreshLatency() }
+            }
+        }
     }
 
     private var statusCard: some View {
-        HStack(alignment: .top, spacing: CompanionStyle.m) {
-            CompanionStatusDot(tone: model.status.tone, size: 12).padding(.top, 5)
-            VStack(alignment: .leading, spacing: CompanionStyle.xs) {
+        VStack(alignment: .leading, spacing: CompanionStyle.m) {
+            HStack(spacing: CompanionStyle.m) {
+                CompanionStatusDot(tone: model.status.tone, size: 10)
                 Text(headline).accessibilityAddTraits(.isHeader).font(CompanionStyle.title).foregroundStyle(.white)
-                Text(detail).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if case .online(let online) = model.status {
+                    Text("\(online.probe.millis) ms").font(CompanionStyle.title.monospacedDigit()).foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                }
             }
-            Spacer(minLength: 0)
-            Button { Task { await model.check() } } label: {
-                Image(systemName: "arrow.clockwise").font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40).background(CompanionStyle.raised, in: Circle())
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            switch model.status {
+            case .unknown, .checking: EmptyView()
+            case .online(let online):
+                fact("Route", "\(online.route.title) · \(online.probe.endpoint.display)")
+                fact("Handschrift", online.probe.checkpoint ?? "unbekannt")
+                if let ai = online.ai { fact("KI", ai.replacingOccurrences(of: "KI-Route: ", with: "")) }
+            case .offline(let failures):
+                ForEach(failures, id: \.endpoint) { failure in
+                    fact(failure.endpoint.route.title, "\(failure.endpoint.display)\n\(failure.message)")
+                }
+                if !failures.contains(where: { $0.endpoint.route == .tailscale }) {
+                    fact("Tailscale", "Noch keine Adresse bekannt. Einmal zu Hause verbinden oder unten eintragen.")
+                }
+            case .rejected(let endpoint):
+                fact(endpoint.route.title, "\(endpoint.display) antwortet, lehnt aber das Token ab.")
             }
-            .buttonStyle(.plain).foregroundStyle(.white).disabled(model.status == .checking)
-            .accessibilityLabel("Verbindung erneut prüfen")
         }
         .padding(CompanionStyle.l)
         .background(GoodnotesModalTheme.card, in: RoundedRectangle(cornerRadius: GoodnotesModalTheme.cardCornerRadius, style: .continuous))
@@ -167,28 +210,18 @@ import SwiftUI
     private var headline: String {
         switch model.status {
         case .unknown, .checking: return "Verbindung wird geprüft …"
-        case .online(let ms, _): return "Verbunden · \(ms) ms"
+        case .online(let online): return "Verbunden über \(online.route.title)"
         case .offline: return "Server nicht erreichbar"
+        case .rejected: return "Token abgelehnt"
         }
     }
 
-    private var detail: String {
-        switch model.status {
-        case .unknown, .checking: return model.address
-        case .online(_, let ai): return [model.address + " über Tailscale", ai].compactMap { $0 }.joined(separator: "\n")
-        case .offline(let message): return "\(model.address): \(message)\nIst Tailscale auf dem iPad eingeschaltet und läuft der Server?"
-        }
-    }
-
-    private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: CompanionStyle.m) {
-            Text("\(number)").font(.footnote.weight(.bold)).foregroundStyle(.white)
-                .frame(width: 24, height: 24).background(CompanionStyle.accent, in: Circle())
-                .accessibilityLabel("Schritt \(number)")
-            Text(LocalizedStringKey(text)).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+    private func fact(_ name: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: CompanionStyle.m) {
+            Text(name).font(CompanionStyle.caption).foregroundStyle(CompanionStyle.secondary).frame(width: 92, alignment: .leading)
+            Text(value).font(CompanionStyle.caption).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18).padding(.vertical, 14)
         .accessibilityElement(children: .combine)
     }
 }

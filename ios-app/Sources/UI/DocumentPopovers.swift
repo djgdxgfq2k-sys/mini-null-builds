@@ -286,10 +286,20 @@ struct ExportPopover: View {
     }
 }
 
+/// Actions of the "Werkzeuge" group; nil hides the row.
+struct DocumentMoreTools {
+    var training: () -> Void
+    var assistant: () -> Void
+    var zoomWindow: (() -> Void)?
+    var ruler: (() -> Void)?
+    var timer: (() -> Void)?
+}
+
 struct DocumentMorePopover: View {
     static let title = EditorChromeLabels.more
     static let clearSectionTitle = "Seite leeren oder löschen"
     static let documentOptionsSectionTitle = EditorChromeLabels.documentOptions
+    static let toolsSectionTitle = "Werkzeuge"
 
     let pageNumber: Int
     let bookmarked: Bool
@@ -311,6 +321,7 @@ struct DocumentMorePopover: View {
     var present: (() -> Void)? = nil
     var openTemplatePicker: (() -> Void)? = nil
     var horizontalPaging: Binding<Bool>? = nil
+    var tools: DocumentMoreTools? = nil
     @State private var goingToPage = false
     @State private var pageInput = ""
 
@@ -400,6 +411,8 @@ struct DocumentMorePopover: View {
                         }
                     }
                     .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+
+                    if let tools { toolsSection(tools) }
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text(Self.clearSectionTitle)
@@ -528,6 +541,33 @@ struct DocumentMorePopover: View {
                     goToPage(number - 1)
                 }
             }
+        }
+    }
+
+    private func toolsSection(_ tools: DocumentMoreTools) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Self.toolsSectionTitle)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(PopoverPalette.secondaryText)
+                .padding(.leading, 14)
+            VStack(spacing: 0) {
+                Button(action: tools.training) { systemRow(icon: "signature", title: HandwritingTrainingView.title) }
+                divider()
+                Button(action: tools.assistant) { systemRow(icon: "sparkles", title: EditorChromeLabels.assistant) }
+                if let zoomWindow = tools.zoomWindow {
+                    divider()
+                    Button(action: zoomWindow) { systemRow(icon: "plus.magnifyingglass", title: "Zoom-Ansicht") }
+                }
+                if let ruler = tools.ruler {
+                    divider()
+                    Button(action: ruler) { systemRow(icon: "ruler", title: "Lineal") }
+                }
+                if let timer = tools.timer {
+                    divider()
+                    Button(action: timer) { systemRow(icon: "timer", title: "Zeitmesser") }
+                }
+            }
+            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
         }
     }
 

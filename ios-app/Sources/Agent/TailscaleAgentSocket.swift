@@ -57,32 +57,102 @@ enum AgentSocketError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .invalidAddress: return "Die Adresse des Notiz-Agenten ist ungültig. Prüfe sie unter Verbindungen."
-        case .notConnected: return "Der Notiz-Agent ist nicht erreichbar. Läuft Tailscale auf diesem iPad?"
+        case .notConnected: return "Der Notiz-Agent ist nicht erreichbar. Weder das WLAN noch Tailscale antwortet."
         case .disconnected: return "Die Verbindung zum Notiz-Agenten wurde unterbrochen."
         case .rejectedToken: return "Der Server hat das Agent-Token abgelehnt. Trage es unter Verbindungen ein."
         }
     }
 }
 
-/// Where the gateway lives. Host and port in UserDefaults, the token in the keychain.
+/// Where the server lives. The primary (LAN) address and the Tailscale fallback are in UserDefaults, the token is in
+/// the keychain. `load()` returns whichever address currently answers (`ServerRouter`); forms edit `primary()`.
 struct AgentSettings: Equatable {
     static let hostKey = "agentHost", portKey = "agentPort", tokenKey = "agentToken"
-    static let defaultHost = "100.95.154.45"   // the server's Tailscale IP
+    static let tailscaleKey = "agentTailscaleURL", tailscaleManualKey = "agentTailscaleManual"
+    static let migrationKey = "agentEndpointMigration.v1"
+    static let defaultHost = ServerEndpoint.lanDefault.host
+    /// Built-in default of versions up to 0.5.0. That machine is no longer in the tailnet.
+    static let retiredHost = "100.95.154.45"
     var host: String
     var port: Int
     var token: String
+    var tls = false
 
     static func load() -> AgentSettings {
-        let defaults = UserDefaults.standard
-        let host = defaults.string(forKey: hostKey).flatMap { $0.isEmpty ? nil : $0 } ?? defaultHost
-        let port = defaults.integer(forKey: portKey)
-        return AgentSettings(host: host, port: port == 0 ? 8088 : port, token: SecureStore.get(tokenKey))
+        let endpoint = ServerRouter.shared.active ?? primary()
+        return AgentSettings(host: endpoint.host, port: endpoint.port, token: SecureStore.get(tokenKey), tls: endpoint.tls)
     }
-    /// Plain ws:// is fine here: Tailscale already encrypts the link end to end (WireGuard).
+
+    static func primary(_ defaults: UserDefaults = .standard) -> ServerEndpoint {
+        migrate(defaults)
+        guard let host = defaults.string(forKey: hostKey), !host.isEmpty else { return .lanDefault }
+        let port = defaults.integer(forKey: portKey)
+        return ServerEndpoint(host: host, port: port == 0 ? ServerEndpoint.defaultPort : port, tls: defaults.bool(forKey: CompanionConfig.tlsKey))
+    }
+
+    static func tailscale(_ defaults: UserDefaults = .standard) -> ServerEndpoint? {
+        migrate(defaults)
+        return defaults.string(forKey: tailscaleKey).flatMap { ServerEndpoint.parse($0) }
+    }
+
+    /// Addresses in the order they are tried.
+    static func candidates(_ defaults: UserDefaults = .standard) -> [ServerEndpoint] {
+        let first = primary(defaults)
+        guard let fallback = tailscale(defaults), fallback != first else { return [first] }
+        return [first, fallback]
+    }
+
+    static func save(primary endpoint: ServerEndpoint, to defaults: UserDefaults = .standard) {
+        migrate(defaults)
+        defaults.set(endpoint.host, forKey: hostKey)
+        defaults.set(endpoint.port, forKey: portKey)
+        defaults.set(endpoint.tls, forKey: CompanionConfig.tlsKey)
+        ServerRouter.shared.invalidate()
+    }
+
+    /// An address typed by hand wins over the discovered one; nil goes back to automatic discovery.
+    static func save(tailscale endpoint: ServerEndpoint?, to defaults: UserDefaults = .standard) {
+        migrate(defaults)
+        defaults.set(endpoint?.urlString, forKey: tailscaleKey)
+        defaults.set(endpoint != nil, forKey: tailscaleManualKey)
+        ServerRouter.shared.invalidate()
+    }
+
+    /// The server names its own Tailscale address, so the fallback needs no setup.
+    static func learn(_ probe: ServerProbe, defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: tailscaleManualKey), probe.endpoint.route == .lan, let ip = probe.tailscaleIP,
+              let found = ServerEndpoint.parse(ip, defaultPort: probe.endpoint.port), found.route == .tailscale else { return }
+        if defaults.string(forKey: tailscaleKey) != found.urlString { defaults.set(found.urlString, forKey: tailscaleKey) }
+    }
+
+    /// Once per install: `:8000` addresses and the retired default move to the LAN server; a saved Tailscale
+    /// address becomes the fallback so the LAN is tried first.
+    static func migrate(_ defaults: UserDefaults) {
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        defaults.set(true, forKey: migrationKey)
+        guard let raw = defaults.string(forKey: hostKey), !raw.isEmpty else {
+            if defaults.integer(forKey: portKey) == 8000 { defaults.set(ServerEndpoint.defaultPort, forKey: portKey) }
+            return
+        }
+        let port = defaults.integer(forKey: portKey)
+        var target = ServerEndpoint.parse(raw, defaultPort: port == 0 ? ServerEndpoint.defaultPort : port) ?? .lanDefault
+        target.tls = target.tls || defaults.bool(forKey: CompanionConfig.tlsKey)
+        if target.port == 8000 || port == 8000 || target.host == retiredHost {
+            target = .lanDefault
+        } else if target.route == .tailscale {
+            defaults.set(target.urlString, forKey: tailscaleKey)
+            defaults.set(true, forKey: tailscaleManualKey)
+            target = .lanDefault
+        }
+        defaults.set(target.host, forKey: hostKey)
+        defaults.set(target.port, forKey: portKey)
+        defaults.set(target.tls, forKey: CompanionConfig.tlsKey)
+    }
+
     var url: URL? {
-        var c = URLComponents(); c.scheme = "ws"; c.host = host.trimmingCharacters(in: .whitespaces); c.port = port; c.path = "/ws/note-agent"
-        guard let host = c.host, !host.isEmpty else { return nil }
-        return c.url
+        let endpoint = ServerEndpoint(host: host.trimmingCharacters(in: .whitespaces), port: port, tls: tls)
+        guard let url = endpoint.url(path: "/ws/note-agent", webSocket: true) else { return nil }
+        return token.isEmpty ? url : url.appending(queryItems: [URLQueryItem(name: "token", value: token)])
     }
 }
 
@@ -103,6 +173,7 @@ struct AgentSettings: Equatable {
     private var task: URLSessionWebSocketTask?
     private var loops: [Task<Void, Never>] = []
     private var reconnect: Task<Void, Never>?
+    private var routing: Task<Void, Never>?
     private var attempts = 0
     private var wanted = false
     private var streams: [String: AsyncThrowingStream<AgentEvent, Error>.Continuation] = [:]
@@ -124,14 +195,13 @@ struct AgentSettings: Equatable {
 
     func connect() {
         wanted = true
-        let latest = AgentSettings.load()
-        if latest != settings { settings = latest; attempts = 0; if case .failed = state { state = .idle } }
         open()
     }
 
     func disconnect() {
         wanted = false
         reconnect?.cancel(); reconnect = nil
+        routing?.cancel(); routing = nil
         teardown(failing: AgentSocketError.disconnected)
         state = .idle
     }
@@ -157,8 +227,22 @@ struct AgentSettings: Equatable {
 
     // MARK: Connection
 
+    /// Finds the working address first (LAN, then Tailscale); after a failed attempt it always looks again.
     private func open() {
-        guard wanted, task == nil else { return }
+        guard wanted, task == nil, routing == nil else { return }
+        if state != .connecting { state = .connecting }
+        let maxAge: TimeInterval = attempts > 0 ? 0 : 60
+        routing = Task { [weak self] in
+            let found = await ServerRouter.shared.resolve(maxAge: maxAge)
+            guard let self, !Task.isCancelled else { return }
+            self.routing = nil
+            guard self.wanted, self.task == nil else { return }
+            self.settings = AgentSettings.load()
+            if found == nil { self.scheduleReconnect() } else { self.openSocket() }
+        }
+    }
+
+    private func openSocket() {
         guard let url = settings.url else { state = .failed(AgentSocketError.invalidAddress.localizedDescription); return }
         var request = URLRequest(url: url)
         if !settings.token.isEmpty { request.setValue("Bearer \(settings.token)", forHTTPHeaderField: "Authorization") }
@@ -221,7 +305,7 @@ struct AgentSettings: Equatable {
         guard socket === task else { return }
         // The gateway rejects a bad token or a foreign address before accepting, which the
         // handshake reports as HTTP 403 (CloseCode cannot represent its custom 4401/4403 codes).
-        let rejected = (socket.response as? HTTPURLResponse)?.statusCode == 403
+        let rejected = [401, 403].contains((socket.response as? HTTPURLResponse)?.statusCode ?? 0)
         teardown(failing: AgentSocketError.disconnected)
         if rejected {
             wanted = false

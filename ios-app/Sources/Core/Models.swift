@@ -445,7 +445,7 @@ enum Theme {
     static let destructive = Color(hex: "#FF453A")
     static let libraryAccent = Color(referenceHex: "#3879BF")
     static let selectedRow = Color(referenceHex: "#343636")
-    static let folders = [12, 10, 9, 14, 16, 11, 13, 4].map { ReferenceLayout.folderPalette[$0] }
+    static let folders = [12, 10, 9, 5, 16, 11, 13, 4].map { ReferenceLayout.folderPalette[$0] }
     static let subjects = ["Bio", "Chemie", "Deutsch", "Englisch", "Geschichte", "Kunst", "Mathe", "Physik"]
     static let inks = ["display-p3:#E04E47", "display-p3:#69A7F8", "display-p3:#6FC35D", "#FEFDFE", "#000001", "display-p3:#EFCB4A", "#305CB0"]
     static let libraryDate: DateFormatter = {

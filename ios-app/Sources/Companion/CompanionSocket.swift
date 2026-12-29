@@ -84,7 +84,7 @@ struct SeqTracker: Equatable {
 }
 
 /// Where the companion routes (`/ws/audio`, `/ws/ink`) live. Host, port and token are shared with the note
-/// agent (`AgentSettings`); TLS is a separate switch for `tailscale serve` (wss on the MagicDNS name).
+/// agent (`AgentSettings`); TLS is only for `tailscale serve` (wss on the MagicDNS name).
 struct CompanionConfig: Equatable {
     static let tlsKey = "companionTLS"
     var host: String
@@ -94,7 +94,7 @@ struct CompanionConfig: Equatable {
 
     static func load() -> CompanionConfig {
         let agent = AgentSettings.load()
-        return CompanionConfig(host: agent.host, port: agent.port, token: agent.token, tls: UserDefaults.standard.bool(forKey: tlsKey))
+        return CompanionConfig(host: agent.host, port: agent.port, token: agent.token, tls: agent.tls)
     }
 
     /// `ws://host:port/path?session_id=…&resume_from=N`, or `wss://` when TLS is on.
@@ -107,7 +107,7 @@ struct CompanionConfig: Equatable {
         c.path = path
         var items = [URLQueryItem(name: "session_id", value: sessionID), URLQueryItem(name: "resume_from", value: String(max(0, resumeFrom)))]
         if path == "/ws/audio" { items.append(URLQueryItem(name: "hud", value: "2")) }
-        c.queryItems = items + metadata
+        c.queryItems = items + metadata + (token.isEmpty ? [] : [URLQueryItem(name: "token", value: token)])
         guard let host = c.host, !host.isEmpty else { return nil }
         return c.url
     }
@@ -122,29 +122,57 @@ struct CompanionConfig: Equatable {
         guard let host = c.host, !host.isEmpty else { return nil }
         return c.url
     }
+
+    /// Adds `AGENT_TOKEN` as bearer header and `?token=`; does nothing on a server that trusts the network.
+    func authorize(_ request: inout URLRequest) {
+        guard !token.isEmpty else { return }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.url = request.url?.appending(queryItems: [URLQueryItem(name: "token", value: token)])
+    }
 }
 
 /// Small authenticated JSON client for the companion HTTP routes.
 enum CompanionHTTP {
     enum Failure: LocalizedError {
-        case noAddress, status(Int, String), badResponse
+        case noAddress, unreachable, status(Int, String), badResponse
         var errorDescription: String? {
             switch self {
             case .noAddress: return "Keine Server-Adresse eingestellt."
-            case .status(401, _): return "Token abgelehnt (401). Prüfe das Agent-Token."
+            case .unreachable: return "Server weder im WLAN noch über Tailscale erreichbar."
+            case .status(401, _), .status(403, _): return "Token abgelehnt. Prüfe das Agent-Token."
             case .status(let code, let body): return "Server antwortet \(code): \(body.prefix(140))"
             case .badResponse: return "Unerwartete Server-Antwort."
             }
         }
     }
 
-    /// Sends a request and returns the decoded JSON object and the round-trip time in milliseconds.
+    /// The configuration for the route that works right now.
+    static func routed() async throws -> CompanionConfig {
+        guard await ServerRouter.shared.resolve() != nil else { throw Failure.unreachable }
+        return .load()
+    }
+
+    /// Sends a request and returns the decoded JSON object and the round-trip time in milliseconds. Without an
+    /// explicit `config` the working route is used, and a dead route is replaced once by the other one.
     static func request(_ path: String, method: String = "GET", json: Any? = nil, timeout: TimeInterval = 8,
-                        config: CompanionConfig = .load()) async throws -> (body: [String: Any], millis: Int) {
+                        config: CompanionConfig? = nil) async throws -> (body: [String: Any], millis: Int) {
+        if let config { return try await send(path, method: method, json: json, timeout: timeout, config: config) }
+        let first = try await routed()
+        do { return try await send(path, method: method, json: json, timeout: timeout, config: first) }
+        catch where ServerDiagnostics.canRetry(error, method: method) {
+            ServerRouter.shared.invalidate()
+            let second = try await routed()
+            guard second != first else { throw error }
+            return try await send(path, method: method, json: json, timeout: timeout, config: second)
+        }
+    }
+
+    private static func send(_ path: String, method: String, json: Any?, timeout: TimeInterval,
+                             config: CompanionConfig) async throws -> (body: [String: Any], millis: Int) {
         guard let url = config.httpURL(path: path) else { throw Failure.noAddress }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method
-        if !config.token.isEmpty { request.setValue("Bearer \(config.token)", forHTTPHeaderField: "Authorization") }
+        config.authorize(&request)
         if let json {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: json)
@@ -183,6 +211,7 @@ enum CompanionHTTP {
     private var task: URLSessionWebSocketTask?
     private var loops: [Task<Void, Never>] = []
     private var reconnect: Task<Void, Never>?
+    private var routing: Task<Void, Never>?
     private var attempts = 0
     private var wanted = false
     private var config = CompanionConfig.load()
@@ -210,19 +239,15 @@ enum CompanionHTTP {
 
     func connect() {
         wanted = true
-        let latest = CompanionConfig.load()
-        if latest != config {
-            config = latest; attempts = 0
-            if case .failed = state { state = .idle }
-        }
         open()
     }
 
     func disconnect() {
         wanted = false
         reconnect?.cancel(); reconnect = nil
+        routing?.cancel(); routing = nil
         teardown()
-        state = .idle
+        if state != .idle { state = .idle }
     }
 
     /// Called when the app returns to the foreground: do not wait for the backoff timer.
@@ -261,8 +286,22 @@ enum CompanionHTTP {
 
     // MARK: Connection
 
+    /// Finds the working address first (LAN, then Tailscale); after a failed attempt it always looks again.
     private func open() {
-        guard wanted, task == nil else { return }
+        guard wanted, task == nil, routing == nil else { return }
+        if state != .connecting { state = .connecting }
+        let maxAge: TimeInterval = attempts > 0 ? 0 : 60
+        routing = Task { [weak self] in
+            let found = await ServerRouter.shared.resolve(maxAge: maxAge)
+            guard let self, !Task.isCancelled else { return }
+            self.routing = nil
+            guard self.wanted, self.task == nil else { return }
+            self.config = CompanionConfig.load()
+            if found == nil { self.scheduleReconnect() } else { self.openSocket() }
+        }
+    }
+
+    private func openSocket() {
         guard let url = config.url(path: path, sessionID: sessionID, resumeFrom: tracker.last, metadata: StudyContextDefaults.queryItems()) else {
             state = .failed(AgentSocketError.invalidAddress.localizedDescription); return
         }
@@ -271,7 +310,6 @@ enum CompanionHTTP {
         let socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = 16 << 20
         task = socket
-        state = .connecting
         socket.resume()
         loops = [
             Task { [weak self] in await self?.receive(on: socket) },
@@ -324,7 +362,7 @@ enum CompanionHTTP {
     private func linkFailed(_ socket: URLSessionWebSocketTask) {
         guard socket === task else { return }
         // A bad token is answered with HTTP 403 during the handshake (the server closes before accepting).
-        let rejected = (socket.response as? HTTPURLResponse)?.statusCode == 403
+        let rejected = [401, 403].contains((socket.response as? HTTPURLResponse)?.statusCode ?? 0)
         teardown()
         if rejected {
             wanted = false
