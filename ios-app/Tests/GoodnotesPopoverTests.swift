@@ -102,7 +102,8 @@ private struct PopoverHarness: View {
     }
 
     private func wait(_ condition: () -> Bool) async throws {
-        for _ in 0..<200 {
+        // Up to 10 s: presentations are slow in a loaded simulator.
+        for _ in 0..<1000 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -263,7 +264,7 @@ private struct PopoverHarness: View {
         screen.modalPresentationStyle = .fullScreen
         window.rootViewController?.present(screen, animated: false)
         model.first = true
-        try await wait { screen.presentedViewController is GoodnotesPopoverHost && log.seen == ["shown"] }
+        try await wait { (screen.presentedViewController as? GoodnotesPopoverHost)?.isBeingPresented == false && log.seen == ["shown"] }
         try await Task.sleep(for: .milliseconds(400))
         model.push.send()
         try await wait { screen.presentedViewController == nil }

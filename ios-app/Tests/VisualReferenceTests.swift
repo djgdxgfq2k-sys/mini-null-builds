@@ -432,11 +432,19 @@ import PDFKit
             host.dismiss(animated: false, completion: nil)
             window.isHidden = true
         }
-        try await Task.sleep(for: .milliseconds(1100))
-
-        let popover = try XCTUnwrap(host.presentedViewController as? GoodnotesPopoverHost, name)
-        let container = try XCTUnwrap(popover.popoverPresentationController?.containerView, name)
-        let background = try XCTUnwrap(GoodnotesPopoverPresenter.background(in: container), name)
+        // A slow simulator takes seconds to present, so wait for the state and not for a fixed time.
+        var presented: (GoodnotesPopoverHost, UIView, GoodnotesPopoverBackground)?
+        var lastBounds = CGRect.zero
+        for _ in 0..<200 {
+            try await Task.sleep(for: .milliseconds(50))
+            guard let popover = host.presentedViewController as? GoodnotesPopoverHost, !popover.isBeingPresented,
+                  let container = popover.popoverPresentationController?.containerView,
+                  let background = GoodnotesPopoverPresenter.background(in: container), !background.bounds.isEmpty else { continue }
+            if background.bounds == lastBounds { presented = (popover, container, background); break }
+            lastBounds = background.bounds
+        }
+        let (popover, container, background) = try XCTUnwrap(presented, "Popover not presented and settled within 10 s: \(name)")
+        try await Task.sleep(for: .milliseconds(300))
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             host.view.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
@@ -469,6 +477,17 @@ import PDFKit
             XCTAssertEqual(Double(inArrow[channel]), Double(inCard[channel]), accuracy: 4, "Arrow and card differ: \(name)")
         }
         XCTAssertLessThan(Int(inArrow[0]), 120, "The dark surface is missing: \(name)")
+
+        // Shadow on the white page beside the card; the reference photo has 232 and 247.
+        for (distance, range) in [(CGFloat(2), 225...240), (CGFloat(80), 243...253)] {
+            let point: CGPoint = background.convert(CGPoint(x: card.maxX + distance, y: card.midY), to: window)
+            let luminance = Int(try pixel(of: image, at: point)[0])
+            XCTAssertTrue(range.contains(luminance), "Shadow \(distance) pt beside the card is \(luminance), expected \(range): \(name)")
+        }
+
+        host.dismiss(animated: false, completion: nil)
+        for _ in 0..<200 where background.window != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(background.window, "Popover still shown after 10 s: \(name)")
     }
 
     private func pixel(of image: UIImage, at point: CGPoint) throws -> [UInt8] {

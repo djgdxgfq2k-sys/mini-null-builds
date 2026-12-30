@@ -12,13 +12,20 @@ enum PopoverMetrics {
 
 /// Rounded rectangle and arrow as one outline.
 enum PopoverShape {
-    static func path(in bounds: CGRect, arrow: UIPopoverArrowDirection, offset: CGFloat) -> CGPath {
+    /// The card without its arrow.
+    static func card(in bounds: CGRect, arrow: UIPopoverArrowDirection) -> CGRect {
         let height: CGFloat = PopoverMetrics.arrowHeight
         var body: CGRect = bounds
         if arrow == .up { body.origin.y += height; body.size.height -= height }
         else if arrow == .down { body.size.height -= height }
         else if arrow == .left { body.origin.x += height; body.size.width -= height }
         else if arrow == .right { body.size.width -= height }
+        return body
+    }
+
+    static func path(in bounds: CGRect, arrow: UIPopoverArrowDirection, offset: CGFloat) -> CGPath {
+        let height: CGFloat = PopoverMetrics.arrowHeight
+        let body: CGRect = PopoverShape.card(in: bounds, arrow: arrow)
         guard body.width > 0, body.height > 0 else { return CGPath(rect: .zero, transform: nil) }
         let radius: CGFloat = min(PopoverMetrics.radius, body.width / 2, body.height / 2)
         let card: CGPath = Path(roundedRect: body, cornerRadius: radius, style: .continuous).cgPath
@@ -82,6 +89,59 @@ enum PopoverShape {
     }
 }
 
+/// The popover's soft shadow as a picture. A live layer shadow this wide is blurred again in every frame
+/// of the presentation. Sigma and opacity give the luminance of the reference photos on a white page.
+enum PopoverShadow {
+    static let sigma: CGFloat = 82
+    static let opacity: CGFloat = 0.18
+    static let padding: CGFloat = 3 * sigma
+    /// Points per pixel; the picture is all blur.
+    private static let step: CGFloat = 8
+    private static let cache = NSCache<NSString, UIImage>()
+
+    /// The shadow of a card of this size, `padding` larger on every side. One picture per size, because a
+    /// stretched nine-patch is only right for cards larger than the blur.
+    static func image(card: CGSize) -> UIImage? {
+        let key = "\(Int(card.width))x\(Int(card.height))" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        // A Gaussian blurred rectangle is the product of one profile per axis; the corners vanish in it.
+        func profile(_ length: CGFloat) -> [CGFloat] {
+            let total: CGFloat = length + 2 * padding
+            let count: Int = max(1, Int((total / step).rounded(.up)))
+            let scale: CGFloat = sigma * CGFloat(2).squareRoot()
+            return (0..<count).map { index in
+                let position: CGFloat = (CGFloat(index) + 0.5) * total / CGFloat(count) - padding
+                return (erf(position / scale) - erf((position - length) / scale)) / 2
+            }
+        }
+        let columns: [CGFloat] = profile(card.width), rows: [CGFloat] = profile(card.height)
+        // Premultiplied black: only the alpha bytes are set.
+        var pixels = [UInt8](repeating: 0, count: columns.count * rows.count * 4)
+        for (y, row) in rows.enumerated() {
+            for (x, column) in columns.enumerated() {
+                pixels[(y * columns.count + x) * 4 + 3] = UInt8((opacity * row * column * 255).rounded())
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let picture = CGImage(width: columns.count, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32,
+                                    bytesPerRow: columns.count * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                    provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        let image = UIImage(cgImage: picture)
+        cache.setObject(image, forKey: key)
+        return image
+    }
+}
+
+/// UIKit gives the background view's layer a shadow of its own, which would darken ours.
+private final class ShadowlessLayer: CALayer {
+    override var shadowOpacity: Float {
+        get { super.shadowOpacity }
+        set { super.shadowOpacity = 0 }
+    }
+}
+
 /// Draws the popover's card, arrow and shadow in the surface colour of its content.
 final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
     static let cornerRadius: CGFloat = PopoverMetrics.radius
@@ -89,6 +149,7 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
     static var nextSurface: UIColor = UIColor(Theme.popover)
 
     private let shape = CAShapeLayer()
+    private let shadow = UIImageView()
     private var offsetValue: CGFloat = 0
     private var directionValue: UIPopoverArrowDirection = .up
 
@@ -108,16 +169,14 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
     override class func arrowHeight() -> CGFloat { PopoverMetrics.arrowHeight }
     override class func contentViewInsets() -> UIEdgeInsets { .zero }
     override class var wantsDefaultContentAppearance: Bool { false }
+    override class var layerClass: AnyClass { ShadowlessLayer.self }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         surface = Self.nextSurface
         shape.fillColor = surface.cgColor
-        shape.shadowColor = UIColor.black.cgColor
-        shape.shadowOpacity = 0.175
-        shape.shadowRadius = 58
-        shape.shadowOffset = .zero
+        addSubview(shadow)
         layer.addSublayer(shape)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -130,19 +189,24 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
         CATransaction.setDisableActions(true)
         shape.frame = bounds
         shape.path = next
-        shape.shadowPath = next
         CATransaction.commit()
+        let card: CGRect = PopoverShape.card(in: bounds, arrow: directionValue)
+        if card.width > 0, card.height > 0 {
+            shadow.image = PopoverShadow.image(card: card.size)
+            let frame: CGRect = card.insetBy(dx: -PopoverShadow.padding, dy: -PopoverShadow.padding)
+            // The first frame appears in place; later size changes animate it.
+            if shadow.frame.isEmpty { UIView.performWithoutAnimation { shadow.frame = frame } }
+            else { shadow.frame = frame }
+        }
         // A size change animates the view; the outline follows with the same timing.
         let resize: CAAnimation? = layer.animation(forKey: "bounds.size") ?? layer.animation(forKey: "bounds")
         guard let timing = resize as? CABasicAnimation, let previous else { return }
-        for key in ["path", "shadowPath"] {
-            guard let animation = timing.copy() as? CABasicAnimation else { continue }
-            animation.keyPath = key
-            animation.isAdditive = false
-            animation.fromValue = previous
-            animation.toValue = next
-            shape.add(animation, forKey: key)
-        }
+        guard let animation = timing.copy() as? CABasicAnimation else { return }
+        animation.keyPath = "path"
+        animation.isAdditive = false
+        animation.fromValue = previous
+        animation.toValue = next
+        shape.add(animation, forKey: "path")
     }
 }
 
