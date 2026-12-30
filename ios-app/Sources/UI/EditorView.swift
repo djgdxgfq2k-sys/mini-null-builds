@@ -26,6 +26,7 @@ import Combine
     @State private var sidebar: EditorPanel?
     /// What is on screen of `sidebar`, which may still be sliding.
     @State private var sidebarSlide = SidebarSlide(nil)
+    @State private var drawerLayout = PageDrawerLayout()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var assistantDrawerOpen = false
     @State private var customizingToolbar = false
@@ -272,7 +273,7 @@ import Combine
             }
             HStack(spacing: 0) {
                 // The drawer itself lies on top; this keeps its place, so the canvas changes width only once.
-                if sidebarSlide.reserved {
+                if sidebarSlide.reserved && !drawerLayout.overlaysCanvas {
                     Color.clear.frame(width: ReferenceLayout.pageSidebar)
                 }
                 ZStack(alignment: .top) {
@@ -313,7 +314,7 @@ import Combine
                         pageText: "",
                         onClose: { withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen = false } }
                     )
-                    .frame(width: 340)
+                    .frame(width: PageDrawerLayout.assistantWidth)
                     .background(Theme.surface)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(Theme.divider).frame(width: 0.5)
@@ -323,8 +324,19 @@ import Combine
             }
             .editorAnimation(EditorMotion.subbar, value: assistantDrawerOpen)
             .background(Theme.canvas)
+            .accessibilityHidden(drawerLayout.overlaysCanvas && sidebarSlide.reserved)
             .overlay(alignment: .leading) { sidebarDrawer }
+            .onGeometryChange(for: PageDrawerLayout.self) { [assistantDrawerOpen] proxy in
+                PageDrawerLayout(width: proxy.size.width, assistant: assistantDrawerOpen)
+            } action: { layout in
+                guard layout != drawerLayout else { return }
+                drawerLayout = layout
+                settleSidebar(at: sidebar)
+            }
             .onChange(of: sidebar) { _, next in moveSidebar(to: next) }
+            .onChange(of: reduceMotion) { _, enabled in
+                if enabled { settleSidebar(at: sidebar) }
+            }
             .onReceive(sidebarRequests) { next in sidebar = next }
             if toolbarAtBottom {
                 toolbar
@@ -382,11 +394,21 @@ import Combine
     }
     @ViewBuilder private var sidebarDrawer: some View {
         if let mode = sidebarSlide.panel, let item {
+            if drawerLayout.overlaysCanvas {
+                Color.black.opacity(0.24 * Double(sidebarSlide.reveal))
+                    .contentShape(Rectangle())
+                    .onTapGesture { sidebar = nil }
+                    .allowsHitTesting(sidebarSlide.reserved)
+                    .accessibilityHidden(true)
+            }
             DocumentSidebar(
                 item: item,
                 directory: store.directory(bookID),
                 mode: mode,
-                pageIndex: $pageIndex,
+                pageIndex: Binding(get: { pageIndex }, set: { selected in
+                    pageIndex = selected
+                    if drawerLayout.overlaysCanvas { sidebar = nil }
+                }),
                 close: { sidebar = nil },
                 addPage: { addPage(page?.paper ?? "blank") },
                 flush: { commands.flush() },
@@ -401,32 +423,44 @@ import Combine
                 },
                 showRecordings: { panel = .audio }
             )
-            .frame(width: ReferenceLayout.pageSidebar)
-            .offset(x: -ReferenceLayout.pageSidebar * (1 - sidebarSlide.reveal))
+            .frame(width: drawerLayout.width)
+            .offset(x: -drawerLayout.width * (1 - sidebarSlide.reveal))
+            .allowsHitTesting(sidebarSlide.reserved)
+            .accessibilityHidden(!sidebarSlide.reserved)
+            .accessibilityAction(.escape) { sidebar = nil }
         }
     }
+    private func settleSidebar(at next: EditorPanel?) {
+        canvasViewport?.scroll.clipsToBounds = true
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { sidebarSlide.settle(at: next) }
+    }
     private func moveSidebar(to next: EditorPanel?) {
+        // A reversal before the first frame is already at its destination. Applying
+        // the inverse transform here would make the page jump by half a drawer.
+        if reduceMotion || sidebarSlide.reversesPendingSlide(to: next) {
+            settleSidebar(at: next)
+            return
+        }
         // Pages and search share the drawer: only its content cross-fades.
         if next != nil && sidebarSlide.reserved {
-            withAnimation(reduceMotion ? nil : EditorMotion.subbar) { sidebarSlide.panel = next }
+            withAnimation(EditorMotion.subbar) { sidebarSlide.panel = next }
             return
         }
         if next == nil && !sidebarSlide.reserved { return }
         var still = Transaction()
         still.disablesAnimations = true
         let viewport: NotebookViewport? = canvasViewport
-        if reduceMotion {
-            viewport?.scroll.clipsToBounds = true
-            withTransaction(still) { sidebarSlide = SidebarSlide(next, generation: sidebarSlide.generation + 1) }
-            return
-        }
-        let motion: CanvasMotion = canvasMotion(opening: next != nil, viewport: viewport)
+        let motion = drawerLayout.overlaysCanvas
+            ? CanvasMotion(travel: 0, scale: 1, anchor: .top)
+            : canvasMotion(opening: next != nil, viewport: viewport)
         // A canvas shown smaller than it is laid out would lose its lower edge to the scroll view's clipping.
         viewport?.scroll.clipsToBounds = motion.scale >= 1
         // The layout takes its final form at once, transformed so that nothing on screen moves yet.
-        withTransaction(still) { sidebarSlide.prepare(next, drawer: ReferenceLayout.pageSidebar, motion: motion) }
+        withTransaction(still) { sidebarSlide.prepare(next, drawer: drawerLayout.reservedWidth, motion: motion) }
         let generation: Int = sidebarSlide.generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak viewport] in
             // A later tap has taken over.
             guard sidebarSlide.generation == generation else { return }
             withAnimation(EditorMotion.sidebar) {
@@ -521,7 +555,15 @@ import Combine
             Button("Nächste Seite") { go(1) }.disabled(pageIndex + 1 >= (item?.pages.count ?? 0))
             Button("Alle Seiten") { sidebar = .pages }
         } label: {
-            Text("\(pageIndex + 1) von \(item?.pages.count ?? 0)").font(.system(size: 14)).foregroundStyle(Color(hex: "#9A9A9A")).contentTransition(.numericText()).editorAnimation(EditorMotion.selection, value: pageIndex).padding(.horizontal, 9).frame(height: 21).background(Color(hex: "#29292A"), in: Capsule())
+            Text("\(pageIndex + 1) von \(item?.pages.count ?? 0)")
+                .font(.system(size: 14))
+                .monospacedDigit()
+                .foregroundStyle(Color(hex: "#9A9A9A"))
+                .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(pageIndex)))
+                .editorAnimation(EditorMotion.selection, value: pageIndex)
+                .padding(.horizontal, 9)
+                .frame(height: 21)
+                .background(Color(hex: "#29292A"), in: Capsule())
         }
     }
     private var tabs: some View {
@@ -832,29 +874,35 @@ import Combine
             .environment(\.popoverEpoch, popoverEpoch)
             .environment(\.popoverPassthrough, true)
     }
-    /// One pill per tool group. A new group slides out from under the toolbar while the old one slides back.
+    /// A tool group leaves ahead of its replacement. Changes within one group
+    /// keep the same bar and cross-fade only the controls that changed.
     private func contextLayer(available: CGFloat, undoTrailing: Bool) -> some View {
         let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly, hidden: rowHidden)
-        let hidden = -(ReferenceLayout.floatingHeight + ReferenceLayout.floatingGap + 24)
         return ZStack(alignment: .top) {
             // Keeps the layer's size while no pill is shown; it takes no touches.
             Color.clear.allowsHitTesting(false)
             if let row {
                 contextPill(row, available: available, undoTrailing: undoTrailing)
                     .id(row)
-                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.offset(y: hidden))
+                    .transition(Self.rowTransition(reduceMotion: reduceMotion))
             }
         }
-        .animation(reduceMotion ? .easeInOut(duration: 0.15) : EditorMotion.row, value: row)
+        .editorAnimation(EditorMotion.row, value: row)
+    }
+    private static func rowTransition(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .identity }
+        // In the toolbar recording (1.50–1.85 s), the old bar clears in about
+        // 220 ms. The incoming bar follows it without queuing a delayed state change.
+        let slide = AnyTransition.offset(y: -(ReferenceLayout.floatingHeight + ReferenceLayout.floatingGap + 12))
+        return .asymmetric(
+            insertion: slide.animation(.timingCurve(0.48, 0, 0.32, 1, duration: 0.34)),
+            removal: slide.animation(.easeInOut(duration: 0.22))
+        )
     }
     private func contextPill(_ row: ContextRow, available: CGFloat, undoTrailing: Bool) -> some View {
         let ink: InkRowLayout = InkRowLayout.resolve(canvasWidth: available, sidebarOpen: sidebar != nil)
-        let width: CGFloat = row == .ink
-            ? min(ink.width, max(260, available - 112))
-            : min(row.width, max(260, available - 210))
-        let centerX = undoTrailing
-            ? min(available / 2, available - 104 - width / 2)
-            : max(available / 2, 104 + width / 2)
+        let placement = FloatingBarPlacement(available: available, preferred: row == .ink ? ink.width : row.width,
+                                             undoTrailing: undoTrailing)
         return rowContent(row, ink: ink)
             .editorAnimation(EditorMotion.subbar, value: settings.tool)
             .editorAnimation(EditorMotion.subbar, value: settings.tape)
@@ -862,10 +910,10 @@ import Combine
             .editorAnimation(EditorMotion.selection, value: settings.width)
             .editorAnimation(EditorMotion.selection, value: settings.tapeColor)
             .editorAnimation(EditorMotion.selection, value: settings.tapeWidth)
-            .frame(width: width, height: ReferenceLayout.floatingHeight)
+            .frame(width: placement.width, height: ReferenceLayout.floatingHeight)
             .foregroundStyle(.white)
             .floatingPill()
-            .position(x: centerX, y: 22.5)
+            .position(x: placement.center, y: ReferenceLayout.floatingHeight / 2)
             // Narrows and moves with the drawer.
             .editorAnimation(EditorMotion.subbar, value: sidebar != nil)
     }
@@ -1093,6 +1141,36 @@ import Combine
         }
     }
 }
+/// In Split View, pushing a second drawer into an already narrow document can
+/// reduce the page width to zero. Present the page picker over the document there.
+struct PageDrawerLayout: Equatable {
+    static let assistantWidth: CGFloat = 340
+    let width: CGFloat
+    let overlaysCanvas: Bool
+    var reservedWidth: CGFloat { overlaysCanvas ? 0 : width }
+
+    init(width available: CGFloat = .infinity, assistant: Bool = false) {
+        width = min(max(0, available), ReferenceLayout.pageSidebar)
+        let remaining = available - width - (assistant ? Self.assistantWidth : 0)
+        overlaysCanvas = remaining < 320
+    }
+}
+
+/// Centre the bar when possible, then spend the free margin opposite undo/redo
+/// before scrolling the controls. Both sides use exactly the same geometry.
+struct FloatingBarPlacement: Equatable {
+    let width: CGFloat
+    let center: CGFloat
+
+    init(available: CGFloat, preferred: CGFloat, undoTrailing: Bool) {
+        let clear = InkRowLayout.sideRoom
+        let fitted = min(preferred, max(0, available - clear - ReferenceLayout.floatingGap))
+        let leadingCenter = min(available, max(available / 2, clear + fitted / 2))
+        width = fitted
+        center = undoTrailing ? available - leadingCenter : leadingCenter
+    }
+}
+
 /// How the canvas has to be transformed, right after its width changed, to look as it did before.
 struct CanvasMotion: Equatable {
     /// Horizontal distance its centre moves.
@@ -1138,6 +1216,12 @@ struct SidebarSlide: Equatable {
         self.generation = generation
         reserved = panel != nil
         reveal = panel == nil ? 0 : 1
+    }
+    func reversesPendingSlide(to next: EditorPanel?) -> Bool {
+        reserved != (next != nil) && reveal == (next == nil ? 0 : 1)
+    }
+    mutating func settle(at next: EditorPanel?) {
+        self = SidebarSlide(next, generation: generation + 1)
     }
     mutating func prepare(_ next: EditorPanel?, drawer: CGFloat, motion: CanvasMotion) {
         generation += 1

@@ -74,15 +74,30 @@ struct ActiveTabShape: Shape {
 /// opacity stays 1, so the page is there even if the animation never runs.
 @MainActor enum TabCrossFade {
     static let duration: CFTimeInterval = 0.15
-    private static var requested: CFTimeInterval?
+    private static var gate = Gate()
 
-    static func request() { requested = CACurrentMediaTime() }
+    static func request() { gate.request(at: CACurrentMediaTime()) }
 
-    /// True once, and only for the canvas that appears right after the request.
     static func consume() -> Bool {
-        defer { requested = nil }
-        guard let requested else { return false }
-        return CACurrentMediaTime() - requested < 1
+        gate.consume(at: CACurrentMediaTime(), reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+
+    /// During a burst of switches, show each new page immediately instead of repeatedly
+    /// fading up from a blank canvas. A consumed request can never affect a later page.
+    @MainActor struct Gate {
+        private var requested: CFTimeInterval?
+        private var lastSwitch: CFTimeInterval?
+
+        mutating func request(at time: CFTimeInterval) { requested = time }
+
+        mutating func consume(at time: CFTimeInterval, reduceMotion: Bool) -> Bool {
+            defer { requested = nil }
+            guard let requested, time - requested < 1 else { return false }
+            defer { lastSwitch = time }
+            guard !reduceMotion else { return false }
+            guard let lastSwitch else { return true }
+            return time - lastSwitch >= TabCrossFade.duration
+        }
     }
 }
 

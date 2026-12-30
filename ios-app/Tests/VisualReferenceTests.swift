@@ -173,12 +173,18 @@ import PDFKit
         XCTAssertEqual(store.item(notebook.id)?.pages.count, 6)
         XCTAssertEqual(store.item(board.id)?.kind, .whiteboard)
         await capture("ref-library-stacked", view: LibraryView().environmentObject(store), size: screen, topInset: 32)
+        let split = CGSize(width: 520, height: 820)
+        await capture("split-library", view: LibraryView().environmentObject(store), size: split, topInset: 32)
 
         let first: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Unbenannt", color: "#FFFFFF"))
         let second: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q3 Allg.", color: "#FFFFFF"))
         store.open(first.id)
 
         ToolSettingsStore.save(ToolSettings())
+        await capture("split-editor-ink", view: EditorView(bookID: first.id, startTool: .pen).environmentObject(store),
+                      size: split, topInset: 32, tab: first.title)
+        await capture("split-editor-pages", view: EditorView(bookID: first.id, startSidebar: .pages).environmentObject(store),
+                      size: split, topInset: 32)
         await capture("ref-editor-read-only", view: EditorView(bookID: first.id, startReadOnly: true).environmentObject(store), size: screen, topInset: 32, tab: first.title)
         XCTAssertFalse(ToolSettingsStore.load().readOnly, "The read-only capture must not be saved")
 

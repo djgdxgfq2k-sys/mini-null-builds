@@ -67,6 +67,21 @@ struct ToolbarLayout: Equatable {
     }
 
     func x(_ offset: CGFloat) -> CGFloat { centre + offset * scale }
+
+    /// Keep a slot's target fixed while its highlight expands. At split-view widths
+    /// the first target must also clear the read-only button immediately to its left.
+    func hitWidth(for item: ToolStripItem) -> CGFloat {
+        let preferred = item.showsChevron ? Self.expandedPill : ReferenceLayout.button
+        let pitch = ReferenceLayout.toolPitch * scale
+        let width = min(preferred, pitch)
+        return item == .lasso ? min(width, 2 * (x(item.offset) - Self.leftEnd)) : width
+    }
+
+    /// In photos 0884 and 0890 the 24 pt art is 8 pt left of the slot centre.
+    /// The chevron is centred 12 pt right and 1 pt below it.
+    static let expandedPill: CGFloat = 46
+    static let expandedIconX: CGFloat = -8
+    static let chevronOffset = CGSize(width: 12, height: 1)
 }
 
 /// The ink capsule of row 3: full width, or with one stroke button and as many colours as fit.

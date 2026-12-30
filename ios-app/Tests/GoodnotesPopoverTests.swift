@@ -212,6 +212,54 @@ private struct PopoverHarness: View {
         try await wait { window.rootViewController?.presentedViewController == nil }
     }
 
+    func testAnInterruptedOpeningStartsFadingOutImmediately() {
+        XCTAssertEqual(PopoverMotion.fadeOutDelay(interruptedOpening: true), 0)
+        XCTAssertEqual(PopoverMotion.fadeOutDelay(interruptedOpening: false), PopoverMotion.closeDuration / 2)
+    }
+
+    func testSegmentHighlightFollowsSelectionAndLeavesTheRimClear() throws {
+        for selected in [0, 2, 1, -1] {
+            let control = ReferenceSegmentedControl(titles: ["A", "B", "C"], selection: .constant(selected),
+                                                    height: 32, track: .black, pill: .white)
+                .frame(width: 300).environment(\.layoutDirection, .leftToRight)
+            let renderer = ImageRenderer(content: control)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.uiImage?.cgImage)
+            let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+            var pixels = [UInt8](repeating: 0, count: 300 * 32 * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 300, height: 32,
+                                                       bitsPerComponent: 8, bytesPerRow: 1200, space: space,
+                                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: 300, height: 32))
+            }
+            for index in 0..<3 {
+                let x = index * 100 + 50
+                XCTAssertEqual(pixels[x * 4], 0, "The track stays visible around every segment")
+                XCTAssertEqual(pixels[(5 * 300 + x) * 4] > 128, index == selected)
+            }
+        }
+    }
+
+    func testRepositioningRedrawsTheArrowAtTheSameSize() throws {
+        let background = GoodnotesPopoverBackground(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        background.arrowDirection = .up
+        background.arrowOffset = -40
+        background.layoutIfNeeded()
+        let first = try XCTUnwrap(background.outline)
+        XCTAssertTrue(first.contains(CGPoint(x: 120, y: 4)))
+        background.arrowOffset = 40
+        background.layoutIfNeeded()
+        let moved = try XCTUnwrap(background.outline)
+        XCTAssertFalse(moved.contains(CGPoint(x: 120, y: 4)))
+        XCTAssertTrue(moved.contains(CGPoint(x: 200, y: 4)))
+        background.arrowDirection = .down
+        background.layoutIfNeeded()
+        let flipped = try XCTUnwrap(background.outline)
+        XCTAssertTrue(flipped.contains(CGPoint(x: 200, y: 236)))
+        XCTAssertFalse(flipped.contains(CGPoint(x: 120, y: 236)))
+    }
+
     func testPopoverScalesAboutItsArrowTipInEveryDirection() {
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
         let expected: [(UIPopoverArrowDirection, CGPoint)] = [

@@ -3,6 +3,10 @@ import UIKit
 
 /// Timings measured frame by frame from the original toolbar.mp4 (25 fps).
 enum EditorMotion {
+    static func press(_ pressed: Bool) -> Animation {
+        .easeOut(duration: pressed ? 0.08 : 0.25)
+    }
+
     /// Selected-tool highlight cross-fades from the old to the new tool in about 3–4 frames.
     static let selection = Animation.easeInOut(duration: 0.15)
     /// The floating sub-toolbar fades in, cross-fades its contents and resizes its width in about 4 frames, without sliding.
@@ -111,11 +115,12 @@ struct ToolbarPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
-                RoundedRectangle(cornerRadius: 11).fill(Color.white.opacity(configuration.isPressed ? 0.28 : 0))
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.28 : 0))
                     .frame(width: 36, height: 36)
+                    .editorAnimation(EditorMotion.press(configuration.isPressed), value: configuration.isPressed)
             }
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: configuration.isPressed ? 0.08 : 0.25), value: configuration.isPressed)
     }
 }
 
@@ -144,11 +149,14 @@ struct WritingToolIcon: View {
 /// `.plain` only hit-tests the drawn pixels of a label, so taps between the thin lines of an icon or
 /// beside a title were lost. This style keeps the plain look but makes the whole label frame tappable.
 struct SolidPlainButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let feedback = EditorMotion.allowed(EditorMotion.press(configuration.isPressed), reduceMotion: reduceMotion)
+        // A release can coincide with a tab or tool change. Animate just the finger feedback.
+        return configuration.label
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.55 : 1)
-            .animation(.easeOut(duration: configuration.isPressed ? 0.08 : 0.25), value: configuration.isPressed)
+            .animation(feedback) { $0.opacity(configuration.isPressed ? 0.55 : 1) }
     }
 }
 extension ButtonStyle where Self == SolidPlainButtonStyle { static var solidPlain: SolidPlainButtonStyle { SolidPlainButtonStyle() } }

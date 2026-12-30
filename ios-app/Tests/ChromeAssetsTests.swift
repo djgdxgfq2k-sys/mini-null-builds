@@ -75,6 +75,62 @@ import XCTest
         }
     }
 
+    func testToolHitAreasStaySeparateAcrossSplitViewWidths() {
+        for points in 640...840 {
+            let layout = ToolbarLayout(available: CGFloat(points))
+            var previousEnd = ToolbarLayout.documentModeX + ReferenceLayout.button / 2
+            for slot in ToolStripItem.allCases {
+                let center = layout.x(slot.offset)
+                let width = layout.hitWidth(for: slot)
+                XCTAssertGreaterThanOrEqual(width, 39)
+                XCTAssertGreaterThanOrEqual(center - width / 2, previousEnd - 0.001, "\(points) pt, \(slot)")
+                previousEnd = center + width / 2
+            }
+            XCTAssertLessThanOrEqual(previousEnd, layout.x(ToolbarLayout.chevron) - 18)
+        }
+    }
+
+    func testExpandedLassoAndLaserArtworkMatchesPhotoCentres() {
+        let layout = ToolbarLayout(available: 1180)
+        let slots: [(ToolStripItem, CGFloat)] = [(.lasso, 403.5), (.laser, 608)]
+        for (slot, center) in slots {
+            XCTAssertEqual(layout.hitWidth(for: slot), 46)
+            XCTAssertEqual(layout.x(slot.offset) + ToolbarLayout.expandedIconX, center - 8)
+            XCTAssertEqual(layout.x(slot.offset) + ToolbarLayout.chevronOffset.width, center + 12)
+        }
+    }
+
+    func testBorrowedToolKeepsOneSlotAndRespectsHiddenLaserWhenDone() {
+        var settings = ToolSettings()
+        for tool in [EditorTool.text, .elements, .hand] {
+            settings.tool = tool
+            XCTAssertEqual(ToolStripItem.displayed(settings), ToolStripItem.allCases)
+            settings.toolbarTools.remove(.laser)
+            XCTAssertEqual(ToolStripItem.displayed(settings), ToolStripItem.allCases)
+            settings.tool = .pen
+            XCTAssertFalse(ToolStripItem.displayed(settings).contains(.laser))
+            settings.toolbarTools.insert(.laser)
+        }
+    }
+
+    func testEraserModeChangesBothCatalogAndFallbackArtwork() throws {
+        var settings = ToolSettings()
+        let names: [EraserStyle: String] = [.stroke: "stroke", .precision: "precision", .standard: "standard"]
+        for (style, suffix) in names {
+            settings.eraserStyle = style
+            let asset = ToolStripItem.eraser.asset(settings)
+            XCTAssertEqual(asset, "newToolbar/eraser/eraser_" + suffix)
+            for name in [asset, asset + "_selected"] {
+                if let toolbar = OriginalAssets.toolbar {
+                    XCTAssertNotNil(OriginalAssets.image(name, in: toolbar), name)
+                }
+                let kind = try XCTUnwrap(EditorGlyph.kind(for: name))
+                guard case .eraser(let rendered) = kind else { return XCTFail(name) }
+                XCTAssertEqual(rendered, style)
+            }
+        }
+    }
+
     func testWritingButtonRemembersTheLastWritingTool() {
         var settings = ToolSettings()
         XCTAssertEqual(ToolStripItem.writing.tool(settings), .pen)
@@ -152,6 +208,33 @@ import XCTest
         let names = ["newToolbar/document_mode", "nexus/agent", "mediaAndDevices/microphone-01", "newToolbar/accessories3",
                      "newToolbar/writing_tools/writing_tools", "newToolbar/shapes", "newToolbar/laser_pointer_selected"]
         for name in names { XCTAssertNotNil(EditorGlyph.kind(for: name), name) }
+    }
+
+    func testSelectedVectorToolsRenderTheirColourAccents() throws {
+        let samples: [(EditorGlyph.Kind, Int, Int, Int)] = [
+            (.writingPen, 0, 194, 223), (.eraser(.stroke), 0, 194, 223),
+            (.lassoRectangle, 185, 244, 254), (.lassoFreehand, 185, 244, 254),
+            (.shapes, 200, 218, 116), (.laser, 229, 1, 9)
+        ]
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        for (kind, red, green, blue) in samples {
+            let renderer = ImageRenderer(content: EditorGlyph(kind: kind).selectedArtwork)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.uiImage?.cgImage)
+            XCTAssertEqual(image.width, 48)
+            XCTAssertEqual(image.height, 48)
+            var pixels = [UInt8](repeating: 0, count: 48 * 48 * 4)
+            pixels.withUnsafeMutableBytes { bytes in
+                let context = CGContext(data: bytes.baseAddress, width: 48, height: 48, bitsPerComponent: 8,
+                                        bytesPerRow: 48 * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: 48, height: 48))
+            }
+            let hasAccent = stride(from: 0, to: pixels.count, by: 4).contains { i in
+                pixels[i + 3] > 245 && abs(Int(pixels[i]) - red) < 10 &&
+                    abs(Int(pixels[i + 1]) - green) < 10 && abs(Int(pixels[i + 2]) - blue) < 10
+            }
+            XCTAssertTrue(hasAccent, "\(kind)")
+        }
     }
 
     func testFreshInstallMatchesThePhotos() {

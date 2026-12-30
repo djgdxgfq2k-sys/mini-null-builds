@@ -252,35 +252,115 @@ enum InkColorSlots {
         if [.geometry, .elements].contains(settings.tool) { return "Farbe" }
         return "Füller-Farbe"
     }
+    private func pickCustomColor() {
+        custom = Color(hex: settings.color)
+        customSheet = true
+    }
+
+    private var header: some View {
+        let fill = Color(referenceHex: "#232525")
+        let bright = Color(referenceHex: "#444649")
+        let rim = LinearGradient(colors: [bright, Color(referenceHex: "#282A2B"), bright],
+                                 startPoint: .topLeading, endPoint: .bottomTrailing)
+        // Equal side columns keep the title centred under the arrow with either button label.
+        return HStack(spacing: 0) {
+            Button(action: pickCustomColor) {
+                OriginalIcon(name: "newToolbar/tool_settings", size: 24)
+                    .frame(width: 44, height: 44)
+                    .background(fill, in: Circle())
+                    .overlay { Circle().strokeBorder(rim, lineWidth: 0.75) }
+            }
+            .accessibilityLabel("Eigene Farbe auswählen")
+            .frame(width: 117, alignment: .leading)
+            Text(title).font(.reference(17, .semibold)).referenceTracking(17, .semibold)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+            Button {
+                editing.toggle()
+                if editing { tab = 1 }
+            } label: {
+                Text(editing ? "Fertig" : "Bearbeiten")
+                    .contentTransition(.opacity)
+                    .editorAnimation(EditorMotion.selection, value: editing)
+                    .font(.reference(17, .medium)).referenceTracking(17, .medium)
+                    .frame(width: 117, height: 44)
+                    .background(fill, in: Capsule())
+                    .overlay { Capsule().strokeBorder(rim, lineWidth: 0.75) }
+            }
+        }
+        .foregroundStyle(Color(referenceHex: "#F3F4F5"))
+        .padding(10)
+    }
+
+    private func colorButton(_ color: String, selected: Bool) -> some View {
+        let removing = editing && tab == 1
+        return Button {
+            if removing { palette.remove(color) }
+            else { settings.color = color; palette.remember(color) }
+        } label: {
+            Circle()
+                .fill(Color(hex: color).shadow(.inner(color: .black.opacity(0.2), radius: 1, x: 0, y: 1)))
+                .frame(width: 24, height: 24)
+                .overlay {
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(UIColor(hex: color).isLight ? Color.black.opacity(0.85) : .white)
+                            .transition(.opacity)
+                    }
+                }
+                .editorAnimation(EditorMotion.selection, value: selected)
+                .overlay(alignment: .topTrailing) {
+                    if removing {
+                        Image(systemName: "minus.circle.fill").font(.system(size: 13))
+                            .foregroundStyle(.white, .red).offset(x: 5, y: -5)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(removing ? "Farbe löschen \(color)" : color)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var grid: some View {
+        let items = colors
+        let selected = InkColorSlots.index(of: settings.color, in: items)
+        let count = items.count + (tab == 2 ? 0 : 1)
+        // 44 pt targets on the measured 48 pt pitch. Swatch centres stay at x = 37, 85, ...
+        return ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 4), count: 8), spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, color in
+                    colorButton(color, selected: index == selected)
+                }
+                if tab != 2 {
+                    Button(action: pickCustomColor) {
+                        Circle().strokeBorder(Theme.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                            .frame(width: 24, height: 24)
+                            .overlay { Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Theme.secondary) }
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }.accessibilityLabel("Farbe hinzufügen")
+                }
+            }
+            .padding(.horizontal, 15)
+            .editorAnimation(EditorMotion.options, value: items)
+            .editorAnimation(EditorMotion.options, value: editing)
+        }
+        .frame(height: max(176, min(320, CGFloat((count + 7) / 8) * 48 - 4)))
+        .padding(.top, 19).padding(.bottom, 20)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button { custom = Color(hex: settings.color); customSheet = true } label: {
-                    OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 44, height: 44).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
-                }.accessibilityLabel("Eigene Farbe auswählen")
-                Spacer(minLength: 0); Text(title).font(.reference(17, .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").contentTransition(.opacity).editorAnimation(EditorMotion.selection, value: editing).font(.reference(17)).frame(width: 117, height: 44).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
-            }.padding(.horizontal, 10).padding(.vertical, 10)
-            ReferenceSegmentedControl(titles: ["Voreinstellungen", "Angepasst", "Vorherige"], selection: $tab).padding(.horizontal, 25).padding(.top, 12)
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 24), count: 8), spacing: 24) {
-                    ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
-                        Button {
-                            if editing && tab == 1 { palette.remove(color) }
-                            else { settings.color = color; palette.remember(color) }
-                        } label: {
-                            InkColorSwatch(color: color, selected: settings.color == color, diameter: 24)
-                                .frame(width: 24, height: 24)
-                                .overlay(alignment: .topTrailing) { if editing && tab == 1 { Image(systemName: "minus.circle.fill").font(.system(size: 13)).foregroundStyle(.white, .red).offset(x: 5, y: -5) } }
-                        }.accessibilityLabel(color).accessibilityAddTraits(settings.color == color ? .isSelected : [])
-                    }
-                    if tab != 2 {
-                        Button { custom = Color(hex: settings.color); customSheet = true } label: { Circle().strokeBorder(Theme.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 24, height: 24).overlay { Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Theme.secondary) } }.accessibilityLabel("Farbe hinzufügen")
-                    }
-                }.padding(.horizontal, 25).padding(.vertical, 6)
-                    .editorAnimation(EditorMotion.options, value: colors)
-                    .editorAnimation(EditorMotion.options, value: editing)
-            }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 23).padding(.bottom, 24)
+            header
+            ReferenceSegmentedControl(titles: ["Voreinstellungen", "Angepasst", "Vorherige"], selection: $tab,
+                                      font: .reference(12), tracking: ReferenceFont.tracking(for: 12, available: ReferenceFont.isAvailable))
+                .padding(.horizontal, 25).padding(.top, 12)
+            // Each collection opens at the top. Cross-fade it as a unit so the old
+            // swatches never interpolate through colours that aren't in either list.
+            grid.id(tab).transition(.opacity)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
                     Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).toggleStyle(.reference).frame(height: 32)

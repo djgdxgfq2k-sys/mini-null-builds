@@ -8,7 +8,7 @@ struct ReferenceToggleStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            withAnimation(EditorMotion.allowed(.easeInOut(duration: 0.18))) { configuration.isOn.toggle() }
+            configuration.isOn.toggle()
         } label: {
             HStack(spacing: 8) {
                 if showsLabel {
@@ -37,13 +37,22 @@ struct ReferenceSwitch: View {
 
     var body: some View {
         ZStack(alignment: isOn ? .trailing : .leading) {
-            Capsule().fill(isOn ? Theme.toggleGreen : Color(hex: "#66686A"))
+            Capsule().fill(isOn ? Theme.toggleGreen : Color(referenceHex: "#636568"))
             Capsule().fill(Color.white)
                 .frame(width: Self.knob.width, height: Self.knob.height)
                 .padding(2)
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .opacity(isEnabled ? 1 : 0.4)
+        // Keep the knob and track in sync on external changes, without animating the entire form.
+        .editorAnimation(.easeInOut(duration: 0.18), value: isOn)
+    }
+}
+
+private struct SelectedSegmentBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
     }
 }
 
@@ -56,7 +65,6 @@ struct ReferenceSegmentedControl: View {
     var pill: Color = Color(hex: "#68696F")
     var font: Font = .reference(13, .medium)
     var tracking: CGFloat = ReferenceFont.tracking(for: 13, available: ReferenceFont.isAvailable, weight: .medium)
-    @Namespace private var pillSpace
 
     var body: some View {
         // The 4 pt between pills and the 2 pt rim belong to the segments, so no tap falls between them.
@@ -66,6 +74,19 @@ struct ReferenceSegmentedControl: View {
             }
         }
         .frame(height: height)
+        // One persistent pill behind every title. Tapping the far segment can no longer
+        // paint over the middle label, even when the previous slide is still settling.
+        .backgroundPreferenceValue(SelectedSegmentBounds.self) { anchor in
+            GeometryReader { proxy in
+                if let anchor {
+                    let rect = proxy[anchor]
+                    Capsule().fill(pill)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                }
+            }
+            .allowsHitTesting(false)
+        }
         .background(track, in: Capsule())
         // Also when the selection is set from outside.
         .editorAnimation(EditorMotion.options, value: selection)
@@ -74,7 +95,7 @@ struct ReferenceSegmentedControl: View {
     private func segment(_ index: Int, title: String) -> some View {
         let selected: Bool = selection == index
         return Button {
-            withAnimation(EditorMotion.allowed(EditorMotion.options)) { selection = index }
+            if !selected { selection = index }
         } label: {
             Text(title)
                 .font(font)
@@ -82,10 +103,7 @@ struct ReferenceSegmentedControl: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: height - 4)
-                // One capsule that glides to the chosen segment.
-                .background {
-                    if selected { Capsule().fill(pill).matchedGeometryEffect(id: "pill", in: pillSpace) }
-                }
+                .anchorPreference(key: SelectedSegmentBounds.self, value: .bounds) { selected ? $0 : nil }
                 .padding(2)
                 .contentShape(Rectangle())
         }

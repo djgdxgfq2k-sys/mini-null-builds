@@ -7,6 +7,7 @@ import PhotosUI
     @EnvironmentObject private var store: LibraryStore
     @State private var folder: String?
     @State private var sidebarShown = true
+    @State private var compactSidebarShown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var newPopover = false
     @State private var notebookCreation = false
@@ -144,7 +145,9 @@ import PhotosUI
     private var libraryBody: some View {
         ZStack {
             libraryContent
-                .blur(radius: creatingFolder ? 30 : 0).allowsHitTesting(!creatingFolder).accessibilityHidden(creatingFolder)
+                .blur(radius: creatingFolder ? 30 : 0)
+                .allowsHitTesting(!creatingFolder)
+                .accessibilityHidden(creatingFolder || activeMenu != nil)
             if creatingFolder {
                 FolderCreationView(onDismiss: { creatingFolder = false }) { name, color, symbol in
                     if var item = store.add(title: name, parent: folder, folder: true, color: color) { item.symbol = symbol; store.update(item, deferred: true); land(item.id, color: color, symbol: symbol) }
@@ -153,14 +156,21 @@ import PhotosUI
                 .zIndex(1)
             }
             if let flight {
-                LibraryFolderFlightView(flight: flight) { self.flight = nil; landingID = nil }
+                LibraryFolderFlightView(flight: flight) { finishLanding(flight.id) }
                     .id(flight.id)
                     .transition(.identity)
                     .zIndex(2)
             }
         }
         .animation(LibraryMotion.animation(LibraryMotion.overlay), value: creatingFolder)
-        .overlayPreferenceValue(LibraryMenuAnchorKey.self) { anchors in menuOverlay(anchors).animation(LibraryMotion.animation(LibraryMotion.menuOpen), value: activeMenu) }
+        .onChange(of: canFly) { _, enabled in
+            if !enabled, let landingID { finishLanding(landingID) }
+        }
+        .overlayPreferenceValue(LibraryMenuAnchorKey.self) { anchors in
+            menuOverlay(anchors)
+                .allowsHitTesting(activeMenu != nil)
+                .animation(LibraryMotion.resolve(LibraryMotion.menuOpen, reduceMotion: reduceMotion), value: activeMenu)
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .zip, .folder, UTType(importedAs: "com.goodnotesapp.goodnotes.v5"), UTType(exportedAs: "studio.nullmini.notebook")], allowsMultipleSelection: true) { result in
             Task { await importSelection(result) }
         }
@@ -171,7 +181,7 @@ import PhotosUI
                     else { ProgressView("Notizbuch importieren …") }
                 }
                 .padding(24).background(Theme.pill, in: RoundedRectangle(cornerRadius: 16)).overlay { RoundedRectangle(cornerRadius: 16).stroke(Theme.border) }
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .transition(LibraryMotion.transition(.opacity.combined(with: .scale(scale: 0.96))))
             }
         }
         .animation(LibraryMotion.animation(LibraryMotion.cross), value: importBusy)
@@ -218,6 +228,7 @@ import PhotosUI
         .sheet(item: $editing) { action in editSheet(action) }
         .onAppear { AutoBackupCoordinator.shared.start() }
         .onChange(of: store.active) { _, active in
+            if let landingID { finishLanding(landingID) }
             if active == nil {
                 thumbnailRevision += 1
                 openingID = nil
@@ -237,13 +248,9 @@ import PhotosUI
     private func menuOverlay(_ anchors: [LibraryMenuKind: Anchor<CGRect>]) -> some View {
         GeometryReader { geometry in
             if let activeMenu, let anchor = anchors[activeMenu], !creatingFolder {
-                let bounds = geometry[anchor]
-                let height: CGFloat = activeMenu == .filter ? 118 : 288
-                let left = activeMenu == .filter ? bounds.minX : bounds.maxX + 7.5 - 224
-                let x = min(max(16, left), max(16, geometry.size.width - 240))
-                let y = min(max(0, bounds.minY - 6), max(0, geometry.size.height - height - 16))
-                let origin = UnitPoint(x: bounds.midX / max(1, geometry.size.width), y: bounds.midY / max(1, geometry.size.height))
+                let placement = LibraryMenuPlacement(menu: activeMenu, button: geometry[anchor], available: geometry.size)
                 Color.clear.contentShape(Rectangle()).onTapGesture { self.activeMenu = nil }
+                    .accessibilityHidden(true)
                 Group {
                     if activeMenu == .filter {
                         LibraryFilterMenu(selected: filter) { filter = $0; self.activeMenu = nil }
@@ -253,9 +260,14 @@ import PhotosUI
                             self.activeMenu = nil
                         })
                     }
-                }.position(x: x + 112, y: y + height / 2)
-                    .id(activeMenu)
-                    .transition(LibraryMotion.menuTransition(anchor: origin))
+                }
+                .libraryMenuSurface(size: placement.frame.size)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { self.activeMenu = nil }
+                .id(activeMenu)
+                .transition(LibraryMotion.menuTransition(anchor: placement.anchor, reduceMotion: reduceMotion))
+                .position(x: placement.frame.midX, y: placement.frame.midY)
             }
         }
     }
@@ -292,28 +304,55 @@ import PhotosUI
         let visible = self.visible
         let favoritePages = self.favoritePages
         return GeometryReader { geo in
-            let docked: Bool = sidebarShown && geo.size.width > 800
+            let layout = LibrarySidebarLayout(width: geo.size.width, pinned: sidebarShown, drawerOpen: compactSidebarShown)
             HStack(spacing: 0) {
-                if docked {
-                    sidebar.frame(width: ReferenceLayout.sidebar).background(sidebarBackground)
-                        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.2), lineWidth: 0.75) }
-                        .padding(.leading, 10).padding(.bottom, 10)
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .leading))
-                }
+                if layout.docked { sidebarPanel(layout) }
                 VStack(alignment: .leading, spacing: 0) {
-                    topChrome
+                    topChrome(layout)
                     // The whole surface below the top buttons pushes, fades and scrolls as one.
                     ZStack(alignment: .top) {
-                        libraryPage(visible, favoritePages: favoritePages, docked: docked)
+                        libraryPage(visible, favoritePages: favoritePages, docked: layout.docked)
                             .id(locationKey)
                             .transition(motion.transition(reduceMotion: reduceMotion))
-                    }.clipped()
+                    }
+                    .clipped()
+                    // Both pages exist during a push. Only the stationary clip
+                    // describes which covers are visible during an interrupted push.
+                    .libraryFrame("viewport")
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.foregroundStyle(.white).tint(Theme.accent).buttonStyle(.solidPlain)
-                .animation(LibraryMotion.animation(EditorMotion.sidebar), value: sidebarShown)
-                .onChange(of: query) { _, next in scheduleContentSearch(for: next) }
-                .onDisappear { contentSearchTask?.cancel() }
+            }
+            .accessibilityHidden(layout.floating)
+            .overlay(alignment: .leading) {
+                if layout.floating {
+                    sidebarDrawer(layout)
+                }
+            }
+            .foregroundStyle(.white).tint(Theme.accent).buttonStyle(.solidPlain)
+            .animation(reduceMotion ? nil : LibraryMotion.animation(EditorMotion.sidebar), value: sidebarShown)
+            .animation(LibraryMotion.resolve(EditorMotion.sidebar, reduceMotion: reduceMotion), value: compactSidebarShown)
+            .onChange(of: layout.compact) { _, _ in compactSidebarShown = false }
+            .onChange(of: query) { _, next in scheduleContentSearch(for: next) }
+            .onDisappear { contentSearchTask?.cancel() }
         }.background(Theme.library.ignoresSafeArea())
+    }
+
+    @ViewBuilder private func sidebarDrawer(_ layout: LibrarySidebarLayout) -> some View {
+        Color.black.opacity(0.42).ignoresSafeArea()
+            .onTapGesture { compactSidebarShown = false }
+            .accessibilityHidden(true)
+            .transition(.opacity)
+        sidebarPanel(layout)
+            .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
+            .accessibilityAction(.escape) { compactSidebarShown = false }
+    }
+
+    private func sidebarPanel(_ layout: LibrarySidebarLayout) -> some View {
+        sidebar
+            .frame(width: layout.panelWidth)
+            .background(sidebarBackground)
+            .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.2), lineWidth: 0.75).allowsHitTesting(false) }
+            .padding(.leading, 10).padding(.bottom, 10)
+            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .leading))
     }
     @ViewBuilder private func libraryPage(_ visible: [LibraryItem], favoritePages: [FavoritePage], docked: Bool) -> some View {
         if librarySection == "Marketplace" || librarySection == "Geteilt" {
@@ -332,6 +371,7 @@ import PhotosUI
     }
     private func documentPage(_ visible: [LibraryItem], favoritePages: [FavoritePage], docked: Bool) -> some View {
         let arrangement = LibraryArrangement(ids: favoritePages.map(\.id) + visible.map(\.id), list: listLayout)
+        let location = locationKey
         return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -353,12 +393,17 @@ import PhotosUI
                 }
             }.scrollIndicators(.hidden)
             .scrollBounceBehavior(.always)
-            .libraryFrame("viewport")
             .onAppear {
-                guard let target = restore else { return }
-                reader.scrollTo(target.itemID, anchor: UnitPoint(x: 0.5, y: target.anchor))
+                guard location == locationKey, let target = restore else { return }
                 // Once only: a later reappearance must not jump the grid.
                 restore = nil
+                guard arrangement.ids.contains(target.itemID) else { return }
+                // Place the parent immediately. Only its horizontal slide should animate.
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    reader.scrollTo(target.itemID, anchor: UnitPoint(x: 0.5, y: target.anchor))
+                }
             }
         }
     }
@@ -367,14 +412,17 @@ import PhotosUI
     }
     /// The large title shrinks and fades as it scrolls away; a small one then appears beside the buttons.
     private var scrollingTitle: some View {
-        largeTitle
+        let shrink: CGFloat = reduceMotion ? 0 : 0.12
+        let location = locationKey
+        return largeTitle
             .visualEffect { content, proxy in
                 let progress: CGFloat = LibraryMotion.titleProgress(minY: proxy.frame(in: .scrollView(axis: .vertical)).minY)
-                return content.opacity(Double(1 - progress)).scaleEffect(1 - 0.12 * progress, anchor: .leading)
+                return content.opacity(Double(1 - progress)).scaleEffect(1 - shrink * progress, anchor: .leading)
             }
             .onGeometryChange(for: Bool.self) { proxy in
                 LibraryMotion.titleProgress(minY: proxy.frame(in: .scrollView(axis: .vertical)).minY) >= 1
             } action: { collapsed in
+                guard location == locationKey else { return }
                 titleCollapsed = collapsed
             }
     }
@@ -418,9 +466,19 @@ import PhotosUI
             .mask { LinearGradient(stops: down, startPoint: .top, endPoint: .bottom) }
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
-    private var topChrome: some View {
+    private func topChrome(_ layout: LibrarySidebarLayout) -> some View {
         HStack(spacing: 12) {
-            if !sidebarShown { Button { sidebarShown = true } label: { sidebarToggleIcon.frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }.accessibilityLabel("Seitenleiste einblenden").transition(.opacity) }
+            if !layout.docked {
+                Button {
+                    if layout.compact { compactSidebarShown = true } else { sidebarShown = true }
+                } label: {
+                    sidebarToggleIcon.frame(width: 44, height: 44)
+                        .background(Color(hex: "#181818"), in: Circle())
+                        .overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) }
+                }
+                .accessibilityLabel("Seitenleiste einblenden")
+                .transition(.opacity)
+            }
             if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.accessibilityLabel("Zurück").libraryDimmed(.back, open: openControl).transition(.opacity) }
             Spacer()
             HStack(spacing: 0) {
@@ -445,16 +503,33 @@ import PhotosUI
             }.background(Color(hex: "#181818"), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
         }.padding(.horizontal, 10).frame(height: 44)
         // Centred on the whole bar, not between the unequal button groups.
-        .overlay { headerTitle }
-        .overlay(alignment: .leading) { collapsedTitle }
+        .overlay { headerTitle(docked: layout.docked) }
+        .overlay(alignment: .leading) { collapsedTitle(docked: layout.docked) }
     }
-    @ViewBuilder private var headerTitle: some View {
-        if folder != nil { Text(heading).font(.reference(17, .semibold)).referenceTracking(17, .semibold).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false).id(folder).transition(.opacity) }
+    private func headerTitle(docked: Bool) -> some View {
+        GeometryReader { proxy in
+            // Slide the name in the clear space between the two button groups.
+            // In a narrow window give up centring before clipping the name.
+            let leading: CGFloat = proxy.size.width >= 480 ? 180 : (docked ? 66 : 122)
+            ZStack {
+                if let folder {
+                    Text(heading).font(.reference(17, .semibold)).referenceTracking(17, .semibold)
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: .infinity)
+                        .id(folder)
+                        .transition(motion.transition(reduceMotion: reduceMotion))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .padding(.leading, leading).padding(.trailing, 180)
+        }
+        .allowsHitTesting(false)
     }
-    private var collapsedTitle: some View {
+    private func collapsedTitle(docked: Bool) -> some View {
         let shown: Bool = titleCollapsed && folder == nil && librarySection == nil
         return Text(heading).font(.reference(15, .semibold)).referenceTracking(15, .semibold).lineLimit(1)
-            .padding(.leading, sidebarShown ? 20 : 66)
+            .padding(.leading, docked ? 20 : 66).padding(.trailing, favorites ? 130 : 180)
             .opacity(shown ? 1 : 0)
             .animation(LibraryMotion.animation(LibraryMotion.cross), value: shown)
             .allowsHitTesting(false).accessibilityHidden(!shown)
@@ -557,7 +632,7 @@ import PhotosUI
     private var selectionToolbar: some View {
         HStack(spacing: 16) {
             Button("Abbrechen") { selecting = false; selectedIDs.removeAll() }
-            Text("\(visibleSelectedIDs.count) ausgewählt").font(.reference(13)).foregroundStyle(Theme.secondary).contentTransition(.numericText()).animation(LibraryMotion.animation(LibraryMotion.cross), value: visibleSelectedIDs.count)
+            Text("\(visibleSelectedIDs.count) ausgewählt").font(.reference(13)).foregroundStyle(Theme.secondary).contentTransition(reduceMotion ? .opacity : .numericText()).animation(LibraryMotion.animation(LibraryMotion.cross), value: visibleSelectedIDs.count)
             Spacer()
             Button("Alle auswählen") { selectedIDs = Set(visible.map(\.id)) }
             if trash {
@@ -591,7 +666,13 @@ import PhotosUI
     }
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack { Spacer(); Button { sidebarShown = false } label: { sidebarToggleIcon.frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 10)
+            HStack {
+                Spacer()
+                Button {
+                    if compactSidebarShown { compactSidebarShown = false } else { sidebarShown = false }
+                } label: { sidebarToggleIcon.frame(width: 44, height: 44) }
+                    .accessibilityLabel("Seitenleiste ausblenden")
+            }.padding(.horizontal, 10).padding(.bottom, 10)
             sideButton("Dokumente", symbol: "folder.fill", selected: !favorites && !trash && librarySection == nil) { navigate() }
             sideButton("Favoriten", symbol: "bookmark", selected: favorites) { navigate(favorites: true) }
             sideButton("Geteilt", symbol: "person.2", selected: librarySection == "Geteilt") { navigate(section: "Geteilt") }
@@ -600,7 +681,10 @@ import PhotosUI
         }.frame(maxHeight: .infinity)
     }
     private func sideButton(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            compactSidebarShown = false
+            action()
+        } label: {
             HStack(spacing: 8.5) {
                 if let asset = ["Dokumente": "documents", "Favoriten": "favorite", "Geteilt": "shared-documents", "Marketplace": "marketplace"][title] {
                     // The tint only reaches the system-symbol fallback; catalog art keeps its own colours.
@@ -612,6 +696,7 @@ import PhotosUI
                 // The selection pill and its coloured icon change at once; only the content fades.
                 .animation(nil, value: selected)
         }.padding(.horizontal, 16)
+            .accessibilityAddTraits(selected ? .isSelected : [])
     }
     /// Catalog art when available. The favourites stand-in adds the star that SF's bookmark lacks.
     private func sidebarIcon(_ title: String, asset: String, selected: Bool) -> some View {
@@ -643,13 +728,16 @@ import PhotosUI
     private var locationKey: String { (folder ?? "root") + (trash ? "/trash" : "") + (favorites ? "/favorites" : "") + (librarySection ?? "") }
     /// The motion is set one turn before the location, so the leaving page already knows which way to go.
     private func relocate(_ next: LibraryPageMotion, _ apply: @escaping @MainActor () -> Void) {
+        if let landingID { finishLanding(landingID) }
+        pressedID = nil
         motion = next
         navigationGeneration += 1
         let generation = navigationGeneration
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard navigationGeneration == generation else { return }
-                withAnimation(LibraryMotion.animation(next == .fade ? LibraryMotion.section : LibraryMotion.push)) { apply() }
+                let animation = LibraryMotion.resolve(next == .fade ? LibraryMotion.section : LibraryMotion.push, reduceMotion: reduceMotion)
+                withAnimation(animation) { apply() }
             }
         }
     }
@@ -672,24 +760,37 @@ import PhotosUI
         let anchor = LibraryMotion.restoreAnchor(itemTop: cell.minY - viewport.minY, itemHeight: cell.height, viewport: viewport.height)
         returnPositions[key] = LibraryReturnPosition(itemID: itemID, anchor: anchor)
     }
+    private var canFly: Bool {
+        LibraryMotion.canFly(listLayout: listLayout, reduceMotion: reduceMotion)
+    }
+
     /// Hands the picture shown in the library to the root view, which grows it over the opening editor.
     private func prepareCover(bookID: String, page: NotebookPage?, sourceKey: String, cover: Bool) {
+        guard canFly else { LibraryOpening.shared.end(); return }
         let image: UIImage? = page.flatMap { NotebookThumbnail.lastShown(page: $0, directory: store.directory(bookID), cover: cover) }
         LibraryOpening.shared.begin(itemID: bookID, sourceKey: sourceKey, image: image, visible: LibraryOpening.shared.frame("viewport") ?? .zero)
     }
+    /// A delayed layout or interrupted spring must never clear a newer folder.
+    private func finishLanding(_ id: String) {
+        guard landingID == id else { return }
+        landingID = nil
+        flight = nil
+    }
+
     /// The new folder shrinks from the creation screen into its place in the grid.
     private func land(_ id: String, color: String, symbol: String?) {
-        guard !LibraryMotion.captureRun, !LibraryMotion.reducesMotion, !listLayout,
-              let from = LibraryOpening.shared.frame("new-folder") else { return }
+        if let landingID { finishLanding(landingID) }
+        guard canFly, let from = LibraryOpening.shared.frame("new-folder") else { return }
         landingID = id
         // The new cell is hidden while the folder flies to it, and must show even if the flight never runs.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1))
-            if landingID == id { landingID = nil; flight = nil }
+            finishLanding(id)
         }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(80))
-            guard let to = LibraryMotion.coverSource(frame: LibraryOpening.shared.frame(id), visible: LibraryOpening.shared.frame("viewport") ?? .zero) else { landingID = nil; return }
+            guard landingID == id else { return }
+            guard canFly, let to = LibraryMotion.coverSource(frame: LibraryOpening.shared.frame(id), visible: LibraryOpening.shared.frame("viewport") ?? .zero) else { finishLanding(id); return }
             flight = LibraryFolderFlight(id: id, color: color, symbol: symbol, from: from, to: to)
         }
     }
@@ -818,16 +919,22 @@ import PhotosUI
     }
     /// The title alone is centred on the cell; the chevron hangs 7 pt to its right.
     private func cardTitle(_ item: LibraryItem) -> some View {
-        // Two lines sit 19.5 apart; the inner overlay keeps the chevron beside the widest line.
-        Text(item.title).font(.system(size: 13.5)).lineLimit(2).lineSpacing(3.4).multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 16.5, alignment: .top)
-            .overlay(alignment: .trailing) {
-                if !selecting { chevron(item, card: true).offset(x: 24) }
-            }
-            .frame(maxWidth: 132)
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
+        // The title and chevron share press feedback, but the arrow stays on the chevron.
+        Button {
+            if selecting { open(item) } else { contextID = item.id }
+        } label: {
+            Text(item.title).font(.reference(13.5)).lineLimit(2).lineSpacing(3.4).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 16.5, alignment: .top)
+                .overlay(alignment: .trailing) {
+                    if !selecting { optionsAnchor(item, card: true).offset(x: 24) }
+                }
+                .frame(maxWidth: 132)
+                .padding(.horizontal, 24)
+                .padding(.top, 20)
+        }
+        .accessibilityLabel(selecting ? item.title : "Optionen für \(item.title)")
+        .accessibilityAddTraits(selecting && selectedIDs.contains(item.id) ? .isSelected : [])
     }
     @ViewBuilder private func cardArtwork(_ item: LibraryItem) -> some View {
         if item.folder {
@@ -863,7 +970,7 @@ import PhotosUI
             Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 19))
                 .foregroundStyle(Theme.accent)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                 .animation(LibraryMotion.animation(LibraryMotion.cross), value: selectedIDs.contains(item.id))
                 .frame(width: 30, height: 30)
         }
@@ -883,11 +990,56 @@ import PhotosUI
             .allowsHitTesting(false)
     }
     private func itemRow(_ item: LibraryItem) -> some View {
-        HStack(spacing: 16) {
-            Button { open(item) } label: { HStack(spacing: 16) { Image(systemName: item.folder ? (item.symbol ?? "folder.fill") : "book.closed.fill").font(.system(size: 26)).foregroundStyle(Color(hex: item.color)).libraryFrame(item.id); VStack(alignment: .leading, spacing: 4) { Text(item.title).foregroundStyle(.white); if !query.isEmpty, let snippet = contentMatchSnippets[item.id] { Text(snippet).font(.caption).foregroundStyle(Theme.accent).lineLimit(1) }; Text(Theme.libraryDate.string(from: item.modified)).font(.caption).foregroundStyle(Theme.secondary) } }.frame(maxWidth: .infinity, alignment: .leading) }
-            Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: { Image(systemName: selecting ? (selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") : (item.favorite ? "star.fill" : "star")).foregroundStyle(selecting ? Theme.accent : Theme.secondary) }
-            if !selecting { chevron(item) }
-        }.padding(.vertical, 14)
+        let selected = selectedIDs.contains(item.id)
+        let checkmark = selected ? "checkmark.circle.fill" : "circle"
+        let star = item.favorite ? "star.fill" : "star"
+        let starColor = item.favorite ? Color(referenceHex: "#C2513D") : Theme.secondary
+        let selectionAction = selected ? "Auswahl aufheben" : "Auswählen"
+        let favoriteAction = item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"
+        return HStack(spacing: 4) {
+            Button { open(item) } label: {
+                HStack(spacing: 12) {
+                    if item.folder {
+                        FolderArtwork(color: item.color, symbol: item.symbol)
+                            .frame(width: 42, height: 37).offset(y: 2)
+                    } else {
+                        Image(systemName: item.kind == .whiteboard ? "rectangle.on.rectangle" : "book.closed.fill")
+                            .font(.system(size: 26)).foregroundStyle(Color(hex: item.color))
+                            .frame(width: 42, height: 37)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.title).font(.reference(15, .medium)).lineLimit(2)
+                        if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
+                            Text(snippet).font(.reference(12)).foregroundStyle(Theme.accent).lineLimit(1)
+                        }
+                        Text(Theme.libraryDate.string(from: item.modified))
+                            .font(.reference(12)).foregroundStyle(Theme.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
+            }
+            .accessibilityAddTraits(selecting && selected ? .isSelected : [])
+            Button {
+                if selecting { open(item) } else { store.toggleFavorite(item.id) }
+            } label: {
+                Image(systemName: selecting ? checkmark : star)
+                    .font(.system(size: 18))
+                    .foregroundStyle(selecting ? Theme.accent : starColor)
+                    .contentTransition(.opacity)
+                    .frame(width: 44, height: 44)
+                    .animation(LibraryMotion.animation(LibraryMotion.cross), value: selecting ? selected : item.favorite)
+            }
+            .accessibilityLabel(selecting ? selectionAction : favoriteAction)
+            if !selecting {
+                Button { contextID = item.id } label: {
+                    optionsAnchor(item, card: false).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Optionen für \(item.title)")
+                .transition(.opacity)
+            }
+        }
+        .animation(LibraryMotion.animation(LibraryMotion.cross), value: selecting)
         .contextMenu { if !selecting { contextActions(item) } }
     }
     @ViewBuilder private func chevronLabel(card: Bool) -> some View {
@@ -898,9 +1050,9 @@ import PhotosUI
             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 24, height: 32)
         }
     }
-    private func chevron(_ item: LibraryItem, card: Bool = false) -> some View {
-        Button { contextID = item.id } label: { chevronLabel(card: card) }.accessibilityLabel("Optionen für \(item.title)")
-            .goodnotesPopover(isPresented: Binding(get: { contextID == item.id }, set: { if !$0 { contextID = nil } }), arrowEdge: .top) {
+    private func optionsAnchor(_ item: LibraryItem, card: Bool) -> some View {
+        chevronLabel(card: card)
+            .goodnotesPopover(isPresented: Binding(get: { contextID == item.id }, set: { if !$0 && contextID == item.id { contextID = nil } }), arrowEdge: .top) {
                 FolderMenuPopover(item: item, store: store) { show in itemOptions(item, show: show) }
             }
     }

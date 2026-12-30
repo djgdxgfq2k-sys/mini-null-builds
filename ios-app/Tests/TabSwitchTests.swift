@@ -4,6 +4,30 @@ import UIKit
 @testable import NullMini
 
 @MainActor final class TabSwitchTests: XCTestCase {
+    func testBurstOfTabSwitchesNeverRestartsFadeFromBlank() {
+        var gate = TabCrossFade.Gate()
+        gate.request(at: 0)
+        XCTAssertTrue(gate.consume(at: 0, reduceMotion: false))
+        XCTAssertFalse(gate.consume(at: 0.01, reduceMotion: false))
+        for time in [0.1, 0.2, 0.3] {
+            gate.request(at: time)
+            XCTAssertFalse(gate.consume(at: time, reduceMotion: false))
+        }
+        gate.request(at: 0.5)
+        XCTAssertTrue(gate.consume(at: 0.5, reduceMotion: false))
+    }
+
+    func testReducedMotionAndExpiredRequestsLeaveNoPendingFade() {
+        var gate = TabCrossFade.Gate()
+        gate.request(at: 0)
+        XCTAssertFalse(gate.consume(at: 0.01, reduceMotion: true))
+        XCTAssertFalse(gate.consume(at: 0.5, reduceMotion: false))
+        gate.request(at: 1)
+        XCTAssertFalse(gate.consume(at: 2, reduceMotion: false))
+        gate.request(at: 2.01)
+        XCTAssertTrue(gate.consume(at: 2.02, reduceMotion: false))
+    }
+
     private func views<T: UIView>(in view: UIView) -> [T] {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(in: $0) as [T] }
     }

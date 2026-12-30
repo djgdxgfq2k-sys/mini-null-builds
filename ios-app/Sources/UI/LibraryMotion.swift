@@ -36,6 +36,12 @@ enum LibraryMotion {
     /// Screenshot captures must not be caught in the middle of an animation.
     static let captureRun: Bool = ProcessInfo.processInfo.arguments.contains("--screenshot")
 
+    /// Only grid thumbnails have matching artwork. A row icon (or an old cached
+    /// grid frame) must never be stretched into a full notebook cover.
+    static func canFly(listLayout: Bool, reduceMotion: Bool, capture: Bool = captureRun) -> Bool {
+        !listLayout && !reduceMotion && !capture
+    }
+
     /// The one place that respects Reduce Motion: movement becomes a short fade, captures get nothing.
     static func resolve(_ animation: Animation, reduceMotion: Bool, capture: Bool = captureRun) -> Animation? {
         if capture { return nil }
@@ -54,8 +60,9 @@ enum LibraryMotion {
     }
 
     /// A menu drawn by the library itself: grows out of its anchor from 15 % and shrinks back into it.
-    @MainActor static func menuTransition(anchor: UnitPoint) -> AnyTransition {
-        if reducesMotion { return .opacity }
+    static func menuTransition(anchor: UnitPoint, reduceMotion: Bool) -> AnyTransition {
+        if captureRun { return .identity }
+        if reduceMotion { return .opacity }
         let scale = AnyTransition.scale(scale: 0.15, anchor: anchor)
         return .asymmetric(
             insertion: scale.animation(menuOpen).combined(with: AnyTransition.opacity.animation(menuFade)),
@@ -76,17 +83,34 @@ enum LibraryMotion {
 
     /// The frame the cover can grow from, or nil for a plain fade (never laid out, or scrolled away).
     static func coverSource(frame: CGRect?, visible: CGRect) -> CGRect? {
-        guard let frame, frame.width > 1, frame.height > 1, visible.intersects(frame) else { return nil }
+        guard let frame, !frame.isInfinite, !frame.isEmpty, !visible.isEmpty else { return nil }
+        let overlap = visible.intersection(frame)
+        guard !overlap.isNull, overlap.width > 1, overlap.height > 1 else { return nil }
         return frame
     }
 
     /// Where the cover ends: about the page's place in the editor, centred, with the cover's own shape.
     static func coverTarget(source: CGRect, screen: CGSize) -> CGRect {
-        guard source.width > 0, source.height > 0 else { return .zero }
+        guard !source.isEmpty, !source.isInfinite, screen.width > 0, screen.height > 0 else { return .zero }
         let aspect = source.width / source.height
         let width = min(screen.width * 0.41, screen.height * 0.72 * aspect)
         let height = width / aspect
         return CGRect(x: (screen.width - width) / 2, y: (screen.height - height) / 2 + 10, width: width, height: height)
+    }
+}
+
+/// A compact window uses a temporary drawer without changing the user's wide-window preference.
+struct LibrarySidebarLayout: Equatable {
+    let compact: Bool
+    let docked: Bool
+    let floating: Bool
+    let panelWidth: CGFloat
+
+    init(width: CGFloat, pinned: Bool, drawerOpen: Bool) {
+        compact = width <= 800
+        docked = !compact && pinned
+        floating = compact && drawerOpen
+        panelWidth = max(0, min(ReferenceLayout.sidebar, width - 40))
     }
 }
 
@@ -111,6 +135,7 @@ enum LibraryPageMotion: Equatable {
     }
 
     func transition(reduceMotion: Bool) -> AnyTransition {
+        if LibraryMotion.captureRun { return .identity }
         if reduceMotion { return .opacity }
         if let insertion = insertionEdge, let removal = removalEdge {
             return .asymmetric(insertion: .move(edge: insertion), removal: .move(edge: removal))
@@ -134,7 +159,7 @@ extension View {
     func libraryDimmed(_ control: LibraryControl, open: LibraryControl?) -> some View {
         let dimmed: Bool = control.isDimmed(open: open)
         return opacity(dimmed ? LibraryMotion.dimmedOpacity : 1)
-            .animation(LibraryMotion.cross, value: dimmed)
+            .animation(LibraryMotion.captureRun ? nil : LibraryMotion.cross, value: dimmed)
     }
 
     /// Remembers where this view is on screen, without any state that would lay the grid out again.
@@ -191,7 +216,6 @@ struct LibraryOpeningCover: Identifiable, Equatable {
 struct LibraryOpeningCoverView: View {
     let cover: LibraryOpeningCover
     @State private var grown = false
-    @State private var faded = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -205,18 +229,20 @@ struct LibraryOpeningCoverView: View {
                 .clipShape(RoundedRectangle(cornerRadius: startScale > 0 ? 3 / startScale : 3))
                 .scaleEffect(grown ? 1 : startScale)
                 .position(grown ? end : start)
-                .opacity(faded ? 0 : 1)
+                // Scope the fade to opacity so the shorter curve never drives the zoom.
+                .animation(.linear(duration: LibraryMotion.coverFadeDuration)) { content in
+                    content.opacity(grown ? 0 : 1)
+                }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
-            withAnimation(LibraryMotion.open) { grown = true }
-            withAnimation(.linear(duration: LibraryMotion.coverFadeDuration)) { faded = true }
-        }
-        .task {
-            try? await Task.sleep(for: .milliseconds(Int(LibraryMotion.openDuration * 1000) + 60))
-            LibraryOpening.shared.end(cover.id)
+            withAnimation(LibraryMotion.open, completionCriteria: .removed) {
+                grown = true
+            } completion: {
+                LibraryOpening.shared.end(cover.id)
+            }
         }
     }
 }
@@ -246,10 +272,12 @@ struct LibraryFolderFlightView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { withAnimation(LibraryMotion.reflow) { landed = true } }
-        .task {
-            try? await Task.sleep(for: .milliseconds(450))
-            done()
+        .onAppear {
+            withAnimation(LibraryMotion.reflow, completionCriteria: .removed) {
+                landed = true
+            } completion: {
+                done()
+            }
         }
     }
 }

@@ -48,8 +48,9 @@ final class FadeSheetHost: UIHostingController<AnyView> {
         guard !UIAccessibility.isReduceMotionEnabled, let coordinator = transitionCoordinator,
               let card = presentationController?.presentedView else { return }
         UIView.performWithoutAnimation { card.transform = CGAffineTransform(scaleX: start, y: start) }
-        coordinator.animate(alongsideTransition: { _ in card.transform = CGAffineTransform(scaleX: end, y: end) },
-                            completion: { _ in card.transform = .identity })
+        let accepted = coordinator.animate(alongsideTransition: { _ in card.transform = CGAffineTransform(scaleX: end, y: end) },
+                                           completion: { _ in card.transform = .identity })
+        if !accepted { UIView.performWithoutAnimation { card.transform = .identity } }
     }
 }
 
@@ -57,6 +58,7 @@ final class FadeSheetHost: UIHostingController<AnyView> {
 @MainActor final class FadeSheetPresenter {
     private(set) var host: FadeSheetHost?
     private var wanted: AnyHashable?
+    private var generation: UInt = 0
     private weak var anchor: UIViewController?
     private var content: @MainActor () -> AnyView = { AnyView(EmptyView()) }
     private var reset: @MainActor () -> Void = {}
@@ -66,39 +68,45 @@ final class FadeSheetHost: UIHostingController<AnyView> {
         self.content = content
         self.reset = reset
         guard id != wanted else { return }
-        wanted = id
         close()
-        if id != nil { present(id: id, attempt: 0) }
+        wanted = id
+        if id != nil { present(generation: generation, attempt: 0) }
     }
 
     /// Takes the window away, after a sheet inside it that is just leaving.
     func close() {
+        // Even a new request with the same ID gets its own wait budget.
+        generation &+= 1
+        wanted = nil
         guard let old = host else { return }
         host = nil
-        dismiss(old, attempt: 0)
+        Self.dismiss(old, attempt: 0)
     }
 
-    private func dismiss(_ old: FadeSheetHost, attempt: Int) {
+    // The SwiftUI anchor can disappear halfway through presentation. Finish dismissing
+    // the outgoing host even when its coordinator has already been released.
+    private static func dismiss(_ old: FadeSheetHost, attempt: Int) {
         DispatchQueue.main.async {
             guard let presenting = old.presentingViewController, !old.isBeingDismissed else { return }
             if attempt < 40 && (old.isBeingPresented || old.presentedViewController?.isBeingDismissed == true) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.dismiss(old, attempt: attempt + 1) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { Self.dismiss(old, attempt: attempt + 1) }
                 return
             }
             presenting.dismiss(animated: true)
         }
     }
 
-    private func present(id: AnyHashable?, attempt: Int) {
+    private func present(generation: UInt, attempt: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.05)) { [weak self] in
-            guard let self, self.wanted == id, self.host == nil else { return }
+            guard let self, self.generation == generation, self.wanted != nil, self.host == nil else { return }
             var top: UIViewController? = self.anchor?.view.window?.rootViewController
-            while let next = top?.presentedViewController { top = next }
+            // Stop at the outgoing export, even if it is covered by its own options sheet.
+            while let next = top?.presentedViewController, !(top is FadeSheetHost) { top = next }
             // UIKit refuses a presentation while a menu, popover or alert is still leaving.
             let busy: Bool = top == nil || top?.isBeingDismissed == true || top?.isBeingPresented == true
                 || top is UIAlertController || top is FadeSheetHost || GoodnotesPopoverHost.isAnyOnScreen
             guard let top, !busy else {
-                if attempt < 40 { self.present(id: id, attempt: attempt + 1) }
+                if attempt < 40 { self.present(generation: generation, attempt: attempt + 1) }
                 else { self.wanted = nil; self.reset() }
                 return
             }

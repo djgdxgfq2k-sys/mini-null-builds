@@ -1,6 +1,40 @@
 import SwiftUI
 
-enum LibraryMenuKind: Hashable { case filter, layout }
+enum LibraryMenuKind: Hashable {
+    case filter, layout
+
+    // IMG_0862 / 0863 at 2×: the first row is centred 25 pt below the top.
+    static let width: CGFloat = 224
+    static let rowHeight: CGFloat = 34
+    static let inset: CGFloat = 8
+    static let separatorHeight: CGFloat = 17
+    static let filters = ["Alle", "Dokumente", "Ordner"]
+
+    var height: CGFloat {
+        let rows = self == .filter ? Self.filters.count : 3 + LibrarySort.allCases.count
+        let dividers: CGFloat = self == .filter ? 0 : 2
+        return 2 * Self.inset + CGFloat(rows) * Self.rowHeight + dividers * Self.separatorHeight
+    }
+}
+
+/// The panel and its scale anchor share a coordinate system, including after
+/// clamping to a small window or moving above the onscreen keyboard.
+struct LibraryMenuPlacement {
+    let frame: CGRect
+    let anchor: UnitPoint
+
+    init(menu: LibraryMenuKind, button: CGRect, available: CGSize) {
+        let margin: CGFloat = 16
+        let width = min(LibraryMenuKind.width, max(1, available.width - 2 * margin))
+        let height = min(menu.height, max(1, available.height - 2 * margin))
+        let left = menu == .filter ? button.minX - 2 : button.maxX + 8 - width
+        let x = max(margin, min(left, available.width - margin - width))
+        let y = max(margin, min(button.minY - 4, available.height - margin - height))
+        frame = CGRect(x: x, y: y, width: width, height: height)
+        anchor = UnitPoint(x: min(1, max(0, (button.midX - x) / width)),
+                           y: min(1, max(0, (button.midY - y) / height)))
+    }
+}
 
 struct LibraryMenuAnchorKey: PreferenceKey {
     static var defaultValue: [LibraryMenuKind: Anchor<CGRect>] = [:]
@@ -34,28 +68,27 @@ struct LibraryFilterMenu: View {
     let select: (String) -> Void
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(["Alle", "Dokumente", "Ordner"], id: \.self) { value in
+            ForEach(LibraryMenuKind.filters, id: \.self) { value in
                 Button { select(value) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 3) {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 14, alignment: .center)
                             .opacity(value == selected ? 1 : 0)
                         Text(value)
-                            .font(.reference(13)).referenceTracking(13)
+                            .font(.reference(13.5)).referenceTracking(13.5)
                             .foregroundStyle(.white)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(height: 38)
+                    .padding(.horizontal, 14)
+                    .frame(height: LibraryMenuKind.rowHeight)
                     .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(value == selected ? .isSelected : [])
             }
         }
-        .padding(.vertical, 8)
-        .libraryMenuSurface()
+        .padding(.vertical, LibraryMenuKind.inset)
     }
 }
 
@@ -83,15 +116,14 @@ struct LibraryLayoutMenu: View {
                 ) { setSort(criterion) }
             }
         }
-        .padding(.vertical, 8)
-        .libraryMenuSurface()
+        .padding(.vertical, LibraryMenuKind.inset)
     }
     private var separator: some View {
         Rectangle()
-            .fill(Color(hex: "#323235"))
-            .frame(height: 0.75)
-            .padding(.horizontal, 16)
-            .frame(height: 15)
+            .fill(.white.opacity(0.08))
+            .frame(height: 1)
+            .padding(.horizontal, 20)
+            .frame(height: LibraryMenuKind.separatorHeight)
     }
     private func row(
         _ title: String,
@@ -104,11 +136,11 @@ struct LibraryLayoutMenu: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 14, alignment: .center)
                     .opacity(selected ? 1 : 0)
-                    .padding(.trailing, 8)
+                    .padding(.trailing, 3.5)
                 Group {
                     if let symbol {
                         Image(systemName: symbol)
@@ -119,40 +151,34 @@ struct LibraryLayoutMenu: View {
                     }
                 }
                 .frame(width: 20, height: 20, alignment: .center)
-                .padding(.trailing, 10)
+                .padding(.trailing, 10.5)
                 Text(title)
-                    .font(.reference(13)).referenceTracking(13)
+                    .font(.reference(13.5)).referenceTracking(13.5)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 14)
             .padding(.trailing, 16)
-            .frame(height: 38)
+            .frame(height: LibraryMenuKind.rowHeight)
             .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private extension View {
-    func libraryMenuSurface() -> some View {
-        self.font(.reference(13))
+extension View {
+    func libraryMenuSurface(size: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        return ScrollView(.vertical) { self }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: size.width, height: size.height)
             .foregroundStyle(.white)
             .buttonStyle(.solidPlain)
-            .frame(width: 232)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
-                        .fill(Theme.surface.opacity(0.76))
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
-                    .stroke(.white.opacity(0.12), lineWidth: 0.75)
-            }
+            .clipShape(shape)
+            .background(Color(hex: "#101012").opacity(0.8), in: shape)
+            .background(.ultraThinMaterial, in: shape)
+            .overlay { shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.75).allowsHitTesting(false) }
             .shadow(color: .black.opacity(0.32), radius: 20, y: 10)
     }
 }

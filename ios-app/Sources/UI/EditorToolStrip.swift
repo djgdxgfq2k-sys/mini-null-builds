@@ -37,7 +37,12 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
         switch self {
         case .lasso: return "newToolbar/lasso/" + (settings.rectangularLasso ? "lasso_rectangular" : "lasso_freehand")
         case .writing: return "newToolbar/writing_tools/writing_tools"
-        case .eraser: return "newToolbar/eraser/eraser_stroke"
+        case .eraser:
+            switch settings.eraserStyle {
+            case .stroke: return "newToolbar/eraser/eraser_stroke"
+            case .standard: return "newToolbar/eraser/eraser_standard"
+            case .precision: return "newToolbar/eraser/eraser_precision"
+            }
         case .shapes: return "newToolbar/shapes"
         case .laser: return "newToolbar/laser_pointer"
         }
@@ -67,6 +72,12 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
         }
     }
     /// A tool picked in "Werkzeuge" takes over the laser slot while it is active.
+    static func displayed(_ settings: ToolSettings) -> [ToolStripItem] {
+        let slots = visible(settings)
+        if borrowedAsset(settings.tool) != nil && !slots.contains(.laser) { return slots + [.laser] }
+        return slots
+    }
+
     static func borrowedAsset(_ tool: EditorTool) -> String? {
         switch tool {
         case .text: return "newToolbar/text"
@@ -92,6 +103,7 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     var toggleRow: () -> Void = {}
 
     private struct Slot {
+        let item: ToolStripItem
         let label: String
         let asset: String
         let selected: Bool
@@ -104,33 +116,25 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(items) { item in
+            // Borrow the existing slot, including its pill and hit target. Only
+            // the artwork changes when switching between laser, text and hand.
+            ForEach(ToolStripItem.displayed(settings)) { item in
                 slot(info(item), select: { item.select(in: &settings) })
                     .position(x: layout.x(item.offset), y: 22)
-            }
-            if let borrowed {
-                slot(borrowed, select: {})
-                    .position(x: layout.x(ToolStripItem.laser.offset), y: 22)
                     .transition(.opacity)
             }
         }
         .frame(width: layout.width, height: 44)
     }
 
-    private var items: [ToolStripItem] {
-        let all = ToolStripItem.visible(settings)
-        return borrowed == nil ? all : all.filter { $0 != .laser }
-    }
-
-    private var borrowed: Slot? {
-        let tool = settings.tool
-        guard let asset = ToolStripItem.borrowedAsset(tool) else { return nil }
-        return Slot(label: tool.label, asset: asset, selected: true, tool: tool, optionsKind: tool, hasOptions: false, chevron: false)
-    }
-
     private func info(_ item: ToolStripItem) -> Slot {
+        if item == .laser, let asset = ToolStripItem.borrowedAsset(settings.tool) {
+            let tool = settings.tool
+            return Slot(item: item, label: tool.label, asset: asset, selected: true, tool: tool,
+                        optionsKind: tool, hasOptions: false, chevron: false)
+        }
         let selected: Bool = item.isSelected(settings)
-        return Slot(label: item.label(settings), asset: item.asset(settings), selected: selected, tool: item.tool(settings),
+        return Slot(item: item, label: item.label(settings), asset: item.asset(settings), selected: selected, tool: item.tool(settings),
                     optionsKind: item.optionsKind(settings), hasOptions: true, chevron: item.showsChevron && selected)
     }
 
@@ -139,6 +143,8 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
             OriginalIcon(name: asset, size: 24).foregroundStyle(.white)
         } else if OriginalAssets.image(asset + "_selected", in: OriginalAssets.toolbar) != nil {
             OriginalIcon(name: asset + "_selected", size: 24, original: true)
+        } else if let kind = EditorGlyph.kind(for: asset) {
+            EditorGlyph(kind: kind).selectedArtwork
         } else {
             OriginalIcon(name: asset, size: 24).foregroundStyle(EditorColors.selectedInk)
         }
@@ -158,24 +164,34 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     }
 
     private func slotLabel(_ info: Slot) -> some View {
-        let pill: CGFloat = info.chevron ? 46 : ReferenceLayout.selected
-        let hit: CGFloat = max(pill, ReferenceLayout.button * layout.scale)
-        return HStack(spacing: 2) {
-            // The old and the new artwork lie on each other while they cross-fade.
+        let pill = info.chevron ? ToolbarLayout.expandedPill : ReferenceLayout.selected
+        return ZStack {
+            // Two stable layers let a fast re-selection reverse an in-flight fade.
+            // Add their weighted pixels inside the icon so the outline stays opaque.
             ZStack {
-                artwork(info.asset, selected: info.selected)
-                    .id(info.selected ? info.asset + "+" : info.asset)
-                    .transition(.opacity)
+                artwork(info.asset, selected: false).opacity(info.selected ? 0 : 1)
+                artwork(info.asset, selected: true).opacity(info.selected ? 1 : 0)
+                    .blendMode(.plusLighter)
             }
-            if info.chevron {
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(EditorColors.selectedInk.opacity(0.55))
-                    .accessibilityHidden(true)
-            }
+            .compositingGroup()
+            .id(info.asset)
+            .transition(.opacity)
+            .offset(x: info.chevron ? ToolbarLayout.expandedIconX : 0)
+            ToolSlotChevron()
+                .stroke(EditorColors.selectedInk.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                .frame(width: 10, height: 6)
+                .offset(ToolbarLayout.chevronOffset)
+                .opacity(info.chevron ? 1 : 0)
         }
         .frame(width: pill, height: ReferenceLayout.selected)
-        .background(info.selected ? EditorColors.selectedPill : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .frame(width: hit, height: ReferenceLayout.button)
+        .background {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(EditorColors.selectedPill)
+                .opacity(info.selected ? 1 : 0)
+        }
+        .editorAnimation(EditorMotion.selection, value: info.selected)
+        .editorAnimation(EditorMotion.selection, value: info.asset)
+        .frame(width: layout.hitWidth(for: info.item), height: ReferenceLayout.button)
     }
 
     private func optionsShown(_ info: Slot) -> Binding<Bool> {
@@ -200,12 +216,23 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     }
 }
 
+private struct ToolSlotChevron: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + 0.75, y: rect.minY + 0.75))
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - 0.75))
+        path.addLine(to: CGPoint(x: rect.maxX - 0.75, y: rect.minY + 0.75))
+        return path
+    }
+}
+
 /// A toolbar slot that taps, or on holding does something else. Never both.
 private struct ToolSlotPress<Label: View>: View {
     let tap: () -> Void
     let hold: () -> Void
     let label: Label
     @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(tap: @escaping () -> Void, hold: @escaping () -> Void, @ViewBuilder label: () -> Label) {
         self.tap = tap
@@ -216,8 +243,10 @@ private struct ToolSlotPress<Label: View>: View {
     var body: some View {
         label
             .contentShape(Rectangle())
-            .opacity(pressed ? 0.55 : 1)
-            .editorAnimation(.easeOut(duration: 0.12), value: pressed)
+            // Keep the 0.15 s artwork cross-fade independent of the press fading out.
+            .animation(EditorMotion.allowed(.easeOut(duration: 0.12), reduceMotion: reduceMotion)) {
+                $0.opacity(pressed ? 0.55 : 1)
+            }
             .onTapGesture(perform: tap)
             // Holding a tool opens the toolbar's customisation, as in the original.
             .onLongPressGesture(minimumDuration: 0.7, perform: hold, onPressingChanged: { pressed = $0 })
@@ -231,16 +260,26 @@ private struct ToolSlotPress<Label: View>: View {
     @ObservedObject var commands: CanvasCommands
     var body: some View {
         HStack(spacing: 0) {
-            Button { commands.undo() } label: { OriginalIcon(name: "toolbar/tool_undo", size: 36).frame(width: 44, height: 45).opacity(commands.canUndo ? 1 : 0.42) }
-                .disabled(!commands.canUndo).accessibilityLabel("Widerrufen")
-            Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 36).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.42) }
-                .disabled(!commands.canRedo).accessibilityLabel("Wiederholen")
+            historyButton("toolbar/tool_undo", label: "Widerrufen", enabled: commands.canUndo) { commands.undo() }
+            historyButton("toolbar/tool_redo", label: "Wiederholen", enabled: commands.canRedo) { commands.redo() }
         }
-        .editorAnimation(EditorMotion.selection, value: commands.canUndo)
-        .editorAnimation(EditorMotion.selection, value: commands.canRedo)
         .buttonStyle(ToolbarPressStyle())
         .foregroundStyle(.white)
         .frame(width: ReferenceLayout.undoWidth, height: ReferenceLayout.floatingHeight)
+    }
+
+    private func historyButton(_ name: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            OriginalIcon(name: name, size: 36)
+                // The system symbol is square. The catalog glyph is already 20 × 15 pt.
+                .scaleEffect(x: 1, y: OriginalAssets.toolbar == nil ? 0.75 : 1)
+                .frame(width: ReferenceLayout.button, height: ReferenceLayout.floatingHeight)
+                // 30% white over the capsule gives the disabled grey in photos 0864 and 0890.
+                .opacity(enabled ? 1 : 0.30)
+                .editorAnimation(EditorMotion.selection, value: enabled)
+        }
+        .disabled(!enabled)
+        .accessibilityLabel(label)
     }
 }
 

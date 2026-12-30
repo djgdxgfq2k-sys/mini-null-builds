@@ -25,6 +25,11 @@ enum PopoverMotion {
     /// Pause before the next look at a popover that is still leaving.
     static let retryDelay: TimeInterval = 0.02
 
+    /// A quick second tap should reverse a fade-in immediately, without a flash at full opacity.
+    static func fadeOutDelay(interruptedOpening: Bool) -> TimeInterval {
+        interruptedOpening ? 0 : closeDuration / 2
+    }
+
     /// Scales a view with these bounds about `tip`, a point in its own coordinates.
     static func transform(scale: CGFloat, tip: CGPoint, in bounds: CGRect) -> CGAffineTransform {
         let dx: CGFloat = tip.x - bounds.midX
@@ -186,8 +191,22 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
     private let shadow = UIImageView()
     private var offsetValue: CGFloat = 0
     private var directionValue: UIPopoverArrowDirection = .up
+    private struct Geometry: Equatable {
+        let bounds: CGRect
+        let arrow: UIPopoverArrowDirection
+        let offset: CGFloat
+    }
+    private var drawnGeometry: Geometry?
 
-    var surface: UIColor = .black { didSet { shape.fillColor = surface.cgColor } }
+    var surface: UIColor = .black {
+        didSet {
+            // A standalone shape layer otherwise trails the page's background with an implicit fade.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            shape.fillColor = surface.cgColor
+            CATransaction.commit()
+        }
+    }
     /// The drawn card with its arrow, in this view's coordinates.
     var outline: CGPath? { shape.path }
 
@@ -217,8 +236,15 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // UIKit can lay out the same target repeatedly while a page changes size.
+        // Reinstalling the path animation on each pass would restart its easing.
+        let geometry = Geometry(bounds: bounds, arrow: directionValue, offset: offsetValue)
+        guard drawnGeometry != geometry else { return }
+        let sameEdge = drawnGeometry?.arrow == directionValue
+        drawnGeometry = geometry
         let next: CGPath = PopoverShape.path(in: bounds, arrow: directionValue, offset: offsetValue)
         let previous: CGPath? = shape.presentation()?.path ?? shape.path
+        shape.removeAnimation(forKey: "path")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shape.frame = bounds
@@ -231,10 +257,13 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
             // The first frame appears in place; later size changes animate it.
             if shadow.frame.isEmpty { UIView.performWithoutAnimation { shadow.frame = frame } }
             else { shadow.frame = frame }
+        } else {
+            shadow.image = nil
         }
         // A size change animates the view; the outline follows with the same timing.
         let resize: CAAnimation? = layer.animation(forKey: "bounds.size") ?? layer.animation(forKey: "bounds")
-        guard let timing = resize as? CABasicAnimation, let previous else { return }
+        guard sameEdge, !bounds.isEmpty, let timing = resize as? CABasicAnimation,
+              let previous, !previous.boundingBoxOfPath.isEmpty else { return }
         guard let animation = timing.copy() as? CABasicAnimation else { return }
         animation.keyPath = "path"
         animation.isAdditive = false
@@ -398,6 +427,7 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
             return
         }
         let unseen: Bool = phase == .waiting
+        let interruptedOpening = phase == .opening
         if !unseen { reveal() }
         phase = .closing
         // A sheet opened from the popover covers it, so only the system can take both away.
@@ -413,12 +443,12 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
             UIView.animate(withDuration: PopoverMotion.plainFade, delay: 0, options: [.beginFromCurrentState], animations: { target.alpha = 0 }) { [weak self] _ in self?.leave() }
             return
         }
-        let current: CGAffineTransform = target.transform
-        target.transform = .identity
+        // Opening sets the model transform to identity. Reassigning it here can cancel
+        // the in-flight spring before beginFromCurrentState samples the visible scale.
         let end: CGAffineTransform = PopoverMotion.transform(scale: PopoverMotion.closedScale, tip: arrowTip(in: target), in: target.bounds)
-        target.transform = current
         UIView.animate(withDuration: PopoverMotion.closeDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: { target.transform = end }) { [weak self] _ in self?.leave() }
-        UIView.animate(withDuration: PopoverMotion.closeDuration / 2, delay: PopoverMotion.closeDuration / 2, options: [.curveEaseIn, .beginFromCurrentState], animations: { target.alpha = 0 }, completion: nil)
+        let delay = PopoverMotion.fadeOutDelay(interruptedOpening: interruptedOpening)
+        UIView.animate(withDuration: PopoverMotion.closeDuration - delay, delay: delay, options: [.curveEaseIn, .beginFromCurrentState], animations: { target.alpha = 0 }, completion: nil)
     }
 
     private func leave() {
@@ -757,9 +787,11 @@ struct PopoverPages<Page: Hashable, Root: View, Detail: View>: View {
                         .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.offset(x: 24).combined(with: .opacity))
                 }
             }
+            .allowsHitTesting(!atRoot)
+            .accessibilityHidden(atRoot)
         }
         .clipped()
-        .animation(EditorMotion.popoverPage, value: page)
+        .editorAnimation(EditorMotion.popoverPage, value: page)
     }
 }
 

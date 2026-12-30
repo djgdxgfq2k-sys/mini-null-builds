@@ -4,7 +4,7 @@ import SwiftUI
 /// Used by builds without the local catalogs.
 struct EditorGlyph: Shape {
     enum Kind {
-        case readOnly, sidebar, lassoRectangle, lassoFreehand, writingPen, shapes, laser, accessories
+        case readOnly, sidebar, lassoRectangle, lassoFreehand, writingPen, eraser(EraserStyle), shapes, laser, accessories
         case assistant, microphone, elbow, curve, drawShape
     }
     let kind: Kind
@@ -16,6 +16,9 @@ struct EditorGlyph: Shape {
         case "newToolbar/lasso/lasso_rectangular": return .lassoRectangle
         case "newToolbar/lasso/lasso_freehand", "newToolbar/lasso/lasso": return .lassoFreehand
         case "newToolbar/writing_tools/writing_tools": return .writingPen
+        case "newToolbar/eraser/eraser_stroke": return .eraser(.stroke)
+        case "newToolbar/eraser/eraser_standard": return .eraser(.standard)
+        case "newToolbar/eraser/eraser_precision": return .eraser(.precision)
         case "newToolbar/shapes": return .shapes
         case "newToolbar/laser_pointer": return .laser
         case "newToolbar/accessories3": return .accessories
@@ -36,6 +39,11 @@ struct EditorGlyph: Shape {
         case .lassoRectangle: lassoRectangle(&path)
         case .lassoFreehand: lassoFreehand(&path)
         case .writingPen: writingPen(&path)
+        case .eraser(let style):
+            eraserBody(&path, style: style)
+            eraserCap(&path)
+            if style == .stroke { line(&path, 1, 21, 20, 21) }
+            if style == .standard { line(&path, 5, 21, 15, 21) }
         case .shapes: shapes(&path)
         case .laser: laser(&path)
         case .accessories: accessories(&path)
@@ -50,6 +58,53 @@ struct EditorGlyph: Shape {
         let transform = CGAffineTransform(translationX: rect.midX - side / 2, y: rect.midY - side / 2)
             .scaledBy(x: scale, y: scale)
         return path.applying(transform)
+    }
+
+    /// Selection colours for the 24 pt vector fallback. Catalog builds use their
+    /// own selected art. Reuse the outline paths so the fill stays registered.
+    var selectedArtwork: some View {
+        ZStack {
+            selectedFills
+            self.stroke(EditorColors.selectedInk, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            if case .laser = kind {
+                Path { laserLight(&$0) }
+                    .stroke(Color(hex: "#E50109"), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+        }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var selectedFills: some View {
+        switch kind {
+        case .writingPen:
+            Path { penBarrel(&$0) }.fill(Color(hex: "#00C2DF"))
+            Path { penTip(&$0) }.fill(Color(hex: "#E2D48D"))
+        case .eraser(let style):
+            Path { eraserBody(&$0, style: style) }.fill(Color(hex: "#E1DDDC"))
+            Path { eraserCap(&$0) }.fill(Color(hex: "#00C2DF"))
+        case .shapes:
+            Path { triangle(&$0) }.fill(Color(hex: "#E2D48D"))
+            Path { circle(&$0, 7, 17.5, 4) }.fill(Color(hex: "#B7CDE2"))
+            Path { box(&$0, 13.5, 13.5, 8, 8, 2) }.fill(Color(hex: "#C8DA74"))
+        case .lassoRectangle, .lassoFreehand:
+            Path { path in
+                if case .lassoFreehand = kind {
+                    path.move(to: point(4, 7))
+                    path.addCurve(to: point(17, 3.5), control1: point(5, 1), control2: point(10, 5))
+                    path.addCurve(to: point(10, 20), control1: point(27, 3), control2: point(13, 19))
+                    path.addCurve(to: point(4, 7), control1: point(1, 23), control2: point(6, 14))
+                } else {
+                    box(&path, 3, 3, 17, 17, 4)
+                }
+            }.fill(Color(hex: "#B9F4FE"))
+            Path { cursor(&$0) }.stroke(EditorColors.selectedPill, style: StrokeStyle(lineWidth: 4, lineJoin: .round))
+            Path { cursor(&$0) }.fill(.white)
+        case .laser:
+            Path { laserBody(&$0) }.fill(Color(hex: "#726E6E"), style: FillStyle(eoFill: true))
+        default:
+            EmptyView()
+        }
     }
 
     private func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
@@ -137,22 +192,59 @@ struct EditorGlyph: Shape {
     }
 
     private func writingPen(_ path: inout Path) {
-        path.move(to: point(2.5, 19.5))
-        path.addLine(to: point(4, 14.5))
-        path.addLine(to: point(14.5, 4))
-        path.addQuadCurve(to: point(18.5, 8), control: point(19, 3.5))
-        path.addLine(to: point(8, 18))
-        path.closeSubpath()
+        penBarrel(&path)
+        penTip(&path)
         path.move(to: point(11, 20.5))
         path.addCurve(to: point(16, 16), control1: point(15, 20.5), control2: point(18, 16))
         path.addCurve(to: point(21.5, 19.5), control1: point(13, 16), control2: point(14, 24))
     }
 
-    private func shapes(_ path: inout Path) {
+    private func penBarrel(_ path: inout Path) {
+        path.move(to: point(4, 15))
+        path.addLine(to: point(16, 3))
+        path.addCurve(to: point(20, 7), control1: point(18.5, 0.5), control2: point(22.5, 4.5))
+        path.addLine(to: point(8, 19))
+        path.closeSubpath()
+    }
+
+    private func penTip(_ path: inout Path) {
+        path.move(to: point(4, 15))
+        path.addLine(to: point(2, 21))
+        path.addLine(to: point(8, 19))
+    }
+
+    private func eraserBody(_ path: inout Path, style: EraserStyle) {
+        path.move(to: point(10, 6.5))
+        path.addLine(to: point(3, 13.5))
+        path.addQuadCurve(to: point(3, 18), control: point(1, 16))
+        if style == .precision {
+            path.addQuadCurve(to: point(10, 21), control: point(7.5, 24))
+        } else {
+            path.addLine(to: point(6, 21))
+            path.addLine(to: point(10, 21))
+        }
+        path.addLine(to: point(17.5, 13.5))
+    }
+
+    private func eraserCap(_ path: inout Path) {
+        path.move(to: point(10, 6.5))
+        path.addLine(to: point(13, 3.5))
+        path.addQuadCurve(to: point(18, 3.5), control: point(15.5, 1))
+        path.addLine(to: point(21, 6.5))
+        path.addQuadCurve(to: point(21, 10), control: point(23, 8.25))
+        path.addLine(to: point(17.5, 13.5))
+        path.closeSubpath()
+    }
+
+    private func triangle(_ path: inout Path) {
         path.move(to: point(7, 2.5))
         path.addLine(to: point(11, 10))
         path.addLine(to: point(3, 10))
         path.closeSubpath()
+    }
+
+    private func shapes(_ path: inout Path) {
+        triangle(&path)
         path.move(to: point(14, 4))
         path.addQuadCurve(to: point(19, 10), control: point(20, 3))
         line(&path, 19, 10, 16.5, 8)
@@ -162,11 +254,19 @@ struct EditorGlyph: Shape {
     }
 
     private func laser(_ path: inout Path) {
+        laserBody(&path)
+        laserLight(&path)
+    }
+
+    private func laserBody(_ path: inout Path) {
         var body = Path()
         body.addRoundedRect(in: CGRect(x: -8, y: -3.2, width: 16, height: 6.4), cornerSize: CGSize(width: 3.2, height: 3.2))
         body.addEllipse(in: CGRect(x: -6, y: -1.4, width: 2.8, height: 2.8))
         let turn = CGAffineTransform(translationX: 9, y: 15).rotated(by: -CGFloat.pi / 4)
         path.addPath(body.applying(turn))
+    }
+
+    private func laserLight(_ path: inout Path) {
         circle(&path, 18, 6, 1.3)
         line(&path, 18, 2, 18, 3)
         line(&path, 18, 9, 18, 10)
