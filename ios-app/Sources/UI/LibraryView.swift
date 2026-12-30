@@ -327,7 +327,7 @@ import PhotosUI
     }
     private var topChrome: some View {
         HStack(spacing: 12) {
-            if !sidebarShown { Button { sidebarShown = true } label: { roundChromeLabel("sidebar.left") }.accessibilityLabel("Seitenleiste einblenden") }
+            if !sidebarShown { Button { sidebarShown = true } label: { sidebarToggleIcon.frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle()).overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) } }.accessibilityLabel("Seitenleiste einblenden") }
             if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.accessibilityLabel("Zurück") }
             Spacer()
             HStack(spacing: 0) {
@@ -355,6 +355,9 @@ import PhotosUI
     }
     @ViewBuilder private var headerTitle: some View {
         if folder != nil { Text(heading).font(.reference(17, .semibold)).referenceTracking(17).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
+    }
+    private var sidebarToggleIcon: some View {
+        CatalogIcon(name: "navbar/sidebar", catalog: OriginalAssets.toolbar) { Image(systemName: "sidebar.left").font(.system(size: 19.5)) }
     }
     private func roundChromeLabel(_ symbol: String) -> some View {
         Image(systemName: symbol).frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle())
@@ -482,7 +485,7 @@ import PhotosUI
     }
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack { Spacer(); Button { sidebarShown = false } label: { Image(systemName: "sidebar.left").font(.system(size: 19.5)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 10)
+            HStack { Spacer(); Button { sidebarShown = false } label: { sidebarToggleIcon.frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 10)
             sideButton("Dokumente", symbol: "folder.fill", selected: !favorites && !trash && librarySection == nil) { navigate() }
             sideButton("Favoriten", symbol: "bookmark", selected: favorites) { navigate(favorites: true) }
             sideButton("Geteilt", symbol: "person.2", selected: librarySection == "Geteilt") { navigate(); librarySection = "Geteilt" }

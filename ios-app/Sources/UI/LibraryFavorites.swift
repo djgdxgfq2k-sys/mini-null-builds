@@ -38,7 +38,7 @@ struct FavoritePageCard: View {
         VStack(spacing: 0) {
             Button(action: open) {
                 artwork
-                    .frame(width: 146, height: 152, alignment: .bottom)
+                    .frame(width: 146, height: 160, alignment: .bottom)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(entry.title)
@@ -48,7 +48,7 @@ struct FavoritePageCard: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 132)
                 .frame(minHeight: 16.5, alignment: .top)
-                .padding(.top, 20)
+                .padding(.top, 12)
             Text(Theme.libraryDate.string(from: entry.modified))
                 .font(.reference(9.75, .regular, fallback: .system(size: 8.75)))
                 .foregroundStyle(Color(hex: "#8A8989"))
@@ -61,7 +61,7 @@ struct FavoritePageCard: View {
     private var previewSize: CGSize {
         let width: CGFloat = max(entry.page.size.width, 1)
         let height: CGFloat = max(entry.page.size.height, 1)
-        let scale: CGFloat = min(112 / width, 152 / height)
+        let scale: CGFloat = min(112 / width, 160 / height)
         return CGSize(width: width * scale, height: height * scale)
     }
 

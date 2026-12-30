@@ -64,7 +64,7 @@ struct WhiteboardCreationView: View {
     private var patternName: String { patterns.first { $0.0 == paper }?.1 ?? "Leer" }
     private let sheetSurface = Theme.surface
     private let cardSurface = Theme.card
-    private let cardDividerColor = Color(hex: "#38383B")
+    private let cardDividerColor = Color(referenceHex: "#434446")
 
     var body: some View {
         VStack(spacing: 0) {
@@ -99,11 +99,12 @@ struct WhiteboardCreationView: View {
             .padding(.top, 9.5)
             .padding(.bottom, 8)
             HStack(alignment: .top, spacing: 13) {
-                VStack(spacing: 14) {
+                VStack(spacing: 0) {
                     Text("HINTERGRUND")
                         .font(.reference(11, .medium))
                         .tracking(0.3)
                         .foregroundStyle(Theme.secondary)
+                        .padding(.top, 4)
                     Group {
                         if let image = template?.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit() }
                         else { WhiteboardBackgroundPreview(paper: paper, color: color) }
@@ -114,10 +115,12 @@ struct WhiteboardCreationView: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(.white.opacity(0.08), lineWidth: 0.75)
                     }
+                    .padding(.top, 12)
                     Text(template?.name ?? patternName).font(.reference(13, .medium)).lineLimit(1)
-                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary) }
+                        .padding(.top, 17)
+                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8) }
                 }.frame(width: 244)
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 18) {
                     VStack(spacing: 0) {
                         HStack(spacing: 16) {
                             Text("Name")
@@ -149,7 +152,7 @@ struct WhiteboardCreationView: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(.white.opacity(0.06), lineWidth: 0.5)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 9) {
                         Text("HINTERGRUND")
                             .font(.reference(11, .medium))
                             .tracking(0.3)
@@ -164,8 +167,8 @@ struct WhiteboardCreationView: View {
                                     Spacer()
                                     Text(patternName).foregroundStyle(Theme.secondary)
                                     Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(Theme.secondary)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(Color(referenceHex: "#626364"))
                                 }
                                 .frame(height: 44)
                                 .padding(.horizontal, 16)
@@ -181,7 +184,7 @@ struct WhiteboardCreationView: View {
                                     Spacer()
                                     Circle()
                                         .fill(Color(hex: color))
-                                        .frame(width: 20, height: 20)
+                                        .frame(width: 23, height: 23)
                                         .overlay {
                                             Circle().stroke(.white.opacity(0.18), lineWidth: 0.75)
                                         }
@@ -201,7 +204,7 @@ struct WhiteboardCreationView: View {
                     }
                 }.font(.reference(15)).frame(width: 340)
             }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 38).padding(.bottom, 37)
-            Rectangle().fill(Color(hex: "#323235")).frame(height: 0.75)
+            Rectangle().fill(cardDividerColor).frame(height: 0.5)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     Text("Lege mit einer Vorlage los").font(.reference(20, .semibold)).referenceTracking(20)
@@ -214,19 +217,9 @@ struct WhiteboardCreationView: View {
                                         let isSelected = template?.id == entry.id
                                         Button { withAnimation(.easeInOut(duration: 0.15)) { template = entry } } label: {
                                             VStack(spacing: 14) {
-                                                if let image = entry.image(dark: color == "#1B1C1C") {
-                                                    Image(uiImage: image)
-                                                        .resizable()
-                                                        .scaledToFit()
-                                                        .frame(width: 206, height: 154.5)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                                        .overlay {
-                                                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                                                .strokeBorder(isSelected ? Color(hex: "#6BB8F7") : .white.opacity(0.08), lineWidth: isSelected ? 2.5 : 0.75)
-                                                        }
-                                                }
+                                                templateCard(entry, isSelected: isSelected)
                                                 Text(entry.name).font(.reference(12))
-                                            }.frame(width: 206)
+                                            }.frame(width: 205)
                                         }
                                         .accessibilityLabel(entry.name)
                                         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -240,6 +233,24 @@ struct WhiteboardCreationView: View {
             }.scrollIndicators(.hidden)
         }.foregroundStyle(.white).background(sheetSurface).presentationBackground(sheetSurface).presentationCornerRadius(34).preferredColorScheme(.dark).modifier(ReferenceFormSizing()).buttonStyle(.solidPlain)
     }
+    /// Fixed frame, so the layout is the same with and without the local template artwork.
+    private func templateCard(_ entry: WhiteboardTemplate, isSelected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return Group {
+            if let image = entry.image(dark: color == "#1B1C1C") {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Color(referenceHex: "#2A2C2C")
+            }
+        }
+        .frame(width: 205, height: 154)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(isSelected ? Color(hex: "#6BB8F7") : .white.opacity(0.08), lineWidth: isSelected ? 2.5 : 0.75)
+        }
+    }
     private var cardDivider: some View {
         Rectangle()
             .fill(cardDividerColor)
@@ -249,7 +260,7 @@ struct WhiteboardCreationView: View {
     private var chevron: some View {
         Image(systemName: "chevron.down")
             .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.secondary)
+            .foregroundStyle(Color(referenceHex: "#626364"))
     }
 }
 

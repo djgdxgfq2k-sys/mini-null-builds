@@ -288,7 +288,7 @@ import SwiftUI
     }
     private func sectionTitle(_ title: String) -> some View { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).frame(height: 18).padding(.horizontal, 31) }
     private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) } }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
-    private var rowDivider: some View { Color.clear.frame(height: 0.5).overlay { Rectangle().fill(dividerColor).frame(height: 0.5).padding(.horizontal, 16) } }
+    private var rowDivider: some View { Color.clear.frame(height: 0.5).overlay { Rectangle().fill(dividerColor).frame(height: 1).padding(.horizontal, 16) } }
     private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).toggleStyle(.reference).font(.reference(15)).padding(.leading, 16).padding(.trailing, 14).frame(height: 52) }
 }
 

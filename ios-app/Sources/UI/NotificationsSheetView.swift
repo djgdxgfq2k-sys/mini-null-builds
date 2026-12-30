@@ -267,10 +267,11 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     var onClose: (() -> Void)?
 
     private static let surfaceBackground = Theme.surface
-    private static let pillBackground = Color(hex: "#2C2C2E")
+    private static let pillBackground = Color(referenceHex: "#1E1E1F")
     private static let dividerColor = Color(hex: "#323235")
     private static let secondaryText = Color(hex: "#8E8E93")
     private static let accentBlue = Color(hex: "#3DA6FF")
+    private static let linkBlue = Color(referenceHex: "#5394DB")
 
     private static let timestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -326,16 +327,17 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
-                        .frame(height: 34)
+                        .frame(height: 43)
                         .background(Self.pillBackground, in: Capsule())
                 }
             } else {
                 Button { close() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .regular))
+                        .font(.system(size: 22, weight: .regular))
                         .foregroundStyle(.white)
-                        .frame(width: 30, height: 34)
-                        .contentShape(Rectangle())
+                        .frame(width: 43, height: 43)
+                        .background(Self.pillBackground, in: Circle())
+                        .contentShape(Circle())
                 }
                 .accessibilityLabel("Schließen")
             }
@@ -346,7 +348,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
-                    .padding(.leading, 12)
+                    .padding(.leading, 4.5)
             }
 
             Spacer(minLength: 4)
@@ -362,7 +364,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
-                        .frame(height: 34)
+                        .frame(height: 43)
                         .background(Self.accentBlue, in: Capsule())
                 }
                 .accessibilityLabel("Fertig")
@@ -377,16 +379,17 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .foregroundStyle(store.activeItems.isEmpty ? Color.white.opacity(0.35) : .white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
-                        .frame(height: 34)
+                        .frame(minWidth: 107)
+                        .frame(height: 43)
                         .background(Self.pillBackground, in: Capsule())
                 }
                 .disabled(store.activeItems.isEmpty)
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.top, 15.5)
-        .padding(.bottom, 8.5)
+        .padding(.leading, 10.5)
+        .padding(.trailing, 9.5)
+        .padding(.top, 10.5)
+        .padding(.bottom, 4.5)
     }
 
     @ViewBuilder
@@ -422,7 +425,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .font(.reference(11.5))
                         .foregroundStyle(Self.secondaryText)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 31)
+                        .padding(.top, 32)
                         .padding(.bottom, 24)
                 }
                 .padding(.top, 6)
@@ -464,8 +467,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 }
 
                 HStack(alignment: .top, spacing: 16) {
-                    Image(systemName: item.category.symbolName)
-                        .font(.system(size: 20, weight: .regular))
+                    categoryIcon(item.category)
                         .foregroundStyle(.white)
                         .frame(width: 24, alignment: .center)
                         .padding(.top, 1)
@@ -505,7 +507,8 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         if let actionLabel {
                             Text(actionLabel)
                                 .font(.reference(15))
-                                .foregroundStyle(Self.accentBlue)
+                                .foregroundStyle(Self.linkBlue)
+                                .padding(.top, -1)
                         }
                     }
 
@@ -514,7 +517,8 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
             }
             .padding(.leading, 26)
             .padding(.trailing, 18)
-            .padding(.vertical, 14)
+            .padding(.top, 15.5)
+            .padding(.bottom, 14)
             .background(isSelected && store.isSelecting ? Color.white.opacity(0.06) : .clear)
             .contentShape(Rectangle())
         }
@@ -531,6 +535,17 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
             Button("Archivieren", systemImage: "archivebox") {
                 store.archive([item.id])
             }
+        }
+    }
+
+    /// Document notes use the rounded note artwork; the other categories have no reference.
+    @ViewBuilder private func categoryIcon(_ category: NotificationCategory) -> some View {
+        let fallback = Image(systemName: category.symbolName)
+            .font(.system(size: 20, weight: .regular))
+        if category == .document {
+            CatalogIcon(name: "files/file-02") { fallback }
+        } else {
+            fallback
         }
     }
 

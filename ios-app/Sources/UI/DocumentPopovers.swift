@@ -36,7 +36,7 @@ struct PageAddPopover: View {
                     .padding(.leading, 4.5)
                     .padding(.top, 15.5)
                     VStack(spacing: 0) {
-                        mediaRow(.templates, "Mehr Vorlagen …", asset: "segmentedControl/file-04")
+                        mediaRow(.templates, "Mehr Vorlagen …", asset: "files/file-04", height: 52)
                         mediaDivider
                         mediaRow(.photos, "Bild", asset: "images/image-01")
                         mediaDivider
@@ -46,7 +46,7 @@ struct PageAddPopover: View {
                         mediaDivider
                         mediaRow(.pdf, "Importieren", asset: "general/download-01")
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                    .background(PopoverPalette.addPageCard, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
                     .padding(.top, 26.5)
                 }
                 .padding(.leading, 16)
@@ -80,10 +80,34 @@ struct PageAddPopover: View {
             }
         }
     }
-    private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16) }
-    private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true) -> some View {
-        Button { importMedia(kind, position) } label: { HStack(spacing: 11.5) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.reference(15)).referenceTracking(15); Spacer() }.padding(.leading, 19).padding(.trailing, 16).frame(height: 54).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    private var mediaDivider: some View { PopoverDivider(color: PopoverPalette.addPageDivider, leading: 54, trailing: 16) }
+    private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true, height: CGFloat = 55) -> some View {
+        Button { importMedia(kind, position) } label: { HStack(spacing: 11.5) { OriginalIcon(name: asset, catalog: catalog, size: 24).frame(width: 24); Text(title).font(.reference(15)).referenceTracking(15); Spacer() }.padding(.leading, 19).padding(.trailing, 16).frame(height: height).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
+}
+
+/// The 1 pt card separator of the reference popovers. It takes no layout height, so row pitch stays exact.
+private struct PopoverDivider: View {
+    var color: Color = PopoverPalette.divider
+    let leading: CGFloat
+    let trailing: CGFloat
+    var body: some View {
+        Color.clear
+            .frame(height: 0)
+            .overlay {
+                Rectangle()
+                    .fill(color)
+                    .frame(height: 1)
+                    .padding(.leading, leading)
+                    .padding(.trailing, trailing)
+            }
+            .zIndex(1)
+    }
+}
+
+/// What the audience sees while presenting. Remembered; no external-display output reads it yet.
+enum PresentationMirrorMode: String, CaseIterable {
+    case screen, pageCrop, fullPage
 }
 
 private enum PopoverPalette {
@@ -92,7 +116,9 @@ private enum PopoverPalette {
     static let divider = Theme.divider
     static let secondaryText = Color(hex: "#8E8E93")
     static let chevron = Color(hex: "#6E6E73")
-    static let checkmark = Theme.activeBlue
+    static let checkmark = Color(referenceHex: "#3F8EF7")
+    static let addPageCard = Color(referenceHex: "#2C2C2D")
+    static let addPageDivider = Color(referenceHex: "#404042")
     static let destructive = Theme.destructive
     static let sectionHeader = Color(hex: "#98989E")
     static let width: CGFloat = 338.5
@@ -115,8 +141,10 @@ struct ExportPopover: View {
     var printPage: (() -> Void)? = nil
     /// No server-side collaboration exists: shares the notebook file (.nullmini) so others get their own copy.
     var shareLink: (() -> Void)? = nil
+    /// Opens scrolled to the presentation rows (used by the reference capture).
+    var startsAtBottom: Bool = false
 
-    @State private var mirrorPageOnly = true
+    @AppStorage("nullmini.presentationMode") private var presentationMode: PresentationMirrorMode = .pageCrop
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,11 +181,11 @@ struct ExportPopover: View {
 
                     section(title: "Export") {
                         Button(action: exportPage) {
-                            actionRow(icon: "arrow.up.doc", title: "Diese Seite exportieren")
+                            actionRow(asset: "document/export-page", icon: "arrow.up.doc", title: "Diese Seite exportieren")
                         }
                         insetDivider
                         Button(action: exportAll) {
-                            actionRow(icon: "arrow.up.square", title: "Alle exportieren")
+                            actionRow(asset: "document/export-document", icon: "arrow.up.square", title: "Alle exportieren")
                         }
                         insetDivider
                         if let printPage {
@@ -165,33 +193,21 @@ struct ExportPopover: View {
                                 Button("Diese Seite drucken", action: printPage)
                                 Button("Alles drucken", action: printDocument)
                             } label: {
-                                actionRow(icon: "printer", title: "Drucken", chevron: true)
+                                actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
                             }
                         } else {
                             Button(action: printDocument) {
-                                actionRow(icon: "printer", title: "Drucken", chevron: true)
+                                actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
                             }
                         }
                     }
 
                     section(title: "Präsentationsmodus") {
-                        Button { mirrorPageOnly = false } label: {
-                            subtitleRow(
-                                icon: "display",
-                                title: "Gesamten Bildschirm spiegeln",
-                                subtitle: "Publikum sieht, was der\nPräsentierende sieht",
-                                checked: !mirrorPageOnly
-                            )
-                        }
+                        presentationRow(.screen, asset: "document/presentation-screen", icon: "display", title: "Gesamten Bildschirm spiegeln", subtitle: "Publikum sieht, was der\nPräsentierende sieht")
                         insetDivider
-                        Button { mirrorPageOnly = true } label: {
-                            subtitleRow(
-                                icon: "display",
-                                title: "Seitenausschnitt spiegeln",
-                                subtitle: "Publikum sieht die\nBenutzeroberfläche nicht",
-                                checked: mirrorPageOnly
-                            )
-                        }
+                        presentationRow(.pageCrop, asset: "document/presentation-userview", icon: "rectangle.on.rectangle", title: "Seitenausschnitt spiegeln", subtitle: "Publikum sieht die\nBenutzeroberfläche nicht")
+                        insetDivider
+                        presentationRow(.fullPage, asset: "document/presentation-page", icon: "doc.richtext", title: "Volle Seite spiegeln", subtitle: "Publikum sieht Benutzer-\noberfläche und Zoom nicht")
                     }
                 }
                 .padding(.horizontal, 15.5)
@@ -199,6 +215,7 @@ struct ExportPopover: View {
                 .padding(.bottom, 18)
             }
             .scrollIndicators(.hidden)
+            .defaultScrollAnchor(startsAtBottom ? .bottom : .top)
         }
         .frame(width: PopoverPalette.width)
         .frame(idealHeight: 666, maxHeight: 666)
@@ -224,19 +241,28 @@ struct ExportPopover: View {
     }
 
     private var insetDivider: some View {
-        Rectangle()
-            .fill(PopoverPalette.divider)
-            .frame(height: 0.5)
-            .padding(.leading, 51.5)
-            .padding(.trailing, 15.5)
+        PopoverDivider(leading: 51.5, trailing: 15.5)
     }
 
-    private func actionRow(icon: String, title: String, chevron: Bool = false) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
+    private func rowIcon(asset: String, fallback: String) -> some View {
+        CatalogIcon(name: asset) {
+            Image(systemName: fallback)
                 .font(.system(size: 19, weight: .light))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
+        }
+        .foregroundStyle(.white)
+        .frame(width: 24, height: 24)
+    }
+
+    private func presentationRow(_ mode: PresentationMirrorMode, asset: String, icon: String, title: String, subtitle: String) -> some View {
+        Button { presentationMode = mode } label: {
+            subtitleRow(asset: asset, icon: icon, title: title, subtitle: subtitle, checked: presentationMode == mode)
+        }
+        .accessibilityAddTraits(presentationMode == mode ? .isSelected : [])
+    }
+
+    private func actionRow(asset: String, icon: String, title: String, chevron: Bool = false) -> some View {
+        HStack(spacing: 14) {
+            rowIcon(asset: asset, fallback: icon)
             Text(title)
                 .font(.reference(15)).referenceTracking(15)
                 .foregroundStyle(.white)
@@ -256,16 +282,13 @@ struct ExportPopover: View {
     }
 
     private var shareRow: some View {
-        subtitleRow(icon: "person.2", title: "Teilen …", subtitle: "Arbeitspartner anzeigen\nund einladen", size: 15, lineHeight: 17.5, gap: 2.25, height: 88)
+        subtitleRow(asset: "users/users-01", icon: "person.2", title: "Teilen …", subtitle: "Arbeitspartner anzeigen\nund einladen", size: 15, lineHeight: 17.5, gap: 2.25, height: 88)
     }
 
     /// Title centre 24.5 pt below the row top; subtitle lines are set one by one to match the reference pitch.
-    private func subtitleRow(icon: String, title: String, subtitle: String, checked: Bool = false, size: CGFloat = 13.5, lineHeight: CGFloat = 19.5, gap: CGFloat = 0.75, height: CGFloat = 89.5) -> some View {
+    private func subtitleRow(asset: String, icon: String, title: String, subtitle: String, checked: Bool = false, size: CGFloat = 13.5, lineHeight: CGFloat = 19.5, gap: CGFloat = 0.75, height: CGFloat = 89.5) -> some View {
         HStack(alignment: .center, spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .light))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
+            rowIcon(asset: asset, fallback: icon)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.reference(15)).referenceTracking(15)
@@ -287,7 +310,7 @@ struct ExportPopover: View {
             Spacer(minLength: 8)
             if checked {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(PopoverPalette.checkmark)
             }
         }
@@ -340,9 +363,11 @@ struct DocumentMorePopover: View {
     private var canDeletePage: Bool { pageCount > 1 }
 
     private enum Metrics {
-        static let width: CGFloat = 320
+        static let width: CGFloat = 325
+        static let height: CGFloat = 667
         static let row: CGFloat = 52
-        static let header: CGFloat = 62
+        static let pageRow: CGFloat = 67
+        static let header: CGFloat = 63
         static let card: CGFloat = 24
     }
     private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Metrics.card, style: .continuous) }
@@ -356,7 +381,7 @@ struct DocumentMorePopover: View {
                 .frame(height: Metrics.header)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 21) {
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
                             Text("Seite „\(pageNumber)“")
@@ -366,7 +391,7 @@ struct DocumentMorePopover: View {
                             pageThumbnailPreview
                         }
                         .padding(.horizontal, 16)
-                        .frame(height: 68)
+                        .frame(height: Metrics.pageRow)
 
                         divider(full: true)
 
@@ -429,7 +454,7 @@ struct DocumentMorePopover: View {
                     }
                     .background(PopoverPalette.card, in: cardShape)
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 11) {
                         sectionTitle(Self.clearSectionTitle)
 
                         VStack(spacing: 0) {
@@ -438,7 +463,7 @@ struct DocumentMorePopover: View {
                                     Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
                                 }
                             } label: {
-                                HStack(spacing: 12) {
+                                HStack(spacing: 0) {
                                     ObjectClearIcon()
                                         .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                                         .frame(width: 20, height: 20)
@@ -447,13 +472,14 @@ struct DocumentMorePopover: View {
                                         .font(.reference(15)).referenceTracking(15)
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
-                                        .minimumScaleFactor(0.88)
+                                        .padding(.leading, 15.5)
                                     Spacer(minLength: 0)
                                     Image(systemName: "chevron.right")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(PopoverPalette.chevron)
                                 }
-                                .padding(.horizontal, 16)
+                                .padding(.leading, 15)
+                                .padding(.trailing, 16)
                                 .frame(height: Metrics.row)
                                 .contentShape(Rectangle())
                             }
@@ -487,7 +513,7 @@ struct DocumentMorePopover: View {
 
                     if let tools { toolsSection(tools) }
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 11) {
                         sectionTitle(Self.documentOptionsSectionTitle)
 
                         VStack(spacing: 0) {
@@ -542,13 +568,13 @@ struct DocumentMorePopover: View {
                         .background(PopoverPalette.card, in: cardShape)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
+                .padding(.horizontal, 16.25)
+                .padding(.top, 17)
                 .padding(.bottom, 18)
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: Metrics.width, height: 665)
+        .frame(width: Metrics.width, height: Metrics.height)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
         .presentationBackground(PopoverPalette.surface)
@@ -566,7 +592,7 @@ struct DocumentMorePopover: View {
     }
 
     private func toolsSection(_ tools: DocumentMoreTools) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11) {
             sectionTitle(Self.toolsSectionTitle)
             VStack(spacing: 0) {
                 Button(action: tools.training) { systemRow(icon: "signature", title: HandwritingTrainingView.title) }
@@ -597,7 +623,7 @@ struct DocumentMorePopover: View {
                 PaperTemplatePreview(paper: "blank")
             }
         }
-        .frame(width: 34, height: 46)
+        .frame(width: 34, height: 48)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .overlay(
@@ -607,17 +633,14 @@ struct DocumentMorePopover: View {
     }
 
     private func divider(full: Bool = false) -> some View {
-        Rectangle()
-            .fill(PopoverPalette.divider)
-            .frame(height: 0.5)
-            .padding(.leading, full ? 16 : 52)
-            .padding(.trailing, 16)
+        PopoverDivider(leading: full ? 15.5 : 54, trailing: 16)
     }
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Color(referenceHex: "#98989E"))
+            .frame(height: 18)
             .padding(.leading, 14)
     }
 
@@ -630,7 +653,7 @@ struct DocumentMorePopover: View {
         asset: String? = nil,
         catalog: Bundle? = OriginalAssets.icons
     ) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
             rowIcon(icon, asset: asset, catalog: catalog)
                 .foregroundStyle(tint)
                 .frame(width: 24, height: 24)
@@ -638,7 +661,8 @@ struct DocumentMorePopover: View {
                 .font(.reference(15)).referenceTracking(15)
                 .foregroundStyle(tint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.88)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.leading, 15.5)
             Spacer(minLength: 0)
             if let trailingText {
                 Text(trailingText)
@@ -651,7 +675,8 @@ struct DocumentMorePopover: View {
                     .foregroundStyle(PopoverPalette.chevron)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 15)
+        .padding(.trailing, 16)
         .frame(height: Metrics.row)
         .contentShape(Rectangle())
     }

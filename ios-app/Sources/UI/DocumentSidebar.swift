@@ -39,12 +39,12 @@ import UniformTypeIdentifiers
     // Search panel (sRGB samples): near-black brown drawer, field and segmented control.
     private static let searchBackground = Color(hex: "#130D0C")
     private static let searchFieldFill = Color(hex: "#231C1B")
-    private static let searchFieldEdge = Color(hex: "#3A2E2D")
+    private static let searchFieldEdge = Color(referenceHex: "#3E3230")
     private static let searchSegmentTrack = Color(hex: "#2A2628")
     private static let searchSegmentPill = Color(hex: "#636165")
     private static let filterPillBackground = Color(referenceHex: "#354554")
     private static let filterPillAccent = Color(referenceHex: "#6DB6F9")
-    private static let activePageBlue = Color(hex: "#1D9BF0")
+    private static let activePageBlue = Color(referenceHex: "#3F8EF7")
     private static let secondaryLabel = Color(hex: "#AEAEB2")
     private static let searchPlaceholder = Color(hex: "#A6A4A3")
     static let searchHint = "Suche nach handschriftlichen und\neingetippten Notizen, PDF-Text, sowie\nDokumente und Ordner-Namen."
@@ -58,7 +58,7 @@ import UniformTypeIdentifiers
 
     private var searchScopeControl: some View {
         ReferenceSegmentedControl(titles: ["Notizen", "Gliederungen"], selection: $searchScope, height: 28.5, track: Self.searchSegmentTrack, pill: Self.searchSegmentPill)
-            .padding(.top, 6.5)
+            .padding(.top, 6)
             .onChange(of: searchScope) { _, _ in search() }
     }
 
@@ -105,8 +105,11 @@ import UniformTypeIdentifiers
                             Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
                         }
                     } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .medium))
+                        CatalogIcon(name: "general/dots-horizontal") {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 17, weight: .medium))
+                                .frame(width: 24, height: 24)
+                        }
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44, alignment: .leading)
                             .contentShape(Rectangle())
@@ -122,17 +125,18 @@ import UniformTypeIdentifiers
                     }
                     .accessibilityLabel(Self.closeSidebarLabel)
                 }
-                .padding(.leading, 16)
+                .padding(.leading, 14)
                 .padding(.trailing, 17.5)
             }
             .frame(height: 44)
             .padding(.top, 10.5)
             .padding(.bottom, -4)
             if mode == .search {
-                HStack(spacing: 9.5) {
+                HStack(spacing: 9) {
                     Image(systemName: "magnifyingglass")
                         .resizable()
                         .scaledToFit()
+                        .fontWeight(.medium)
                         .foregroundStyle(.white)
                         .frame(width: 14.5, height: 14.5)
                     TextField("Suchen", text: $query, prompt: Text("Suchen").foregroundColor(Self.searchPlaceholder))
@@ -142,9 +146,9 @@ import UniformTypeIdentifiers
                 .font(.system(size: 15))
                 .padding(.leading, 13.5)
                 .padding(.trailing, 12)
-                .frame(height: 39.5)
+                .frame(height: 40)
                 .background(Self.searchFieldFill, in: Capsule())
-                .overlay(Capsule().strokeBorder(LinearGradient(colors: [Self.searchFieldEdge, Color.clear], startPoint: .top, endPoint: .center), lineWidth: 0.5).allowsHitTesting(false))
+                .overlay(Capsule().strokeBorder(Self.searchFieldEdge, lineWidth: 1).allowsHitTesting(false))
                 searchScopeControl
                 if query.isEmpty {
                     searchEmptyState
@@ -230,7 +234,7 @@ import UniformTypeIdentifiers
                                             .accessibilityLabel("Seite \(index + 1)")
                                             HStack(spacing: 4) {
                                                 Text("\(index + 1)")
-                                                    .font(.reference(12))
+                                                    .font(.reference(10))
                                                     .foregroundStyle(.white)
                                                     .padding(.leading, 0.5)
                                                 Spacer()
@@ -273,7 +277,7 @@ import UniformTypeIdentifiers
                                         .frame(width: 131, height: 176)
                                         .overlay {
                                             Image(systemName: "plus")
-                                                .font(.system(size: 25, weight: .light))
+                                                .font(.system(size: 19, weight: .light))
                                                 .foregroundStyle(Self.activePageBlue)
                                         }
                                 }
@@ -322,11 +326,7 @@ import UniformTypeIdentifiers
         }
         .padding(2)
         .frame(height: 32)
-        .background(
-            Capsule()
-                .fill(Self.segmentedBackground)
-                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
-        )
+        .background(Self.segmentedBackground, in: Capsule())
     }
 
     private func segmentButton(asset: String, label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
@@ -340,8 +340,6 @@ import UniformTypeIdentifiers
                     if isSelected {
                         Capsule()
                             .fill(Self.segmentedActivePill)
-                            .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.5))
-                            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
                     }
                 }
                 .contentShape(Capsule())
@@ -363,11 +361,7 @@ import UniformTypeIdentifiers
             }
             .foregroundStyle(Self.filterPillAccent)
             .frame(width: 112, height: 28)
-            .background(
-                Capsule()
-                    .fill(Self.filterPillBackground)
-                    .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
-            )
+            .background(Self.filterPillBackground, in: Capsule())
         }
     }
 
@@ -387,19 +381,41 @@ import UniformTypeIdentifiers
                 .background(Color.white)
                 .clipShape(shape)
                 .overlay(alignment: .topTrailing) {
-                    Image(systemName: page.bookmarked ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(page.bookmarked ? Self.activePageBlue : Color(hex: "#8E8E93"))
-                        .padding(.top, 4)
-                        .padding(.trailing, 5)
+                    bookmarkMark(filled: page.bookmarked)
+                        .padding(.trailing, 0.5)
                 }
-                .overlay {
-                    shape.stroke(active ? Self.activePageBlue : Color.white.opacity(0.08), lineWidth: active ? 2.5 : 0.5)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
+                .overlay { pageFrame(shape: shape, active: active) }
         }
         .frame(width: 135, height: 173, alignment: .bottom)
     }
+    /// 13 x 16.5 pt mark in a 20 pt box; the catalog only has the outline form.
+    private func bookmarkMark(filled: Bool) -> some View {
+        let fallback = Image(systemName: filled ? "bookmark.fill" : "bookmark")
+            .resizable()
+            .frame(width: 13, height: 16.5)
+            .frame(width: 20, height: 20)
+        return Group {
+            if filled {
+                fallback
+            } else {
+                CatalogIcon(name: "general/bookmark", size: 20) { fallback }
+            }
+        }
+        .foregroundStyle(filled ? Self.activePageBlue : Color(hex: "#8E8E93"))
+    }
+
+    /// The selection frame has square corners and reaches 3 pt past the page.
+    @ViewBuilder private func pageFrame(shape: RoundedRectangle, active: Bool) -> some View {
+        if active {
+            Rectangle()
+                .strokeBorder(Self.activePageBlue, lineWidth: 2)
+                .padding(-3)
+                .allowsHitTesting(false)
+        } else {
+            shape.stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+        }
+    }
+
     private func search() {
         searchTask?.cancel()
         results = []

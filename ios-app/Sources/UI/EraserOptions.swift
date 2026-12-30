@@ -87,7 +87,7 @@ struct EraserAdvancedOptions: View {
     static let size = CGSize(width: 393, height: 584)
     private static let rowHeight: CGFloat = 52.5
     private let cardSurface = Theme.card
-    private let dividerColor = Theme.divider
+    private let dividerColor = Color(referenceHex: "#515355")
     private let destructiveRed = Theme.destructive
 
     var body: some View {

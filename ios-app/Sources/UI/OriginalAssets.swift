@@ -47,7 +47,7 @@ struct OriginalIcon: View {
         "toolbar/tool_undo": "arrow.uturn.backward", "toolbar/tool_redo": "arrow.uturn.forward", "general/search-lg": "magnifyingglass",
         "tabbar/documents": "folder", "tabbar/documents-active": "folder.fill", "tabbar/favorite": "bookmark", "tabbar/favorite-active": "bookmark.fill",
         "tabbar/shared-documents": "person.2", "tabbar/shared-documents-active": "person.2.fill", "tabbar/marketplace": "storefront", "tabbar/marketplace-active": "storefront.fill",
-        "segmentedControl/file-04": "doc", "segmentedControl/document-outline": "list.bullet", "segmentedControl/Transcripts": "mic",
+        "segmentedControl/file-04": "doc", "files/file-04": "doc", "segmentedControl/document-outline": "list.bullet", "segmentedControl/Transcripts": "mic",
         "newToolbar/toggles-some": "switch.2", "newToolbar/tool_settings": "slider.horizontal.3",
         "thumbnails/add-page-before": "arrow.up.doc", "thumbnails/add-page-after": "doc.badge.plus", "thumbnails/copy": "doc.on.doc",
         "thumbnails/duplicate": "plus.square.on.square", "thumbnails/rotate": "rotate.right", "thumbnails/move": "folder",

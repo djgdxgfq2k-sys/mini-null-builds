@@ -22,7 +22,7 @@ enum EditorColors {
     static let selectedTool = Color(hex: "#398494")
     static let popover = Color(hex: "#1B1C1C")
     static let card = Color(hex: "#2A2C2C")
-    static let separator = Color(hex: "#515356")
+    static let separator = Color(referenceHex: "#686A6C")
 }
 
 /// Row 2 positions. Left and right groups hang on their edges, the centre group on the middle of the bar;

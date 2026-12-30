@@ -78,7 +78,7 @@ struct PageContextPopover: View {
                 .accessibilityHint(item == .copy ? "Seite als PDF kopieren" : "")
                 .overlay(alignment: .bottom) {
                     if idx < items.count - 1 {
-                        Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16)
+                        Rectangle().fill(dividerColor).frame(height: 1).padding(.leading, 52).padding(.trailing, 16)
                     }
                 }
             }

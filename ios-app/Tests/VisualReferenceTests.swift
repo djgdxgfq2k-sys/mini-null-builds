@@ -78,7 +78,7 @@ import PDFKit
         await capture("page-context-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 614))
         await capture("add-page", view: PageAddPopover { _, _ in }, size: CGSize(width: 390, height: 650))
         await capture("export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
-        await capture("document-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 320, height: 665))
+        await capture("document-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 325, height: 667))
     }
 
     func testThumbnailIncludesSavedDrawingWithoutChangingIt() throws {
@@ -256,16 +256,20 @@ import PDFKit
         let suite: String = "nullmini-notification-capture-" + UUID().uuidString
         let defaults: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let note = AppNotification(title: "Wir haben unsere Datenschutzrichtlinie aktualisiert", message: "Mehr erfahren", timestamp: Date(timeIntervalSince1970: 1_783_303_920), isRead: true, category: .document)
+        // Built in the local time zone, so the row reads 04:12 on any runner.
+        let noteParts = DateComponents(year: 2026, month: 7, day: 6, hour: 4, minute: 12)
+        let noteDate: Date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: noteParts))
+        let note = AppNotification(title: "Wir haben unsere Datenschutzrichtlinie aktualisiert", message: "Mehr erfahren", timestamp: noteDate, isRead: true, category: .document)
         let notifications = NotificationStore(defaults: defaults, initialItems: [note])
         await capture("ref-library-notifications", view: NotificationsSheetView(store: notifications), size: CGSize(width: 375, height: 667))
 
-        await capture("ref-library-new-folder", view: FolderCreationView { _, _, _ in }, size: screen, topInset: 32)
+        await capture("ref-library-new-folder", view: LibraryView(showFolderCreation: true).environmentObject(store), size: screen, topInset: 32)
         await capture("ref-page-sidebar", view: DocumentSidebar(item: notebook, directory: store.directory(notebook.id), mode: .pages, pageIndex: .constant(0), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
         await capture("ref-popover-export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
+        await capture("ref-popover-export-bottom", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}, startsAtBottom: true), size: CGSize(width: 338.5, height: 666))
         await capture("ref-popover-add-page", view: PageAddPopover { _, _ in }, size: CGSize(width: 390, height: 650))
         await capture("ref-popover-page-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 614))
-        await capture("ref-popover-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 320, height: 665))
+        await capture("ref-popover-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 325, height: 667))
         await capture("ref-sheet-notebook", view: NotebookCreationView { _, _, _, _, _ in }, size: CGSize(width: 712, height: 726))
         await capture("ref-sheet-whiteboard", view: WhiteboardCreationView { _, _, _, _ in }, size: CGSize(width: 712, height: 726))
     }
