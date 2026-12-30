@@ -7,6 +7,27 @@ struct EditorMenuRow: Identifiable {
     var id: String { title }
 }
 
+/// The fixed rows of "Werkzeuge" and "Zubehör", in the original's order.
+enum EditorMenuCatalog {
+    /// Rows switched off in "Werkzeugleiste anpassen" are left out.
+    static func tools(hidden: Set<String>, text: @escaping () -> Void, elements: @escaping () -> Void,
+                      image: @escaping () -> Void, sticky: @escaping () -> Void) -> [EditorMenuRow] {
+        var rows: [EditorMenuRow] = []
+        if !hidden.contains("text") { rows.append(EditorMenuRow(title: "Text", asset: "newToolbar/text", action: text)) }
+        if !hidden.contains("elements") { rows.append(EditorMenuRow(title: "Objekte", asset: "newToolbar/element", action: elements)) }
+        if !hidden.contains("image") { rows.append(EditorMenuRow(title: "Bilder", asset: "newToolbar/image", action: image)) }
+        if !hidden.contains("sticky") { rows.append(EditorMenuRow(title: "Notizzettel", asset: "newToolbar/sticky_note", action: sticky)) }
+        return rows
+    }
+    static func accessories(recordings: @escaping () -> Void, zoom: @escaping () -> Void,
+                            ruler: @escaping () -> Void, timer: @escaping () -> Void) -> [EditorMenuRow] {
+        [EditorMenuRow(title: "Aufnahmen anzeigen", asset: "newToolbar/document-recording-mode", action: recordings),
+         EditorMenuRow(title: "Zoom-Ansicht", asset: "newToolbar/accessories/zoom", action: zoom),
+         EditorMenuRow(title: "Lineal", asset: "newToolbar/accessories/ruler", action: ruler),
+         EditorMenuRow(title: "Zeitmesser", asset: "newToolbar/accessories/timer", action: timer)]
+    }
+}
+
 /// "Werkzeuge", "Schreibwerkzeug" and "Zubehör": a title, one card of rows and the separate customise card.
 struct EditorMenuPopover: View {
     static let width: CGFloat = 320

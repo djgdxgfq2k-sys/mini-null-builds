@@ -72,7 +72,7 @@ import PDFKit
         }
         await capture("tool-pen-scrolled", view: ToolOptionsView(tool: .pen, settings: .constant(ToolSettings()), initiallyScrolled: true), size: ToolOptionsView.panelSize(for: .pen))
         await capture("eraser-toolbar", view: EraserContextToolbar(settings: .constant(ToolSettings()), selectType: {}, clearPage: {}).goodnotesPill(), size: CGSize(width: 362, height: 45))
-        await capture("eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: CGSize(width: 393, height: 588))
+        await capture("eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: EraserAdvancedOptions.size)
         await capture("writing-tools", view: WritingToolMenu(pencil: {}, customize: {}), size: CGSize(width: 320, height: 232))
         await capture("page-sidebar", view: DocumentSidebar(item: book, directory: store.directory(book.id), mode: .pages, pageIndex: .constant(0), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
         await capture("page-context-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 625))
@@ -201,7 +201,7 @@ import PDFKit
         XCTAssertEqual(store.opened.count, 2)
         await capture("ref-editor-two-tabs", view: EditorView(bookID: first.id).environmentObject(store), size: screen, topInset: 32)
         // Search opens beside the page and narrows the third row.
-        await capture("ref-editor-search", view: EditorView(bookID: first.id, startSidebar: .search).environmentObject(store), size: screen, topInset: 32, wholeWindow: true)
+        await capture("ref-editor-search", view: EditorView(bookID: first.id, startSidebar: .search).environmentObject(store), size: screen, topInset: 32)
     }
 
     func testReferenceParityPopovers() async throws {
@@ -213,7 +213,23 @@ import PDFKit
             let size = CGSize(width: panel.width, height: min(panel.height, 580))
             await capture("ref-popover-\(name)", view: ToolOptionsView(tool: tool, settings: .constant(state)), size: size)
         }
-        await capture("ref-popover-eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: CGSize(width: 393, height: 588))
+        let werkzeuge: [EditorMenuRow] = EditorMenuCatalog.tools(hidden: [], text: {}, elements: {}, image: {}, sticky: {})
+        await capture("ref-popover-werkzeuge", view: EditorMenuPopover(title: "Werkzeuge", rows: werkzeuge, customize: {}), size: CGSize(width: 320, height: 316))
+        await capture("ref-popover-schreibwerkzeug", view: WritingToolMenu(pencil: {}, customize: {}), size: CGSize(width: 320, height: 227))
+        let zubehoer: [EditorMenuRow] = EditorMenuCatalog.accessories(recordings: {}, zoom: {}, ruler: {}, timer: {})
+        await capture("ref-popover-zubehoer", view: EditorMenuPopover(title: "Zubehör", rows: zubehoer, customize: {}), size: CGSize(width: 320, height: 316))
+        await capture("ref-popover-stroke", view: StrokeOptionsPopover(settings: .constant(ToolSettings())), size: CGSize(width: 320, height: 286))
+        await capture("ref-popover-colour", view: InkColorPalette(settings: .constant(ToolSettings())), size: CGSize(width: 410, height: 336))
+        let portraitRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: portraitRoot) }
+        let portraitStore = LibraryStore(root: portraitRoot)
+        let portraitBook: NullMini.LibraryItem = try XCTUnwrap(portraitStore.items.first(where: { !$0.folder }))
+        portraitStore.open(portraitBook.id)
+        let saved: ToolSettings = ToolSettingsStore.load()
+        defer { ToolSettingsStore.save(saved) }
+        ToolSettingsStore.save(ToolSettings())
+        await capture("ref-editor-portrait-ink", view: EditorView(bookID: portraitBook.id, startTool: .pen).environmentObject(portraitStore), size: CGSize(width: 820, height: 1180), topInset: 32)
+        await capture("ref-popover-eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: EraserAdvancedOptions.size)
         var shapes = ToolSettings()
         shapes.tool = .geometry
         await capture("ref-popover-shapes-stroke", view: StrokeOptionsPopover(settings: .constant(shapes)), size: CGSize(width: 320, height: 289))
@@ -226,14 +242,30 @@ import PDFKit
         host.overrideUserInterfaceStyle = .dark
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = host; window.makeKeyAndVisible()
+        // A popover is only presented from a window that belongs to the app's scene.
+        if wholeWindow { window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
         host.view.frame = window.bounds; host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, topInset - host.view.safeAreaInsets.top), left: 0, bottom: 0, right: 0)
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         try? await Task.sleep(nanoseconds: wait)
         host.view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
-        let surface: UIView = wholeWindow ? window : (host.presentedViewController?.view ?? host.view!)
-        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in surface.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true) }
+        // A window snapshot is blank in the test host, so a popover is drawn over the editor by hand.
+        let presented: UIViewController? = host.presentedViewController
+        if wholeWindow {
+            XCTAssertTrue(presented?.presentationController is UIPopoverPresentationController, "No popover presented: \(name)")
+        }
+        let surface: UIView = wholeWindow ? host.view! : (presented?.view ?? host.view!)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            surface.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+            if wholeWindow, let popover: UIView = presented?.view {
+                let frame: CGRect = popover.convert(popover.bounds, to: window)
+                context.cgContext.saveGState()
+                UIBezierPath(roundedRect: frame, cornerRadius: 26).addClip()
+                popover.drawHierarchy(in: frame, afterScreenUpdates: true)
+                context.cgContext.restoreGState()
+            }
+        }
         if let cgImage = image.cgImage {
             var pixels = [UInt8](repeating: 0, count: 64 * 64 * 4)
             pixels.withUnsafeMutableBytes { bytes in
@@ -241,10 +273,13 @@ import PDFKit
                 context?.draw(cgImage, in: CGRect(x: 0, y: 0, width: 64, height: 64))
             }
             var visiblePixels = 0
+            var colours: Set<Int> = []
             for index in stride(from: 0, to: pixels.count, by: 4) {
                 let brightness = Int(pixels[index]) + Int(pixels[index + 1]) + Int(pixels[index + 2])
                 if brightness > 90 { visiblePixels += 1 }
+                colours.insert(Int(pixels[index]) << 16 | Int(pixels[index + 1]) << 8 | Int(pixels[index + 2]))
             }
+            XCTAssertGreaterThan(colours.count, 4, "Flat reference capture: \(name)")
             XCTAssertGreaterThan(visiblePixels, 8, "Blank reference capture: \(name)")
         }
         XCTAssertEqual(image.size, size, name)

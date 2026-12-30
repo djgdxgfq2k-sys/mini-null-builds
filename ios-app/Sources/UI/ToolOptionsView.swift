@@ -26,7 +26,6 @@ import SwiftUI
     private let popoverSurface = EditorColors.popover
     private let cardSurface = EditorColors.card
     private let dividerColor = Theme.divider
-    private let toggleTint = Theme.toggleGreen
     private let activeBlue = Theme.activeBlue
 
     var body: some View {
@@ -193,7 +192,7 @@ import SwiftUI
                         OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(.white)
                     }
                 }.frame(height: 36).offset(y: asset.contains("lasso_mode") ? 4.5 : (asset.contains("eraser") ? 5 : 0))
-                Text(title).font(.reference(11, selected ? .medium : .regular)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.reference(11)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -288,7 +287,7 @@ import SwiftUI
     private func sectionTitle(_ title: String) -> some View { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).frame(height: 18).padding(.horizontal, 31) }
     private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) } }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
     private var rowDivider: some View { Color.clear.frame(height: 0.5).overlay { Rectangle().fill(dividerColor).frame(height: 0.5).padding(.horizontal, 16) } }
-    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).font(.reference(15)).tint(toggleTint).padding(.horizontal, 16).frame(height: 52) }
+    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).toggleStyle(.reference).font(.reference(15)).padding(.leading, 16).padding(.trailing, 14).frame(height: 52) }
 }
 
 /// "Laserpointer": two cards, dot or line. The pointer itself is always red.
@@ -315,7 +314,7 @@ struct LaserOptionsPanel: View {
             ZStack(alignment: .topLeading) {
                 art(asset, trail: trail).position(x: 70, y: 31.5)
                 Text(title)
-                    .font(.reference(11, selected ? .medium : .regular))
+                    .font(.reference(11))
                     .position(x: 70, y: 66.5)
             }
             .frame(width: 140, height: 89)

@@ -1,0 +1,104 @@
+import SwiftUI
+
+/// The original's switch: a 63 x 28 capsule with a 37 x 24 capsule knob. Still a switch for VoiceOver;
+/// tapping anywhere on the row flips it. Not for toggles inside a `Menu`.
+struct ReferenceToggleStyle: ToggleStyle {
+    /// False where the row draws its own title and only the switch is wanted.
+    var showsLabel = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) { configuration.isOn.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                if showsLabel {
+                    configuration.label
+                    Spacer(minLength: 8)
+                }
+                ReferenceSwitch(isOn: configuration.isOn)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "Ein" : "Aus")
+    }
+}
+
+extension ToggleStyle where Self == ReferenceToggleStyle {
+    static var reference: ReferenceToggleStyle { ReferenceToggleStyle() }
+}
+
+struct ReferenceSwitch: View {
+    static let size = CGSize(width: 63, height: 28)
+    static let knob = CGSize(width: 37, height: 24)
+    let isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule().fill(isOn ? Theme.toggleGreen : Color(hex: "#414246"))
+            Capsule().fill(Color.white)
+                .frame(width: Self.knob.width, height: Self.knob.height)
+                .padding(2)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// A full capsule with a capsule for the selected segment and no dividers.
+struct ReferenceSegmentedControl: View {
+    let titles: [String]
+    @Binding var selection: Int
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+                segment(index, title: title)
+            }
+        }
+        .padding(2)
+        .frame(height: 33)
+        .background(Color(hex: "#303135"), in: Capsule())
+    }
+
+    private func segment(_ index: Int, title: String) -> some View {
+        let selected: Bool = selection == index
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) { selection = index }
+        } label: {
+            Text(title)
+                .font(.reference(13, .medium))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: 29)
+                .background(selected ? Color(hex: "#68696F") : Color.clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// UIKit drops a popover presented while another one is still on screen. A row that switches from one
+/// of its popovers to another waits here until the first is gone.
+@MainActor enum PopoverSwitch {
+    /// Call before closing the old popover. Returns the waiting task, so a later close can cancel it.
+    static func open(_ show: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
+        guard PopoverPassthrough.isPresenting else {
+            show()
+            return nil
+        }
+        return Task { @MainActor in
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(320))
+                if Task.isCancelled { return }
+                if !PopoverPassthrough.isPresenting {
+                    show()
+                    return
+                }
+            }
+        }
+    }
+}

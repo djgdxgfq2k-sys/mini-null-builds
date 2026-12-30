@@ -465,8 +465,8 @@ struct GoodnotesToggleRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .tint(GoodnotesModalTheme.toggleGreen)
+                .toggleStyle(ReferenceToggleStyle(showsLabel: false))
+                .accessibilityLabel(title)
                 .disabled(disabled)
         }
         .padding(.horizontal, 18)

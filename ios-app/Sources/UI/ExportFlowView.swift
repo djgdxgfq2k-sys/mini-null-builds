@@ -640,7 +640,7 @@ import UIKit
                                 .foregroundStyle(Palette.labelSecondary)
                         }
                     }
-                    .tint(Palette.toggleGreen)
+                    .toggleStyle(.reference)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                 }
@@ -705,7 +705,7 @@ import UIKit
                 .font(.reference(16))
                 .foregroundStyle(.white)
         }
-        .tint(Palette.toggleGreen)
+        .toggleStyle(.reference)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }

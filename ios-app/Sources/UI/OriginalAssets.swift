@@ -53,6 +53,9 @@ struct OriginalIcon: View {
         "files/file-x-03": "xmark.bin", "arrows/arrow-square-right": "arrow.right.square", "documentActionPopover/open-in-new-window": "macwindow.badge.plus",
         "images/image-01": "photo", "images/camera-01": "camera", "general/download-01": "square.and.arrow.down",
         "newDocumentPopover/scan-document": "doc.viewfinder",
+        "toolbar/tool_fountainpen": "pencil.tip", "toolbar/tool_ballpen": "pencil", "toolbar/tool_brushpen": "paintbrush.pointed",
+        "toolbar/tool_eraser": "eraser", "toolbar/tool_segment_eraser": "eraser", "toolbar/tool_object_eraser": "eraser",
+        "newToolbar/lasso/lasso_mode_rectangular": "rectangle.dashed", "newToolbar/lasso/lasso_mode_freehand": "lasso",
     ]
     var body: some View {
         Group {
@@ -63,7 +66,7 @@ struct OriginalIcon: View {
                 EditorGlyph(kind: kind)
                     .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                     .frame(width: side, height: side)
-            } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected", with: "")] {
+            } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected_alternate", with: "").replacingOccurrences(of: "_selected", with: "")] {
                 // Capped: a 36 or 44 pt art canvas holds a normal-sized glyph.
                 let glyph = min(size, 24) * 0.84
                 Image(systemName: symbol).resizable().scaledToFit().fontWeight(.light).frame(width: glyph, height: glyph)

@@ -11,7 +11,7 @@ import UIKit
         settings.width = 2.5
 
         settings.tool = .marker
-        XCTAssertEqual(settings.color, "display-p3:#EFCB4A")
+        XCTAssertEqual(settings.color, "#FF0000")
         settings.color = "display-p3:#6FC35D"
         settings.width = 4.0
 

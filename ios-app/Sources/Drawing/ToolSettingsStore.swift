@@ -2,12 +2,26 @@ import Foundation
 
 enum ToolSettingsStore {
     private static let key = "nullmini.toolSettings.v1"
+    /// What a key missing from stored settings means: the defaults from before the photo defaults.
+    /// Only an install with nothing stored starts with `ToolSettings()`.
+    private static var existingInstallDefaults: ToolSettings {
+        let blue = "display-p3:#69A7F8", width = PenWidthModel.penPresets[1]
+        let pen = ToolStrokeStyle(color: blue, width: width, widthPresets: PenWidthModel.penPresets)
+        var styles = ToolSettings.defaultToolStyles
+        for tool in [EditorTool.pen, .shapes, .geometry] { styles[tool.rawValue] = pen }
+        styles[EditorTool.marker.rawValue] = ToolStrokeStyle(color: "display-p3:#EFCB4A", width: PenWidthModel.markerPresets[1], widthPresets: PenWidthModel.markerPresets)
+        var old = ToolSettings()
+        old.color = blue; old.width = width
+        old.toolStyles = styles
+        old.fillShapes = false; old.roundedShapes = false; old.straightHighlighter = false
+        return old
+    }
     static func load(defaults: UserDefaults = .standard) -> ToolSettings {
         guard let saved = defaults.data(forKey: key),
               let values = try? JSONSerialization.jsonObject(with: saved) as? [String: Any],
-              let baseline = try? JSONEncoder().encode(ToolSettings()),
+              let baseline = try? JSONEncoder().encode(existingInstallDefaults),
               var merged = try? JSONSerialization.jsonObject(with: baseline) as? [String: Any] else { return ToolSettings() }
-        // Missing/new fields retain their defaults. One obsolete enum value must not discard other preferences.
+        // Missing/new fields retain the defaults the install already had. One obsolete enum value must not discard other preferences.
         for (key, value) in values where merged[key] != nil {
             var candidate = merged; candidate[key] = value
             if let data = try? JSONSerialization.data(withJSONObject: candidate), (try? JSONDecoder().decode(ToolSettings.self, from: data)) != nil { merged = candidate }
@@ -17,7 +31,7 @@ enum ToolSettingsStore {
         result.width = result.width.isFinite ? min(100, max(0.1, result.width)) : 1
         let defaultPresets: [CGFloat] = [1, 2, 4]
         result.widthPresets = (0..<3).map { i in let v = result.widthPresets.indices.contains(i) ? result.widthPresets[i] : defaultPresets[i]; return v.isFinite ? min(100, max(0.1, v)) : defaultPresets[i] }
-        var sanitizedStyles = ToolSettings.defaultToolStyles
+        var sanitizedStyles = existingInstallDefaults.toolStyles
         for (styleKey, style) in result.toolStyles where sanitizedStyles[styleKey] != nil {
             let clampedWidth = style.width.isFinite ? min(100, max(0.1, style.width)) : (sanitizedStyles[styleKey]?.width ?? 1)
             let clampedPresets = (0..<3).map { i in

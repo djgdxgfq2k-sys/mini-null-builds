@@ -525,7 +525,7 @@ import PDFKit
         iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { toggleAssistant() }
             .position(x: ToolbarLayout.assistantX, y: 22)
         if settings.readOnly {
-            readOnlyPill.position(x: 186.5, y: 22)
+            readOnlyPill.position(x: 187.2, y: 22)
         } else {
             iconButton("newToolbar/document_mode", EditorChromeLabels.readOnlyMode) { toggleEditMode() }
                 .position(x: ToolbarLayout.documentModeX, y: 22)
@@ -534,12 +534,12 @@ import PDFKit
     private var readOnlyPill: some View {
         let editMode = EditorEditModeTransition(readOnly: settings.readOnly)
         return Button { toggleEditMode() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 2.5) {
                 OriginalIcon(name: editMode.toolbarAssetName, size: 24)
                 Text(EditorChromeLabels.readOnlyMode).font(.reference(14)).fixedSize()
             }
             .padding(.leading, 7)
-            .frame(width: 101, height: 35, alignment: .leading)
+            .frame(width: 102.4, height: 35, alignment: .leading)
             .background(EditorColors.readOnlyPill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .frame(height: 44)
         }
@@ -629,20 +629,9 @@ import PDFKit
         }
     }
     private var toolRows: [EditorMenuRow] {
-        var rows: [EditorMenuRow] = []
-        if !settings.hiddenToolbarItems.contains("text") {
-            rows.append(EditorMenuRow(title: "Text", asset: "newToolbar/text", action: { pick(.text) }))
-        }
-        if !settings.hiddenToolbarItems.contains("elements") {
-            rows.append(EditorMenuRow(title: "Objekte", asset: "newToolbar/element", action: { pick(.elements) }))
-        }
-        if !settings.hiddenToolbarItems.contains("image") {
-            rows.append(EditorMenuRow(title: "Bilder", asset: "newToolbar/image", action: addImage))
-        }
-        if !settings.hiddenToolbarItems.contains("sticky") {
-            rows.append(EditorMenuRow(title: "Notizzettel", asset: "newToolbar/sticky_note", action: addStickyNote))
-        }
-        return rows
+        EditorMenuCatalog.tools(hidden: settings.hiddenToolbarItems,
+                                text: { pick(.text) }, elements: { pick(.elements) },
+                                image: addImage, sticky: addStickyNote)
     }
     private func pick(_ tool: EditorTool) {
         moreTools = false
@@ -662,7 +651,7 @@ import PDFKit
 
     private var accessoriesButton: some View {
         Button { togglePopover(accessories) { accessories = true } } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: 2.5) {
                 OriginalIcon(name: "newToolbar/accessories3", size: 24)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
@@ -680,10 +669,11 @@ import PDFKit
         }
     }
     private var accessoryRows: [EditorMenuRow] {
-        [EditorMenuRow(title: "Aufnahmen anzeigen", asset: "newToolbar/document-recording-mode", action: { openPopover { panel = .audio } }),
-         EditorMenuRow(title: "Zoom-Ansicht", asset: "newToolbar/accessories/zoom", action: { accessories = false; commands.flush(); zoom.visible.toggle() }),
-         EditorMenuRow(title: "Lineal", asset: "newToolbar/accessories/ruler", action: { accessories = false; RulerState.shared.visible.toggle() }),
-         EditorMenuRow(title: "Zeitmesser", asset: "newToolbar/accessories/timer", action: { accessories = false; toggleTimer() })]
+        EditorMenuCatalog.accessories(
+            recordings: { openPopover { panel = .audio } },
+            zoom: { accessories = false; commands.flush(); zoom.visible.toggle() },
+            ruler: { accessories = false; RulerState.shared.visible.toggle() },
+            timer: { accessories = false; toggleTimer() })
     }
     private func toggleTimer() {
         if studyTimer.visible { studyTimer.close() } else { studyTimer.start() }

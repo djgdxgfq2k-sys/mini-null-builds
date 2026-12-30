@@ -117,6 +117,8 @@ enum NotebookThumbnail {
     var sharedCache = true
     /// Library cover of a multi-page notebook: square spine, rounded fore edge and a few page edges.
     var stacked = false
+    /// The page covers the whole proposed area and is clipped to it (a whiteboard's surface).
+    var fill = false
     private var outline: UnevenRoundedRectangle {
         let spine: CGFloat = stacked ? 1 : 3
         let edge: CGFloat = stacked ? 9 : 3
@@ -137,13 +139,21 @@ enum NotebookThumbnail {
             }
         }
     }
+    @ViewBuilder private var surface: some View {
+        if fill {
+            Color.white.overlay {
+                if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
+            }.clipped()
+        } else if let image {
+            Image(uiImage: image).resizable().scaledToFit().transition(.opacity)
+        } else {
+            Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit)
+        }
+    }
     private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
     var body: some View {
-        Group {
-            if let image { Image(uiImage: image).resizable().scaledToFit().transition(.opacity) }
-            else { Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit) }
-        }.clipShape(outline)
+        surface.clipShape(outline)
             .overlay { outline.stroke(.gray.opacity(0.5), lineWidth: 1) }
             .background { pageEdges }
             .padding(.trailing, stacked ? 5 : 0)

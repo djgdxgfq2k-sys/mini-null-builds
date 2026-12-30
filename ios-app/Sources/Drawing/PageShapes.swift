@@ -113,8 +113,8 @@ struct PageShape: Identifiable, Codable, Equatable {
             strokeColor: settings.color,
             strokeWidth: Double(max(0.5, settings.width)),
             strokePattern: settings.strokePattern,
-            fillColor: (kind.isClosed && settings.fillShapes) ? settings.color : nil,
-            fillOpacity: (kind.isClosed && settings.fillShapes) ? settings.fillOpacity : 0
+            fillColor: (kind.isClosed && settings.fillsShapes) ? settings.color : nil,
+            fillOpacity: (kind.isClosed && settings.fillsShapes) ? settings.fillOpacity : 0
         )
     }
 
@@ -150,8 +150,8 @@ struct PageShape: Identifiable, Codable, Equatable {
             strokeColor: settings.color,
             strokeWidth: Double(max(0.5, settings.tool == .marker ? PenWidthModel.markerWidth(settings.width) : settings.width)),
             strokePattern: settings.strokePattern,
-            fillColor: (shape.closed && settings.fillShapes) ? settings.color : nil,
-            fillOpacity: (shape.closed && settings.fillShapes) ? settings.fillOpacity : 0
+            fillColor: (shape.closed && settings.fillsShapes) ? settings.color : nil,
+            fillOpacity: (shape.closed && settings.fillsShapes) ? settings.fillOpacity : 0
         )
     }
 

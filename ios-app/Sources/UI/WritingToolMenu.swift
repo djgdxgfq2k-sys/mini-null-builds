@@ -23,7 +23,6 @@ struct ToolbarCustomizationView: View {
     private let popoverSurface = Theme.surface
     private let cardSurface = Theme.card
     private let dividerColor = Theme.divider
-    private let toggleTint = Theme.toggleGreen
     private let activeBlue = Theme.activeBlue
 
     var body: some View {
@@ -37,7 +36,7 @@ struct ToolbarCustomizationView: View {
                     VStack(spacing: 0) {
                         ForEach(Array(tools.enumerated()), id: \.element) { idx, tool in
                             Toggle(tool == .pen ? "Schreibwerkzeuge" : tool.label, isOn: Binding(get: { settings.toolbarTools.contains(tool) }, set: { if $0 { settings.toolbarTools.insert(tool) } else { settings.toolbarTools.remove(tool) } }))
-                                .tint(toggleTint)
+                                .toggleStyle(.reference)
                                 .padding(.horizontal, 16)
                                 .frame(height: 50)
                             if idx < tools.count - 1 || !extras.isEmpty {
@@ -46,7 +45,7 @@ struct ToolbarCustomizationView: View {
                         }
                         ForEach(Array(extras.enumerated()), id: \.element.0) { idx, extra in
                             Toggle(extra.1, isOn: Binding(get: { !settings.hiddenToolbarItems.contains(extra.0) }, set: { if $0 { settings.hiddenToolbarItems.remove(extra.0) } else { settings.hiddenToolbarItems.insert(extra.0) } }))
-                                .tint(toggleTint)
+                                .toggleStyle(.reference)
                                 .padding(.horizontal, 16)
                                 .frame(height: 50)
                             if idx < extras.count - 1 {

@@ -41,7 +41,7 @@ struct ToolbarLayout: Equatable {
     static let chevron: CGFloat = 67
     static let trailingDivider: CGFloat = 93
     static let microphone: CGFloat = 120.5
-    /// Centre of the 55 pt frame holding the accessories icon (760) and its chevron (790).
+    /// Centre of the 55 pt frame holding the accessories icon (760) and its chevron (779.5).
     static let accessories: CGFloat = 182.5
 
     private static let leftEnd: CGFloat = 177

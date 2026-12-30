@@ -143,14 +143,12 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     }
 
     private func slot(_ info: Slot, select: @escaping () -> Void) -> some View {
-        Button { tap(info, select: select) } label: {
+        // Tap and hold are exclusive gestures: a Button would also fire when a hold is released.
+        ToolSlotPress(tap: { tap(info, select: select) }, hold: { openPopover(customize) }) {
             slotLabel(info)
         }
-        .buttonStyle(ToolbarPressStyle())
         .accessibilityLabel(info.label)
-        .accessibilityAddTraits(info.selected ? .isSelected : [])
-        // Holding a tool opens the toolbar's customisation, as in the original.
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in openPopover(customize) })
+        .accessibilityAddTraits(info.selected ? [.isButton, .isSelected] : .isButton)
         .goodnotesPopover(isPresented: optionsShown(info), arrowEdge: popoverEdge) {
             ToolOptionsView(tool: info.optionsKind, settings: $settings, openMath: openMath,
                             removeAllTapes: info.tool == .marker && settings.tape ? removeAllTapes : nil)
@@ -188,6 +186,32 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
         case .closeOptions, .none:
             dismissPopovers()
         }
+    }
+}
+
+/// A toolbar slot that taps, or on holding does something else. Never both.
+private struct ToolSlotPress<Label: View>: View {
+    let tap: () -> Void
+    let hold: () -> Void
+    let label: Label
+    @State private var pressed = false
+
+    init(tap: @escaping () -> Void, hold: @escaping () -> Void, @ViewBuilder label: () -> Label) {
+        self.tap = tap
+        self.hold = hold
+        self.label = label()
+    }
+
+    var body: some View {
+        label
+            .contentShape(Rectangle())
+            .opacity(pressed ? 0.55 : 1)
+            .animation(.easeOut(duration: 0.12), value: pressed)
+            .onTapGesture(perform: tap)
+            // Holding a tool opens the toolbar's customisation, as in the original.
+            .onLongPressGesture(minimumDuration: 0.7, perform: hold, onPressingChanged: { pressed = $0 })
+            .accessibilityElement(children: .ignore)
+            .accessibilityAction { tap() }
     }
 }
 

@@ -111,10 +111,16 @@ enum InkColorSlots {
         return (red, green, blue)
     }
 
+    /// The slot holding this colour. The exact spelling wins: two slots may look the same.
+    static func index(of color: String, in slots: [String]) -> Int? {
+        if let exact = slots.firstIndex(where: { $0.caseInsensitiveCompare(color) == .orderedSame }) { return exact }
+        return slots.firstIndex(where: { same($0, color) })
+    }
+
     static func updated(_ slots: [String], from old: String?, to new: String, at preferred: Int? = nil) -> [String] {
         guard !slots.contains(where: { same($0, new) }) else { return slots }
         var next = slots
-        let previous: Int? = old.flatMap { value in slots.firstIndex(where: { same($0, value) }) }
+        let previous: Int? = old.flatMap { value in index(of: value, in: slots) }
         let index: Int = preferred ?? previous ?? max(0, slots.count - 1)
         if next.indices.contains(index) { next[index] = new } else { next = [new] }
         return next
@@ -137,22 +143,23 @@ enum InkColorSlots {
 
 /// The colour part of the floating capsule; only it scrolls. Give it `.id(InkColorSlots.key(…))` so each
 /// tool keeps its own slots.
-struct InkColorSlotRow: View {
+@MainActor struct InkColorSlotRow: View {
     @Binding var settings: ToolSettings
     private let isTape: Bool
     private let key: String
     private let width: CGFloat
     @Binding private var paletteOpen: Bool
-    private let willOpen: () -> Void
+    /// Closes the row's popovers and runs the action once they are gone.
+    private let present: (@escaping @MainActor () -> Void) -> Void
     @State private var slots: [String]
     /// The slot last tapped; tells two slots of the same colour apart.
     @State private var picked: Int?
     /// The swatch the palette hangs on: it stays put while the palette changes the colour.
     @State private var paletteAnchor: Int?
 
-    init(settings: Binding<ToolSettings>, isTape: Bool, width: CGFloat, paletteOpen: Binding<Bool>, willOpen: @escaping () -> Void) {
+    init(settings: Binding<ToolSettings>, isTape: Bool, width: CGFloat, paletteOpen: Binding<Bool>, present: @escaping (@escaping @MainActor () -> Void) -> Void) {
         _settings = settings; _paletteOpen = paletteOpen
-        self.isTape = isTape; self.width = width; self.willOpen = willOpen
+        self.isTape = isTape; self.width = width; self.present = present
         let tool = settings.wrappedValue.tool
         let slotKey = InkColorSlots.key(tool, tape: isTape)
         key = slotKey
@@ -165,7 +172,7 @@ struct InkColorSlotRow: View {
 
     private var selectedIndex: Int? {
         if let picked, slots.indices.contains(picked), InkColorSlots.same(slots[picked], active) { return picked }
-        return slots.firstIndex(where: { InkColorSlots.same($0, active) })
+        return InkColorSlots.index(of: active, in: slots)
     }
 
     var body: some View {
@@ -206,10 +213,11 @@ struct InkColorSlotRow: View {
     private func tap(_ index: Int, color: String, selected: Bool) {
         if selected {
             guard !isTape else { return }
-            willOpen()
             picked = index
-            paletteAnchor = index
-            paletteOpen = true
+            present {
+                paletteAnchor = index
+                paletteOpen = true
+            }
         } else {
             picked = index
             if isTape { settings.tapeColor = color } else { settings.color = color }
@@ -246,12 +254,12 @@ struct InkColorSlotRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button { custom = Color(hex: settings.color); customSheet = true } label: {
-                    OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 38, height: 38).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
+                    OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 44, height: 44).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
                 }.accessibilityLabel("Eigene Farbe auswählen")
                 Spacer(minLength: 0); Text(title).font(.reference(17, .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.reference(15, .medium)).padding(.horizontal, 14).frame(height: 36).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
-            }.padding(.horizontal, 14).padding(.vertical, 10)
-            Picker("Farbpalette", selection: $tab) { Text("Voreinstellungen").tag(0); Text("Angepasst").tag(1); Text("Vorherige").tag(2) }.pickerStyle(.segmented).frame(height: 32).padding(.horizontal, 25).padding(.top, 12)
+                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.reference(17)).frame(width: 117, height: 44).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
+            }.padding(.horizontal, 10).padding(.vertical, 10)
+            ReferenceSegmentedControl(titles: ["Voreinstellungen", "Angepasst", "Vorherige"], selection: $tab).padding(.horizontal, 25).padding(.top, 12)
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 24), count: 8), spacing: 24) {
                     ForEach(Array(colors.enumerated()), id: \.offset) { _, color in
@@ -268,13 +276,13 @@ struct InkColorSlotRow: View {
                         Button { custom = Color(hex: settings.color); customSheet = true } label: { Circle().strokeBorder(Theme.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 24, height: 24).overlay { Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Theme.secondary) } }.accessibilityLabel("Farbe hinzufügen")
                     }
                 }.padding(.horizontal, 25).padding(.vertical, 6)
-            }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 24).padding(.bottom, 24)
+            }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 23).padding(.bottom, 24)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
-                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Theme.toggleGreen)
+                    Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).toggleStyle(.reference).frame(height: 32)
                     HStack { Text("Deckkraft"); Spacer(); Text("\(Int(settings.fillOpacity * 100))%").font(.system(size: 11)) }.frame(height: 14)
-                    ReferenceSlider(value: $settings.fillOpacity).frame(height: 32)
-                }.font(.reference(14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)
+                    ReferenceSlider(value: $settings.fillOpacity, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, ticks: 11).frame(height: 32)
+                }.font(.reference(14)).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 22)
             }
         }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).presentationBackground(popoverSurface).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
             .sheet(isPresented: $customSheet) {

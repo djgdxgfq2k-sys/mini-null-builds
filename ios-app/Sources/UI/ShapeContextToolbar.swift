@@ -1,10 +1,11 @@
 import SwiftUI
 
-struct ShapeContextToolbar: View {
+@MainActor struct ShapeContextToolbar: View {
     @Binding var settings: ToolSettings
     var showsChrome: Bool = true
     @State private var strokeOptions = false
     @State private var colorOptions = false
+    @State private var pending: Task<Void, Never>?
     @Environment(\.popoverEpoch) private var popoverEpoch
 
     private static let drawModeShapes: [GeometricShape] = [.freehand, .elbow, .curve]
@@ -26,13 +27,24 @@ struct ShapeContextToolbar: View {
         .frame(width: 459)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
-        .onChange(of: popoverEpoch) { _, _ in strokeOptions = false; colorOptions = false }
+        .onChange(of: popoverEpoch) { _, _ in closeAll() }
 
         if showsChrome {
             content.floatingSubBarCapsule(height: 48)
         } else {
             content.frame(height: ReferenceLayout.floatingHeight)
         }
+    }
+
+    private func closeAll() {
+        pending?.cancel()
+        strokeOptions = false
+        colorOptions = false
+    }
+
+    private func present(_ show: @escaping @MainActor () -> Void) {
+        closeAll()
+        pending = PopoverSwitch.open(show)
     }
 
     private func shapeGroup(_ shapes: [GeometricShape]) -> some View {
@@ -44,7 +56,7 @@ struct ShapeContextToolbar: View {
     }
 
     private var strokeButton: some View {
-        Button { colorOptions = false; strokeOptions.toggle() } label: {
+        Button { if strokeOptions { closeAll() } else { present { strokeOptions = true } } } label: {
             VStack(spacing: 4) {
                 Rectangle().fill(.white.opacity(0.45)).frame(width: 16, height: 1.5)
                 Rectangle().fill(.white).frame(width: 16, height: 1.5)
@@ -57,7 +69,7 @@ struct ShapeContextToolbar: View {
     }
 
     private var colorButton: some View {
-        Button { strokeOptions = false; colorOptions.toggle() } label: {
+        Button { if colorOptions { closeAll() } else { present { colorOptions = true } } } label: {
             InkColorSwatch(color: settings.color, selected: false, diameter: 20, showChevron: true)
                 .modifier(ShapeSlot(selected: colorOptions, fill: Self.selectedFill))
         }
@@ -268,11 +280,13 @@ struct ReferenceSlider: UIViewRepresentable {
     var tapered = false
     var knobSize: CGSize? = nil
     var trackThickness: CGFloat = 1
+    /// Evenly spaced dots under the track, the first and last under the knob's end positions.
+    var ticks: Int = 0
     var minimumColor = UIColor(hex: "#208BC8")
     var maximumColor = UIColor(hex: "#393B3E")
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> ReferenceUISlider {
-        let slider = ReferenceUISlider(); slider.tapered = tapered; slider.trackThickness = trackThickness
+        let slider = ReferenceUISlider(); slider.tapered = tapered; slider.trackThickness = trackThickness; slider.ticks = ticks; slider.contentMode = .redraw
         slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
         let size = knobSize ?? (tapered ? CGSize(width: 28, height: 28) : CGSize(width: 24, height: 14))
         let image = UIGraphicsImageRenderer(size: size).image { _ in UIColor.white.setFill(); UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill() }
@@ -296,11 +310,21 @@ struct ReferenceSlider: UIViewRepresentable {
 final class ReferenceUISlider: UISlider {
     var tapered = false
     var trackThickness: CGFloat = 1
+    var ticks = 0
     override func trackRect(forBounds bounds: CGRect) -> CGRect { CGRect(x: 0, y: bounds.midY - trackThickness / 2, width: bounds.width, height: trackThickness) }
     override func draw(_ rect: CGRect) {
         if tapered {
             let y = bounds.midY, w = bounds.width
             let path = UIBezierPath(); path.move(to: CGPoint(x: 0, y: y - 0.5)); path.addLine(to: CGPoint(x: w - 5, y: y - 5)); path.addQuadCurve(to: CGPoint(x: w - 5, y: y + 5), controlPoint: CGPoint(x: w + 5, y: y)); path.addLine(to: CGPoint(x: 0, y: y + 0.5)); path.close(); UIColor.white.setFill(); path.fill()
+        }
+        if ticks > 1 {
+            let inset: CGFloat = 18
+            let step: CGFloat = (bounds.width - 2 * inset) / CGFloat(ticks - 1)
+            UIColor(hex: "#4A4B4F").setFill()
+            for index in 0..<ticks {
+                let x: CGFloat = inset + CGFloat(index) * step
+                UIBezierPath(ovalIn: CGRect(x: x - 1.5, y: bounds.midY + 3, width: 3, height: 3)).fill()
+            }
         }
         super.draw(rect)
     }

@@ -130,6 +130,67 @@ import XCTest
         for name in names { XCTAssertNotNil(EditorGlyph.kind(for: name), name) }
     }
 
+    func testFreshInstallMatchesThePhotos() {
+        var settings = ToolSettings()
+        XCTAssertEqual(settings.color, "#000000")
+        XCTAssertEqual(settings.width, PenWidthModel.penPresets[0], accuracy: 0.0001)
+        XCTAssertTrue(settings.fillShapes)
+        XCTAssertTrue(settings.roundedShapes)
+        XCTAssertTrue(settings.straightHighlighter)
+        settings.tool = .marker
+        XCTAssertEqual(settings.color, "#FF0000")
+        XCTAssertEqual(settings.width, PenWidthModel.markerPresets[0], accuracy: 0.0001)
+        XCTAssertEqual(InkColorSlots.index(of: settings.color, in: InkColorSlots.highlighterDefaults), 6)
+        settings.tool = .geometry
+        XCTAssertEqual(settings.color, "#FFFFFF")
+        settings.tool = .pen
+        XCTAssertEqual(settings.color, "#000000")
+    }
+
+    func testFillAppliesOnlyToDrawShapeAndShapesBar() throws {
+        let square = RecognizedShape(points: [CGPoint(x: 0, y: 0), CGPoint(x: 40, y: 0), CGPoint(x: 40, y: 40), CGPoint(x: 0, y: 40)], closed: true)
+        var settings = ToolSettings()
+        for tool in [EditorTool.pen, .pencil, .marker] {
+            settings.tool = tool
+            XCTAssertNil(try XCTUnwrap(PageShape.fromRecognized(square, settings: settings)).fillColor, tool.rawValue)
+        }
+        for tool in [EditorTool.shapes, .geometry] {
+            settings.tool = tool
+            XCTAssertNotNil(try XCTUnwrap(PageShape.fromRecognized(square, settings: settings)).fillColor, tool.rawValue)
+        }
+    }
+
+    func testExistingInstallKeepsOldDefaultsForMissingKeys() throws {
+        let suite = "old-defaults-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(try JSONSerialization.data(withJSONObject: ["finger": true]), forKey: "nullmini.toolSettings.v1")
+        var loaded = ToolSettingsStore.load(defaults: defaults)
+        XCTAssertTrue(loaded.finger)
+        XCTAssertFalse(loaded.fillShapes)
+        XCTAssertFalse(loaded.roundedShapes)
+        XCTAssertFalse(loaded.straightHighlighter)
+        XCTAssertEqual(loaded.color, "display-p3:#69A7F8")
+        XCTAssertEqual(loaded.width, PenWidthModel.penPresets[1], accuracy: 0.0001)
+        loaded.tool = .marker
+        XCTAssertEqual(loaded.color, "display-p3:#EFCB4A")
+        XCTAssertEqual(loaded.width, PenWidthModel.markerPresets[1], accuracy: 0.0001)
+        loaded.tool = .geometry
+        XCTAssertEqual(loaded.color, "display-p3:#69A7F8")
+    }
+
+    func testStoredShapeColourIsKept() throws {
+        let suite = "shape-colour-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var saved = ToolSettings()
+        saved.tool = .geometry
+        saved.color = "#4CC64D"
+        saved.tool = .pen
+        ToolSettingsStore.save(saved, defaults: defaults)
+        XCTAssertEqual(ToolSettingsStore.load(defaults: defaults).color(for: .geometry), "#4CC64D")
+    }
+
     func testTabWidthsAndSeparators() {
         XCTAssertEqual(EditorTabLayout.width(available: 1100, count: 0), 552)
         XCTAssertEqual(EditorTabLayout.width(available: 1100, count: 1), 552)

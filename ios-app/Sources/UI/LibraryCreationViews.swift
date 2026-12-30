@@ -390,7 +390,7 @@ struct NotebookCreationView: View {
                         Menu { ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice } } } label: { HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
                         Divider().padding(.leading, 16)
                         Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2)))
-                            .tint(Color(hex: "#30D158"))
+                            .toggleStyle(.reference)
                             .frame(height: 44)
                             .padding(.horizontal, 16)
                         if coverOn {

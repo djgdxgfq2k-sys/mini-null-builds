@@ -281,7 +281,7 @@ import UniformTypeIdentifiers
                             .font(.reference(15))
                             .foregroundStyle(.white)
                     }
-                    .tint(Palette.toggleGreen)
+                    .toggleStyle(.reference)
                     .frame(height: 48)
                     .padding(.horizontal, 16)
 

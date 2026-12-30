@@ -43,11 +43,11 @@ struct ToolStrokeStyle: Equatable, Codable {
 }
 struct ToolSettings: Equatable, Codable {
     static let defaultToolStyles: [String: ToolStrokeStyle] = [
-        EditorTool.pen.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
+        EditorTool.pen.rawValue: ToolStrokeStyle(color: "#000000", width: PenWidthModel.penPresets[0], widthPresets: PenWidthModel.penPresets),
         EditorTool.pencil.rawValue: ToolStrokeStyle(color: "#000001", width: PenWidthModel.pencilPresets[1], widthPresets: PenWidthModel.pencilPresets),
-        EditorTool.marker.rawValue: ToolStrokeStyle(color: "display-p3:#EFCB4A", width: PenWidthModel.markerPresets[1], widthPresets: PenWidthModel.markerPresets),
-        EditorTool.shapes.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
-        EditorTool.geometry.rawValue: ToolStrokeStyle(color: "display-p3:#69A7F8", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
+        EditorTool.marker.rawValue: ToolStrokeStyle(color: "#FF0000", width: PenWidthModel.markerPresets[0], widthPresets: PenWidthModel.markerPresets),
+        EditorTool.shapes.rawValue: ToolStrokeStyle(color: "#000000", width: PenWidthModel.penPresets[0], widthPresets: PenWidthModel.penPresets),
+        EditorTool.geometry.rawValue: ToolStrokeStyle(color: "#FFFFFF", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
         EditorTool.laser.rawValue: ToolStrokeStyle(color: "#FF2D20", width: PenWidthModel.penPresets[1], widthPresets: PenWidthModel.penPresets),
     ]
     static func styleKey(for tool: EditorTool) -> String? {
@@ -77,8 +77,8 @@ struct ToolSettings: Equatable, Codable {
             }
         }
     }
-    var color = "display-p3:#69A7F8" { didSet { syncCurrentToolStyle() } }
-    var width: CGFloat = PenWidthModel.penPresets[1] { didSet { syncCurrentToolStyle() } }
+    var color = "#000000" { didSet { syncCurrentToolStyle() } }
+    var width: CGFloat = PenWidthModel.penPresets[0] { didSet { syncCurrentToolStyle() } }
     var widthPresets: [CGFloat] = PenWidthModel.penPresets { didSet { syncCurrentToolStyle() } }
     var toolStyles: [String: ToolStrokeStyle] = ToolSettings.defaultToolStyles
     mutating func syncCurrentToolStyle() {
@@ -128,14 +128,16 @@ struct ToolSettings: Equatable, Codable {
     var reactToSpeed = false
     var barrelRoll = false
     var highlighterOnly = false
-    var straightHighlighter = false
+    var straightHighlighter = true
     /// The highlighter slot is shared with tape: with `tape` set it lays opaque strips instead of ink.
     var tape = false
     var tapeColor = "#E9B949"
     /// Width of newly laid tape strips in points (Goodnotes presets 3.5 / 6.9 / 10.4 mm).
     var tapeWidth: CGFloat = PenWidthModel.tapePresets[1]
-    var fillShapes = false
-    var roundedShapes = false
+    var fillShapes = true
+    /// "Farbig ausfüllen" belongs to Draw Shape and the shapes bar; a shape held with a pen or highlighter stays an outline.
+    var fillsShapes: Bool { fillShapes && (tool == .shapes || tool == .geometry) }
+    var roundedShapes = true
     var selectHandwriting = true
     var selectImages = true
     var selectText = true

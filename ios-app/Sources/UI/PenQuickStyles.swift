@@ -106,6 +106,8 @@ struct FloatingSubBarDivider: View {
     @State private var widthPopover: Int?
     @State private var strokePopover = false
     @State private var colorPopover = false
+    /// A popover of this row waiting for the previous one to leave the screen.
+    @State private var pending: Task<Void, Never>?
     @Environment(\.popoverEpoch) private var popoverEpoch
 
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
@@ -121,7 +123,7 @@ struct FloatingSubBarDivider: View {
             menuButton
             Rectangle().fill(EditorColors.capsuleBorder).frame(width: 0.5, height: 24).frame(width: 8.5)
             if layout.narrow { strokeButton } else { widthGroup }
-            InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, willOpen: closeAll)
+            InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, present: present)
                 .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
             Spacer(minLength: 0)
         }
@@ -131,7 +133,14 @@ struct FloatingSubBarDivider: View {
         .onChange(of: popoverEpoch) { _, _ in closeAll() }
     }
 
+    /// Closes this row's popovers and opens the next one as soon as UIKit allows it: one tap, not two.
+    private func present(_ show: @escaping @MainActor () -> Void) {
+        closeAll()
+        pending = PopoverSwitch.open(show)
+    }
+
     private func closeAll() {
+        pending?.cancel()
         toolOptions = false
         writingMenu = false
         widthPopover = nil
@@ -214,9 +223,7 @@ struct FloatingSubBarDivider: View {
 
     private func tapTool(_ tool: EditorTool) {
         if isSelected(tool) {
-            let open: Bool = toolOptions
-            closeAll()
-            toolOptions = !open
+            if toolOptions { closeAll() } else { present { toolOptions = true } }
         } else {
             closeAll()
             if tool == .marker { settings.tape = false }
@@ -226,9 +233,7 @@ struct FloatingSubBarDivider: View {
 
     private var menuButton: some View {
         Button {
-            let open: Bool = writingMenu
-            closeAll()
-            writingMenu = !open
+            if writingMenu { closeAll() } else { present { writingMenu = true } }
         } label: {
             Image(systemName: "chevron.down")
                 .font(.system(size: 11, weight: .semibold))
@@ -289,8 +294,7 @@ struct FloatingSubBarDivider: View {
         if tapeSelected {
             settings.tapeWidth = width
         } else if selected {
-            closeAll()
-            widthPopover = index
+            present { widthPopover = index }
         } else {
             settings.width = width
         }
@@ -299,9 +303,7 @@ struct FloatingSubBarDivider: View {
     /// Narrow capsule: one button for the whole stroke style.
     private var strokeButton: some View {
         Button {
-            let open: Bool = strokePopover
-            closeAll()
-            strokePopover = !open
+            if strokePopover { closeAll() } else { present { strokePopover = true } }
         } label: {
             StrokeStyleGlyph()
                 .frame(width: 37, height: 37)

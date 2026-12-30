@@ -63,7 +63,7 @@ enum GeometricInk {
         guard points.count > 1 else { return [] }
         let color = UIColor(hex: settings.color), width = max(0.1, settings.width)
         var strokes: [PKStroke] = []
-        if closed && settings.fillShapes && settings.fillOpacity > 0 {
+        if closed && settings.fillsShapes && settings.fillOpacity > 0 {
             let mask = path(points); mask.close()
             let box = mask.bounds
             if box.width > 0 && box.height > 0 {

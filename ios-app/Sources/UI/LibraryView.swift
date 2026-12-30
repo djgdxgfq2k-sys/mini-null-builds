@@ -634,11 +634,14 @@ import PhotosUI
     }
     /// The title alone is centred on the cell; the chevron hangs 7 pt to its right.
     private func cardTitle(_ item: LibraryItem) -> some View {
-        Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center)
+        // Two lines sit 19.5 apart; the inner overlay keeps the chevron beside the widest line.
+        Text(item.title).font(.system(size: 13.5)).lineLimit(2).lineSpacing(3.4).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(minHeight: 16.5, alignment: .top)
             .overlay(alignment: .trailing) {
                 if !selecting { chevron(item, card: true).offset(x: 24) }
             }
+            .frame(maxWidth: 132)
             .padding(.horizontal, 24)
             .padding(.top, 20)
     }
@@ -656,9 +659,14 @@ import PhotosUI
             starGlyph(item).font(.system(size: 18)).shadow(color: .black.opacity(0.3), radius: 1, y: 1)
                 .frame(width: 30, height: 30).contentShape(Rectangle())
         }
-        // Star centre from the artwork's top right: folders 17 / 35, documents and whiteboards 20 / 17.
+        // Star centre from the artwork's top right: folders 17 / 35, documents 20 / 17, whiteboards 22 / 20.5.
         .accessibilityLabel(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen")
-        .position(x: artwork.maxX - (item.folder ? 17 : 20), y: artwork.minY + (item.folder ? 35 : 17))
+        .position(x: artwork.maxX - starInset(item).width, y: artwork.minY + starInset(item).height)
+    }
+    private func starInset(_ item: LibraryItem) -> CGSize {
+        if item.folder { return CGSize(width: 17, height: 35) }
+        if item.kind == .whiteboard { return CGSize(width: 22, height: 20.5) }
+        return CGSize(width: 20, height: 17)
     }
     @ViewBuilder private func starGlyph(_ item: LibraryItem) -> some View {
         if item.favorite { Image(systemName: "star.fill").foregroundStyle(Color(referenceHex: "#C2513D")) }

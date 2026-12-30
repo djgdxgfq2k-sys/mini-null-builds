@@ -112,9 +112,9 @@ struct WritingAidsView: View {
             Text("Schreibhilfen").font(.reference(15, .semibold)).frame(height: 44)
             Form {
                 Section {
-                    Toggle("Zum Formen halten", isOn: $settings.holdForShapes)
-                    Toggle("Stärke nach Geschwindigkeit", isOn: $settings.reactToSpeed)
-                    Toggle("Textmarker gerade ziehen", isOn: $settings.straightHighlighter)
+                    Toggle("Zum Formen halten", isOn: $settings.holdForShapes).toggleStyle(.reference)
+                    Toggle("Stärke nach Geschwindigkeit", isOn: $settings.reactToSpeed).toggleStyle(.reference)
+                    Toggle("Textmarker gerade ziehen", isOn: $settings.straightHighlighter).toggleStyle(.reference)
                 } footer: { Text("Halte den Stift am Ende eines Strichs kurz still, um eine saubere Form oder Linie zu erhalten.") }
                 Section("Glättung") {
                     VStack(alignment: .leading) { Text("Stift").font(.caption); Slider(value: $settings.stabilization, in: 0 ... 1) }

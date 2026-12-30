@@ -290,7 +290,7 @@ private struct WhiteboardBackgroundPreview: View {
             ZStack(alignment: .bottom) {
                 if let catalog = OriginalAssets.library { Image("canvases/back/canvas_back", bundle: catalog).resizable().scaledToFit() }
                 else { frameStandIn }
-                NotebookPreview(page: page, directory: directory, revision: revision).padding(.horizontal, geometry.size.width * 0.025).padding(.top, geometry.size.height * 0.025).padding(.bottom, geometry.size.height * 0.06)
+                NotebookPreview(page: page, directory: directory, revision: revision, fill: true).padding(.horizontal, geometry.size.width * 0.025).padding(.top, geometry.size.height * 0.025).padding(.bottom, geometry.size.height * 0.06)
                 if let catalog = OriginalAssets.library { Image("canvases/front/canvas_front", bundle: catalog).resizable().scaledToFit().frame(width: geometry.size.width * 0.77).offset(y: 4) }
                 else { trayStandIn.frame(width: geometry.size.width * 0.77, height: 16).offset(y: 3) }
             }
