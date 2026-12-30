@@ -36,6 +36,12 @@ import UniformTypeIdentifiers
     private static let drawerBorder = Color(hex: "#323235")
     private static let segmentedBackground = Color(referenceHex: "#3C3D40")
     private static let segmentedActivePill = Color(referenceHex: "#707176")
+    // Search panel (sRGB samples): near-black brown drawer, field and segmented control.
+    private static let searchBackground = Color(hex: "#130D0C")
+    private static let searchFieldFill = Color(hex: "#231C1B")
+    private static let searchFieldEdge = Color(hex: "#3A2E2D")
+    private static let searchSegmentTrack = Color(hex: "#2A2628")
+    private static let searchSegmentPill = Color(hex: "#636165")
     private static let filterPillBackground = Color(referenceHex: "#354554")
     private static let filterPillAccent = Color(referenceHex: "#6DB6F9")
     private static let activePageBlue = Color(hex: "#1D9BF0")
@@ -46,6 +52,12 @@ import UniformTypeIdentifiers
         if selectedTab == 1 { return "Gliederung" }
         if mode == .bookmarks { return "Lesezeichen" }
         return "Seiten"
+    }
+
+    private var searchScopeControl: some View {
+        ReferenceSegmentedControl(titles: ["Notizen", "Gliederungen"], selection: $searchScope, height: 28.5, track: Self.searchSegmentTrack, pill: Self.searchSegmentPill)
+            .padding(.top, 6.5)
+            .onChange(of: searchScope) { _, _ in search() }
     }
 
     var body: some View {
@@ -83,9 +95,12 @@ import UniformTypeIdentifiers
                     }
                     .accessibilityLabel(Self.closeSidebarLabel)
                 }
+                .padding(.leading, 16)
+                .padding(.trailing, 17.5)
             }
             .frame(height: 44)
-            .padding(.top, 8)
+            .padding(.top, 10.5)
+            .padding(.bottom, -4)
             if mode == .search {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
@@ -96,9 +111,10 @@ import UniformTypeIdentifiers
                 }
                 .font(.reference(13.5))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Self.segmentedBackground, in: Capsule())
-                Picker("Suchen in", selection: $searchScope) { Text("Notizen").tag(0); Text("Gliederungen").tag(1) }.pickerStyle(.segmented).onChange(of: searchScope) { _, _ in search() }
+                .frame(height: 39.5)
+                .background(Self.searchFieldFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [Self.searchFieldEdge, Color.clear], startPoint: .top, endPoint: .center), lineWidth: 0.5).allowsHitTesting(false))
+                searchScopeControl
                 if query.isEmpty {
                     Spacer()
                     OriginalIcon(name: "files/file-search-02", catalog: OriginalAssets.icons, size: 108).foregroundStyle(Color(hex: "#A3B7DF"))
@@ -119,7 +135,7 @@ import UniformTypeIdentifiers
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
-                                    .background(Self.segmentedBackground, in: RoundedRectangle(cornerRadius: 10))
+                                    .background(Self.searchFieldFill, in: RoundedRectangle(cornerRadius: 10))
                                 }
                             }
                         }
@@ -248,7 +264,7 @@ import UniformTypeIdentifiers
         .padding(.horizontal, 16)
         .foregroundStyle(.white)
         .frame(maxHeight: .infinity)
-        .background(Self.drawerBackground)
+        .background(mode == .search ? Self.searchBackground : Self.drawerBackground)
         .overlay(alignment: .trailing) {
             Rectangle()
                 .fill(Self.drawerBorder)

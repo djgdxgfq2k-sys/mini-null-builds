@@ -37,7 +37,7 @@ struct ReferenceSwitch: View {
 
     var body: some View {
         ZStack(alignment: isOn ? .trailing : .leading) {
-            Capsule().fill(isOn ? Theme.toggleGreen : Color(hex: "#414246"))
+            Capsule().fill(isOn ? Theme.toggleGreen : Color(hex: "#66686A"))
             Capsule().fill(Color.white)
                 .frame(width: Self.knob.width, height: Self.knob.height)
                 .padding(2)
@@ -51,6 +51,9 @@ struct ReferenceSwitch: View {
 struct ReferenceSegmentedControl: View {
     let titles: [String]
     @Binding var selection: Int
+    var height: CGFloat = 33
+    var track: Color = Color(hex: "#303135")
+    var pill: Color = Color(hex: "#68696F")
 
     var body: some View {
         HStack(spacing: 0) {
@@ -59,8 +62,8 @@ struct ReferenceSegmentedControl: View {
             }
         }
         .padding(2)
-        .frame(height: 33)
-        .background(Color(hex: "#303135"), in: Capsule())
+        .frame(height: height)
+        .background(track, in: Capsule())
     }
 
     private func segment(_ index: Int, title: String) -> some View {
@@ -72,8 +75,8 @@ struct ReferenceSegmentedControl: View {
                 .font(.reference(13, .medium))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
-                .frame(height: 29)
-                .background(selected ? Color(hex: "#68696F") : Color.clear, in: Capsule())
+                .frame(height: height - 4)
+                .background(selected ? pill : Color.clear, in: Capsule())
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)

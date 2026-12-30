@@ -115,7 +115,9 @@ import SwiftUI
             HStack(spacing: 8) {
                 ForEach(EraserStyle.allCases, id: \.self) { style in
                     let asset = "toolbar/tool_" + (style == .precision ? "eraser" : (style == .standard ? "segment_eraser" : "object_eraser"))
-                    option(style.rawValue, asset: asset, selectedAsset: asset + "_selected_alternate", catalog: OriginalAssets.icons, size: style == .precision ? 24 : 36, original: true, height: 90, selected: settings.eraserStyle == style) { settings.eraserStyle = style }
+                    // Only the unselected precision art has a 24 pt canvas; its selected art is 36 pt like the others.
+                    let smallArt: Bool = style == .precision && settings.eraserStyle != style
+                    option(style.rawValue, asset: asset, selectedAsset: asset + "_selected_alternate", catalog: OriginalAssets.icons, size: smallArt ? 24 : 36, original: true, height: 90, selected: settings.eraserStyle == style) { settings.eraserStyle = style }
                 }
             }.padding(.horizontal, 20).padding(.top, 17)
             Text(settings.eraserStyle == .stroke ? "Ganze Striche durch einmaliges Berühren löschen" : "Lösche nur die berührten Bereiche").font(.reference(12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 31).padding(.top, 12)
@@ -153,8 +155,8 @@ import SwiftUI
         VStack(spacing: 0) {
             sectionTitle("Lasso-Art").padding(.top, 10).padding(.bottom, 10)
             HStack(spacing: 8) {
-                option("Rechteckig", asset: "newToolbar/lasso/lasso_mode_rectangular", selectedAsset: "newToolbar/lasso/lasso_mode_rectangular_selected", size: 22, height: 90, selected: settings.rectangularLasso) { settings.rectangularLasso = true }
-                option("Freihand", asset: "newToolbar/lasso/lasso_mode_freehand", selectedAsset: "newToolbar/lasso/lasso_mode_freehand_selected", size: 22, height: 90, selected: !settings.rectangularLasso) { settings.rectangularLasso = false }
+                option("Rechteckig", asset: "newToolbar/lasso/lasso_mode_rectangular", selectedAsset: "newToolbar/lasso/lasso_mode_rectangular_selected", size: 24, height: 90, selected: settings.rectangularLasso) { settings.rectangularLasso = true }
+                option("Freihand", asset: "newToolbar/lasso/lasso_mode_freehand", selectedAsset: "newToolbar/lasso/lasso_mode_freehand_selected", size: 24, height: 90, selected: !settings.rectangularLasso) { settings.rectangularLasso = false }
             }.padding(.horizontal, 20)
             sectionTitle("In Auswahl inbegriffen").padding(.top, 17.5).padding(.bottom, 10)
             VStack(spacing: 0) {
@@ -186,7 +188,7 @@ import SwiftUI
             VStack(spacing: 10) {
                 ZStack {
                     if selected && asset.contains("lasso_mode"), let selectedAsset {
-                        OriginalIcon(name: selectedAsset, catalog: catalog, size: size).foregroundStyle(activeBlue)
+                        OriginalIcon(name: selectedAsset, catalog: catalog, size: size).foregroundStyle(Color(hex: "#00575C"))
                         OriginalIcon(name: asset, catalog: catalog, size: size).foregroundStyle(.white)
                     } else {
                         OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(.white)

@@ -91,8 +91,8 @@ import UIKit
     func testGoodnotesEraserAndPaletteDefaults() {
         let settings = ToolSettings()
         XCTAssertTrue(settings.eraserFilters.pen); XCTAssertTrue(settings.eraserFilters.pencil); XCTAssertTrue(settings.eraserFilters.tape)
-        XCTAssertFalse(settings.eraserFilters.marker, "the highlighter is not erased by default")
-        XCTAssertTrue(settings.eraserAutoDeselect)
+        XCTAssertTrue(settings.eraserFilters.marker, "photo 0893: every filter is on")
+        XCTAssertFalse(settings.eraserAutoDeselect)
         XCTAssertEqual(Theme.inks.count, 7)
         XCTAssertEqual(Set(Theme.inks).count, 7)
         XCTAssertEqual(Theme.inks[3], "#FEFDFE", "existing slot positions stay put")

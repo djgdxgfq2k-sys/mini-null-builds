@@ -106,7 +106,7 @@ struct ToolSettings: Equatable, Codable {
     var reduceLatency = true
     var holdForShapes = true
     var drawAndHold = false
-    var rectangularLasso = false
+    var rectangularLasso = true
     var selectShapes = true
     var selectArrows = true
     var selectEquations = false
@@ -116,9 +116,9 @@ struct ToolSettings: Equatable, Codable {
     var penStyle = PenStyle.ballpoint
     var eraserStyle = EraserStyle.stroke
     var eraserSize = 0
-    /// Goodnotes defaults: highlighter not erased, eraser switches back to the previous pen after one stroke.
+    /// Photo 0893 defaults: every filter on, the eraser stays selected after a stroke.
     var eraserFilters = EraserFilters.goodnotesDefault
-    var eraserAutoDeselect = true
+    var eraserAutoDeselect = false
     /// Emergency fallback: write with Apple's plain PencilKit pens instead of the Goodnotes stroke engine.
     var appleInk = false
     var eraserDiameter: CGFloat { [8, 16, 64][min(2, max(0, eraserSize))] }

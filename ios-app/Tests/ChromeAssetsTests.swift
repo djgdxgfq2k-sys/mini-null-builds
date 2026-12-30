@@ -137,6 +137,9 @@ import XCTest
         XCTAssertTrue(settings.fillShapes)
         XCTAssertTrue(settings.roundedShapes)
         XCTAssertTrue(settings.straightHighlighter)
+        XCTAssertTrue(settings.rectangularLasso)
+        XCTAssertFalse(settings.eraserAutoDeselect)
+        XCTAssertTrue(settings.eraserFilters.allEnabled)
         settings.tool = .marker
         XCTAssertEqual(settings.color, "#FF0000")
         XCTAssertEqual(settings.width, PenWidthModel.markerPresets[0], accuracy: 0.0001)
@@ -170,6 +173,9 @@ import XCTest
         XCTAssertFalse(loaded.fillShapes)
         XCTAssertFalse(loaded.roundedShapes)
         XCTAssertFalse(loaded.straightHighlighter)
+        XCTAssertFalse(loaded.rectangularLasso)
+        XCTAssertTrue(loaded.eraserAutoDeselect)
+        XCTAssertFalse(loaded.eraserFilters.marker)
         XCTAssertEqual(loaded.color, "display-p3:#69A7F8")
         XCTAssertEqual(loaded.width, PenWidthModel.penPresets[1], accuracy: 0.0001)
         loaded.tool = .marker

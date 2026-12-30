@@ -11,7 +11,8 @@ import UIKit
     private func build(_ samples: [InkSample], _ settings: ToolSettings) -> [PKStroke] { InkBuilder.strokes(samples, settings: settings, creationDate: Date(timeIntervalSince1970: 0), seed: 7) }
 
     func testPresetsAreGoodnotesMillimetres() {
-        XCTAssertEqual(PenWidthModel.penPresetsMM, [0.1, 0.4, 1.5])
+        XCTAssertEqual(PenWidthModel.penPresetsMM, [0.15, 0.4, 1.5])
+        XCTAssertEqual(PenWidthModel.label(points: PenWidthModel.penPresets[0]), "0,15 mm")
         XCTAssertEqual(PenWidthModel.markerPresetsMM, [1.0, 4.1, 6.9])
         XCTAssertEqual(PenWidthModel.tapePresetsMM, [3.5, 6.9, 10.4])
         XCTAssertEqual(PenWidthModel.penPresets[2], 1.5 * 72 / 25.4, accuracy: 0.0001)

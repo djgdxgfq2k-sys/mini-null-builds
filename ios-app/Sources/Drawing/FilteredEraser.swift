@@ -27,8 +27,8 @@ struct EraserFilters: Equatable, Codable {
     }
 
     var allEnabled: Bool { pen && pencil && marker && tape && text && shapes && original }
-    /// Goodnotes default: the highlighter is not erased (pen, pencil and tape are).
-    static let goodnotesDefault = EraserFilters(marker: false)
+    /// Fresh-install default (photo 0893): every filter is on.
+    static let goodnotesDefault = EraserFilters()
 
     func includes(_ ink: PKInk) -> Bool {
         switch ink.inkType { case .pencil: return pencil; case .marker: return marker; default: return pen }

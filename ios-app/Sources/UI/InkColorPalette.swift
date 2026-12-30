@@ -186,7 +186,7 @@ enum InkColorSlots {
             }
             .frame(width: width, height: 44)
             .onAppear {
-                if let index = selectedIndex, CGFloat(index + 1) * 44 > width { proxy.scrollTo(index, anchor: .trailing) }
+                if let index = selectedIndex, CGFloat(index) * 44 >= width { proxy.scrollTo(index, anchor: .trailing) }
             }
         }
         .onChange(of: active) { old, new in

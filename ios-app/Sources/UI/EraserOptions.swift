@@ -135,8 +135,8 @@ struct EraserAdvancedOptions: View {
             filter(EditorChromeLabels.tape, asset: "tape", value: $settings.eraserFilters.tape); divider(0, trailing: 0)
             Button { settings.eraserFilters = EraserFilters() } label: {
                 row("Alle auswählen")
-                    .foregroundStyle(settings.eraserFilters.allEnabled ? Theme.secondary : Color.white)
-            }.disabled(settings.eraserFilters.allEnabled)
+                    .foregroundStyle(settings.eraserFilters.allEnabled ? Color(hex: "#5F6062") : Color.white)
+            }.allowsHitTesting(!settings.eraserFilters.allEnabled)
         }
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .padding(.horizontal, 16)

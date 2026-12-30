@@ -104,7 +104,7 @@ import UIKit
     }
     func testStandardAndFilteredErasingUseTheOverlay() {
         var settings = ToolSettings(); settings.tool = .eraser; settings.eraserFilters = EraserFilters()
-        XCTAssertFalse(EraserFilters.goodnotesDefault.marker); XCTAssertTrue(EraserFilters.goodnotesDefault.pen); XCTAssertTrue(ToolSettings().eraserAutoDeselect); XCTAssertEqual(ToolSettings().eraserFilters, EraserFilters.goodnotesDefault)
+        XCTAssertTrue(EraserFilters.goodnotesDefault.allEnabled); XCTAssertFalse(ToolSettings().eraserAutoDeselect); XCTAssertEqual(ToolSettings().eraserFilters, EraserFilters.goodnotesDefault)
         settings.eraserStyle = .stroke; XCTAssertFalse(FilteredEraser.needsOverlay(settings))
         settings.eraserStyle = .precision; XCTAssertFalse(FilteredEraser.needsOverlay(settings))
         settings.eraserStyle = .standard; XCTAssertTrue(FilteredEraser.needsOverlay(settings))

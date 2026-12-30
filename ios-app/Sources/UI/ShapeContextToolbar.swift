@@ -239,7 +239,7 @@ struct StrokeOptionsPopover: View {
                     .stroke(activeBlue, style: style)
                     .frame(width: 17, height: 4)
                 Text(pattern.rawValue)
-                    .font(.reference(11, selected ? .medium : .regular))
+                    .font(.reference(11))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .frame(width: 52)
@@ -257,12 +257,12 @@ struct StrokeOptionsPopover: View {
         let range: ClosedRange<Double> = settings.tool == .marker ? 0.5...10 : 0.05...3
         return HStack(spacing: 12) {
             Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), value.wrappedValue))
-                .font(.reference(13).monospacedDigit())
+                .font(.reference(11))
                 .frame(width: 58, alignment: .leading)
             ReferenceSlider(value: value, range: range, tapered: true)
         }
-        .padding(.leading, 30)
-        .padding(.trailing, 22)
+        .padding(.leading, 31.5)
+        .padding(.trailing, 21.5)
         .frame(height: 44)
         .padding(.top, 8)
         .padding(.bottom, 17)

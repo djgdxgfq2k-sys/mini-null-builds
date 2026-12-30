@@ -14,6 +14,8 @@ enum ToolSettingsStore {
         old.color = blue; old.width = width
         old.toolStyles = styles
         old.fillShapes = false; old.roundedShapes = false; old.straightHighlighter = false
+        old.rectangularLasso = false; old.eraserAutoDeselect = true
+        old.eraserFilters = EraserFilters(marker: false)
         return old
     }
     static func load(defaults: UserDefaults = .standard) -> ToolSettings {

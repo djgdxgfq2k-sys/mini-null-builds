@@ -8,9 +8,9 @@ enum PenWidthModel {
     static func points(mm: CGFloat) -> CGFloat { mm * pointsPerMM }
     static func mm(points: CGFloat) -> CGFloat { points / pointsPerMM }
 
-    /// Goodnotes 6 width presets as measured on the iPad: pen 0.1 / 0.4 / 1.5 mm, pencil 0.1 / 0.3 / 1.5 mm,
+    /// Goodnotes 6 width presets as measured on the iPad: pen 0.15 / 0.4 / 1.5 mm, pencil 0.1 / 0.3 / 1.5 mm,
     /// highlighter 1.0 / 4.1 / 6.9 mm, tape 3.5 / 6.9 / 10.4 mm.
-    static let penPresetsMM: [CGFloat] = [0.1, 0.4, 1.5]
+    static let penPresetsMM: [CGFloat] = [0.15, 0.4, 1.5]
     static let pencilPresetsMM: [CGFloat] = [0.1, 0.3, 1.5]
     static let markerPresetsMM: [CGFloat] = [1.0, 4.1, 6.9]
     static let tapePresetsMM: [CGFloat] = [3.5, 6.9, 10.4]
