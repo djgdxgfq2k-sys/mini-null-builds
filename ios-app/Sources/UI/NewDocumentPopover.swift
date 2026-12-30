@@ -34,7 +34,7 @@ struct NewDocumentPopover: View {
                     .opacity(canUseCamera ? 1 : 0.45)
             }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 20))
             row("Ordner", asset: "newDocumentPopover/folder", action: folder).background(Theme.pill, in: RoundedRectangle(cornerRadius: 20))
-        }.padding(.horizontal, 16).padding(.vertical, 24).frame(width: 393).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+        }.padding(.horizontal, 16).padding(.vertical, 24).frame(width: 393).foregroundStyle(.white).background(Theme.popover).paintsPopover(Theme.popover).buttonStyle(.solidPlain)
     }
     private var tiles: some View {
         VStack(spacing: 16.5) {

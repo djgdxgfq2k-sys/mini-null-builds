@@ -44,16 +44,45 @@ import PencilKit
         XCTAssertLessThan((distances.max() ?? 0) - (distances.min() ?? 0), 4, "the held circle is a clean circle")
     }
 
-    func testSparseStrokeIsSmoothedWithoutChangingItsWidth() async throws {
+    func testUnchangedBallpointStrokeIsNotRewritten() async throws {
         var settings = ToolSettings(); settings.tool = .pen; settings.penStyle = .ballpoint; settings.width = 2
         let (coordinator, view, root) = try setUp(settings); defer { try? FileManager.default.removeItem(at: root) }
         let sparse = [CGPoint(x: 50, y: 200), CGPoint(x: 100, y: 120), CGPoint(x: 160, y: 100), CGPoint(x: 220, y: 140), CGPoint(x: 260, y: 220)]
         try await write(native(sparse, created: Date(), duration: 0.2), coordinator: coordinator, view: view)
         let stroke = try XCTUnwrap(coordinator.drawing.strokes.last)
         XCTAssertEqual(coordinator.drawing.strokes.count, 1, "one stroke in, one stroke out")
-        XCTAssertGreaterThan(stroke.path.count, 50, "a quick stroke gets enough points to stay round when zoomed in")
-        XCTAssertEqual(stroke.path.map(\.size.width).max() ?? 0, 2, accuracy: 0.01, "smoothing must not change the thickness")
-        XCTAssertEqual(stroke.path.map(\.size.width).min() ?? 0, 2, accuracy: 0.01)
+        XCTAssertEqual(stroke.path.count, sparse.count, "what PencilKit showed while writing stays as it is")
+        XCTAssertEqual(stroke.path.map(\.size.width).max() ?? 0, 2, accuracy: 0.01)
+        XCTAssertFalse(view.canvas.undoManager?.canUndo ?? true, "nothing was taken back or registered again")
+    }
+
+    func testRebuiltStrokeNeverGoesMissingAndIsOneUndoStep() async throws {
+        var settings = ToolSettings(); settings.tool = .pen; settings.strokePattern = .dashed; settings.width = 2
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let page = NotebookPage(), commands = CanvasCommands(), coordinator = CanvasSurface.Coordinator(page: page, directory: root, commands: commands)
+        let view = PageViewport(page: page, directory: root); coordinator.attach(view); coordinator.configure(settings)
+        var counts: [Int] = []
+        commands.onDrawingChanged = { [weak coordinator] in counts.append(coordinator?.drawing.strokes.count ?? 0) }
+        let line = (0 ... 40).map { CGPoint(x: 50 + CGFloat($0) * 5, y: 100) }
+        let manager = try XCTUnwrap(view.canvas.undoManager)
+        coordinator.canvasViewDidBeginUsingTool(view.canvas)
+        coordinator.canvasViewDidEndUsingTool(view.canvas)
+        // PencilKit registers its own undo step for the stroke it adds.
+        manager.beginUndoGrouping()
+        manager.registerUndo(withTarget: view.canvas) { $0.drawing = PKDrawing() }
+        manager.endUndoGrouping()
+        view.canvas.drawing = PKDrawing(strokes: [native(line, created: Date(), duration: 0.4)])
+        coordinator.canvasViewDrawingDidChange(view.canvas)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertGreaterThan(coordinator.drawing.strokes.count, 3)
+        XCTAssertFalse(counts.isEmpty)
+        XCTAssertFalse(counts.contains(0), "the drawing never reports a state without the stroke")
+        XCTAssertEqual(commands.canvasUndoDepth, 1)
+        manager.undo()
+        XCTAssertTrue(coordinator.drawing.strokes.isEmpty, "one undo removes the whole stroke")
+        XCTAssertFalse(manager.canUndo)
     }
 
     func testThinnestPenStaysVisibleAfterLifting() async throws {

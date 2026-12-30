@@ -10,6 +10,10 @@ enum EditorMotion {
     static let editMode = Animation.easeInOut(duration: 0.22)
     /// The third row slides out from under the toolbar when the tool group changes.
     static let row = Animation.easeOut(duration: 0.25)
+    /// "Seiten" / "Suchen" drawers slide in from the leading edge, without bounce.
+    static let sidebar = Animation.spring(response: 0.32, dampingFraction: 1)
+    /// A detail page replacing the content of a popover.
+    static let popoverPage = Animation.easeInOut(duration: 0.25)
 }
 
 /// Canonical German labels for the Goodnotes-parity editor chrome, sidebars, and popovers.
@@ -117,25 +121,3 @@ struct SolidPlainButtonStyle: ButtonStyle {
     }
 }
 extension ButtonStyle where Self == SolidPlainButtonStyle { static var solidPlain: SolidPlainButtonStyle { SolidPlainButtonStyle() } }
-
-extension View {
-    /// Every popover looks like the original: dark card with an arrow, never a full-screen sheet on iPad.
-    func goodnotesPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top, @ViewBuilder content: @escaping () -> Content) -> some View {
-        modifier(GoodnotesPopover(isPresented: isPresented, arrowEdge: arrowEdge, popoverContent: content))
-    }
-}
-
-private struct GoodnotesPopover<PopoverContent: View>: ViewModifier {
-    @Environment(\.popoverPassthrough) private var passthrough
-    @Binding var isPresented: Bool
-    let arrowEdge: Edge
-    let popoverContent: () -> PopoverContent
-
-    func body(content: Content) -> some View {
-        content.popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
-            popoverContent()
-                .background { if passthrough { PopoverPassthroughInstaller().allowsHitTesting(false) } }
-                .presentationCompactAdaptation(.popover).presentationBackground(Theme.popover).preferredColorScheme(.dark)
-        }
-    }
-}

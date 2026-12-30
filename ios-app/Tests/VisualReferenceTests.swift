@@ -379,7 +379,7 @@ import PDFKit
             if wholeWindow, let popover: UIView = presented?.view {
                 let frame: CGRect = popover.convert(popover.bounds, to: window)
                 context.cgContext.saveGState()
-                UIBezierPath(roundedRect: frame, cornerRadius: 26).addClip()
+                UIBezierPath(roundedRect: frame, cornerRadius: PopoverMetrics.radius).addClip()
                 popover.drawHierarchy(in: frame, afterScreenUpdates: true)
                 context.cgContext.restoreGState()
             }
@@ -404,6 +404,82 @@ import PDFKit
         let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
         if wholeWindow { host.dismiss(animated: false, completion: nil) }
         window.isHidden = true
+    }
+
+    /// Really presented popovers: the editor bar, the system presentation and our background in one picture.
+    func testPresentedPopoverCaptures() async throws {
+        try await captureLivePopover("live-popover-pen", view: ToolOptionsView(tool: .pen, settings: .constant(ToolSettings())))
+        try await captureLivePopover("live-popover-pen-settings", view: ToolOptionsView(tool: .pen, settings: .constant(ToolSettings()), initialPage: .penSettings))
+        try await captureLivePopover("live-popover-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3))
+    }
+
+    private func captureLivePopover<V: View>(_ name: String, view: V) async throws {
+        let size = CGSize(width: 1180, height: 820)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let harness = ZStack(alignment: .top) {
+            Color.white
+            EditorColors.row2.frame(height: 90)
+            Color.clear.frame(width: 44, height: 44)
+                .goodnotesPopover(isPresented: .constant(true)) { view }
+                .padding(.top, 46)
+        }.ignoresSafeArea()
+        let host = UIHostingController(rootView: harness)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            host.dismiss(animated: false, completion: nil)
+            window.isHidden = true
+        }
+        try await Task.sleep(for: .milliseconds(1100))
+
+        let popover = try XCTUnwrap(host.presentedViewController as? GoodnotesPopoverHost, name)
+        let container = try XCTUnwrap(popover.popoverPresentationController?.containerView, name)
+        let background = try XCTUnwrap(GoodnotesPopoverPresenter.background(in: container), name)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            host.view.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            container.drawHierarchy(in: container.convert(container.bounds, to: window), afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+
+        let outline: CGPath = try XCTUnwrap(background.outline, name)
+        XCTAssertEqual(background.arrowDirection, .up, name)
+        var card: CGRect = background.bounds
+        card.origin.y += PopoverMetrics.arrowHeight
+        card.size.height -= PopoverMetrics.arrowHeight
+        // At 9 pt from both edges a 34 pt corner is still outside (a 26 pt one is not), at 14 pt inside.
+        for (x, dx) in [(card.minX, CGFloat(1)), (card.maxX, CGFloat(-1))] {
+            for (y, dy) in [(card.minY, CGFloat(1)), (card.maxY, CGFloat(-1))] {
+                XCTAssertFalse(outline.contains(CGPoint(x: x + 9 * dx, y: y + 9 * dy)), name)
+                XCTAssertTrue(outline.contains(CGPoint(x: x + 14 * dx, y: y + 14 * dy)), name)
+            }
+        }
+        let arrow: [CGFloat] = stride(from: CGFloat(0), to: background.bounds.width, by: 1).filter { outline.contains(CGPoint(x: $0, y: 6)) }
+        XCTAssertFalse(arrow.isEmpty, "No arrow: \(name)")
+        let arrowX: CGFloat = arrow.isEmpty ? card.midX : arrow[arrow.count / 2]
+
+        let contentFrame: CGRect = popover.view.convert(popover.view.bounds, to: background)
+        XCTAssertGreaterThanOrEqual(contentFrame.minY + popover.view.safeAreaInsets.top, card.minY - 0.5, "Content under the arrow: \(name)")
+
+        let inArrow = try pixel(of: image, at: background.convert(CGPoint(x: arrowX, y: 8), to: window))
+        let inCard = try pixel(of: image, at: background.convert(CGPoint(x: arrowX, y: card.minY + 3), to: window))
+        for channel in 0..<3 {
+            XCTAssertEqual(Double(inArrow[channel]), Double(inCard[channel]), accuracy: 4, "Arrow and card differ: \(name)")
+        }
+        XCTAssertLessThan(Int(inArrow[0]), 120, "The dark surface is missing: \(name)")
+    }
+
+    private func pixel(of image: UIImage, at point: CGPoint) throws -> [UInt8] {
+        let source = try XCTUnwrap(image.cgImage)
+        let crop = try XCTUnwrap(source.cropping(to: CGRect(x: floor(point.x * image.scale), y: floor(point.y * image.scale), width: 1, height: 1)))
+        var bytes = [UInt8](repeating: 0, count: 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            context?.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return bytes
     }
 
     func testOriginalIconAndColorInventory() throws {

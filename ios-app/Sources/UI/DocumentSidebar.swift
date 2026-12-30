@@ -252,7 +252,7 @@ import UniformTypeIdentifiers
                                                 .buttonStyle(.plain)
                                                 .accessibilityLabel("Optionen für Seite \(index + 1)")
                                                 .goodnotesPopover(isPresented: Binding(get: { contextPage == page.id }, set: { if !$0 { contextPage = nil } }), arrowEdge: .leading) {
-                                                    PageContextPopover { action in contextPage = nil; pageAction(action, index) }
+                                                    PageContextPopover { action in contextPage = nil; PopoverSwitch.afterDismissal { pageAction(action, index) } }
                                                 }
                                             }
                                             .frame(width: thumbWidth)

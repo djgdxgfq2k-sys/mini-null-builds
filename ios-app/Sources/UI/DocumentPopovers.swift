@@ -55,8 +55,7 @@ struct PageAddPopover: View {
         .frame(idealHeight: 650, maxHeight: 650)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
-        .presentationBackground(PopoverPalette.surface)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(PopoverPalette.surface)
         .buttonStyle(.solidPlain)
     }
     private func templateCard(paper: String, title: String) -> some View {
@@ -253,8 +252,7 @@ struct ExportPopover: View {
         .frame(idealHeight: 666, maxHeight: 666)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
-        .presentationBackground(PopoverPalette.surface)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(PopoverPalette.surface)
         .buttonStyle(.solidPlain)
     }
 
@@ -601,8 +599,7 @@ struct DocumentMorePopover: View {
         .frame(width: Metrics.width, height: Metrics.height)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
-        .presentationBackground(PopoverPalette.surface)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(PopoverPalette.surface)
         .buttonStyle(.solidPlain)
         .alert("Gehe zu Seite", isPresented: $goingToPage) {
             TextField("1 – \(pageCount)", text: $pageInput).keyboardType(.numberPad)

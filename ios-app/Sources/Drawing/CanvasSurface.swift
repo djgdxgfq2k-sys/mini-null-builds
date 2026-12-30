@@ -185,12 +185,20 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         refreshUndo()
     }
 
+    var canvasUndoDepth: Int { undoTimeline.count }
+    /// Keeps one timeline entry for a stroke that was written and then rebuilt since `depth`.
+    func collapseCanvasUndo(to depth: Int, for coordinator: CanvasSurface.Coordinator) {
+        let id = ObjectIdentifier(coordinator)
+        while undoTimeline.count > depth + 1, case .canvas(let other)? = undoTimeline.last, other == id { undoTimeline.removeLast() }
+    }
+
     func notifyDrawingChanged() {
         drawingRevision &+= 1
         onDrawingChanged?()
     }
 
     func undo() {
+        target?.viewport?.removeInkCover()
         while let latest = undoTimeline.last {
             switch latest {
             case .notebook(let step):
@@ -229,6 +237,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
     }
 
     func redo() {
+        target?.viewport?.removeInkCover()
         while let latest = redoTimeline.last {
             switch latest {
             case .notebook(let step):
@@ -271,7 +280,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
     func append(_ strokes: [PKStroke]) { target?.append(strokes) }
     func appendStreaming(_ strokes: [PKStroke], startsUndoGroup: Bool) { target?.appendStreaming(strokes, startsUndoGroup: startsUndoGroup) }
     func erase(points: [CGPoint], diameter: CGFloat, style: EraserStyle, filters: EraserFilters) { target?.eraseFromZoom(points: points, diameter: diameter, style: style, filters: filters) }
-    func flush() { target?.viewport?.endEditing(true); target?.viewport?.inkInput.finishPendingStroke(); target?.persist(force: false) }
+    func flush() { target?.finishHeldShape(); target?.viewport?.endEditing(true); target?.viewport?.inkInput.finishPendingStroke(); target?.persist(force: false) }
     func addStickyNote() { target?.viewport?.addStickyNote() }
     func insertImage(_ image: UIImage) { target?.viewport?.insertImage(image) }
     func clear(_ kind: ClearKind) { target?.clear(kind) }
@@ -314,7 +323,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         context.coordinator.configure(settings)
     }
     static func dismantleUIView(_ view: PageViewport, coordinator: Coordinator) {
-        view.endEditing(true); view.textChrome.activeBox = nil; view.inkInput.finishPendingStroke(); coordinator.persist(force: false); view.canvas.delegate = nil
+        view.endEditing(true); view.textChrome.activeBox = nil; coordinator.finishHeldShape(); view.inkInput.finishPendingStroke(); coordinator.persist(force: false); view.canvas.delegate = nil
     }
 
     @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate, UIScrollViewDelegate {
@@ -349,7 +358,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         init(page: NotebookPage, directory: URL, commands: CanvasCommands) {
             self.page = page; self.directory = directory; self.commands = commands
             super.init()
-            do { drawing = try DrawingDisk.load(directory, page.id) }
+            // Smoothed once before the canvas and any undo history see it; not a change that needs saving.
+            do { drawing = try InkSmoothing.smoothed(DrawingDisk.load(directory, page.id)) }
             catch { writable = false; DispatchQueue.main.async { commands.reportError("Gespeicherte Zeichnung konnte nicht geladen werden. Sie wird nicht überschrieben: \(error.localizedDescription)") } }
             needsSave = false
             // Debounced saves must not be lost if the app is suspended or killed from the app switcher.
@@ -359,7 +369,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             pendingPersist?.cancel()
             NotificationCenter.default.removeObserver(self)
         }
-        @objc private func resignActive() { viewport?.inkInput.finishPendingStroke(); persist(force: false) }
+        @objc private func resignActive() { finishHeldShape(); viewport?.inkInput.finishPendingStroke(); persist(force: false) }
         func attach(_ view: PageViewport) {
             viewport = view; canvas = view.canvas
             // Only initialization assigns persisted state; the delegate is installed afterwards.
@@ -411,6 +421,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             view.onInteraction = { [weak self] active in
                 guard let self else { return }
                 if active {
+                    self.viewport?.removeInkCover()
                     self.inputGeneration += 1; self.usingTool = true; self.cancelledInput = false; self.commands?.target = self; self.onActivate?()
                     if let settings = self.currentSettings, settings.tool == .eraser, self.viewport?.usesEraseOverlay(settings) == true {
                         self.filteredEraseBefore = self.drawing
@@ -437,13 +448,11 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     if let location = probe.path.first?.location, let next = TapeInk.toggled(self.drawing, at: location) { self.replaceByUserCommand(next, canvas: canvas) }
                     return
                 }
-                // Strokes laid along the ruler's edge come out straight.
-                let strokes: [PKStroke] = MainActor.assumeIsolated {
-                    guard RulerState.shared.visible, let page = self.viewport?.document else { return strokes }
-                    return strokes.map { RulerState.shared.snapped($0, toWindow: { page.convert($0, to: nil) }, fromWindow: { page.convert($0, from: nil) }) ?? $0 }
-                }
-                self.replaceByUserCommand(PKDrawing(strokes: self.drawing.strokes + strokes), canvas: canvas)
+                self.replaceByUserCommand(PKDrawing(strokes: self.drawing.strokes + self.rulerAligned(strokes)), canvas: canvas)
             }
+            view.holdPreview.onSnap = { [weak self] in self?.takeOverStrokeForHeldShape() ?? false }
+            view.holdPreview.onCommit = { [weak self] shape in self?.commitHeldShape(shape) }
+            view.holdPreview.onCancel = { [weak self] in self?.cancelHeldShape() }
             let snapHandler: (RecognizedShape) -> RecognizedShape = { [weak self] shape in
                 guard let self else { return shape }
                 if self.snapAnchorGeneration != self.drawingGeneration {
@@ -501,6 +510,56 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 }
             }
         }
+        /// Strokes laid along the ruler's edge come out straight.
+        private func rulerAligned(_ strokes: [PKStroke]) -> [PKStroke] {
+            guard RulerState.shared.visible, let page = viewport?.document else { return strokes }
+            return strokes.map { RulerState.shared.snapped($0, toWindow: { page.convert($0, to: nil) }, fromWindow: { page.convert($0, from: nil) }) ?? $0 }
+        }
+        private func rulerWouldMove(_ strokes: [PKStroke]) -> Bool {
+            guard RulerState.shared.visible, let page = viewport?.document else { return false }
+            return strokes.contains { RulerState.shared.snapped($0, toWindow: { page.convert($0, to: nil) }, fromWindow: { page.convert($0, from: nil) }) != nil }
+        }
+
+        /// The drawing as it was when a held shape took over the live stroke.
+        private var heldStart: PKDrawing?
+        private var heldDepth = 0
+        private var heldDate = Date.distantPast
+        var isHoldingShape: Bool { heldStart != nil }
+        /// Ends a hold that will not get its lift here (page leaving, app going away, tool change, a new
+        /// stroke): the snapped shape is kept, and the tool is released.
+        func finishHeldShape() {
+            guard heldStart != nil else { return }
+            if let shape = viewport?.holdPreview.releaseHold() { commitHeldShape(shape) } else { cancelHeldShape() }
+        }
+        /// Draw and hold snapped: cancel PencilKit's stroke so its wobbly wet ink disappears. The touch is
+        /// still followed by the hold recognizer, which commits the ideal shape when the Pencil lifts.
+        func takeOverStrokeForHeldShape() -> Bool {
+            guard writable, let canvas, canvas.drawingGestureRecognizer.isEnabled else { return false }
+            heldStart = toolStart ?? drawing
+            heldDate = Date()
+            heldDepth = toolStart == nil ? (commands?.canvasUndoDepth ?? 0) : toolStartDepth
+            toolStart = nil; pendingRestyle = nil
+            inputGeneration += 1; usingTool = true; commands?.target = self
+            canvas.drawingGestureRecognizer.isEnabled = false
+            canvas.drawingGestureRecognizer.isEnabled = true
+            return true
+        }
+        func commitHeldShape(_ shape: RecognizedShape) {
+            guard heldStart != nil else { return }
+            heldStart = nil
+            if let settings = currentSettings, let editable = PageShape.fromRecognized(shape, settings: settings) {
+                // Goodnotes leaves a snapped shape unselected so writing continues at once.
+                viewport?.addShape(editable, select: false)
+                commands?.collapseCanvasUndo(to: heldDepth, for: self)
+            }
+            finishToolUse()
+        }
+        func cancelHeldShape() {
+            guard heldStart != nil else { return }
+            heldStart = nil
+            finishToolUse()
+        }
+
         private func syncVisualLayers(for drawing: PKDrawing, view: PageViewport?) {
             guard let view else { return }
             let markers = drawing.strokes.filter { $0.ink.inkType == .marker }
@@ -513,6 +572,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         }
         func configure(_ settings: ToolSettings) {
             guard let canvas else { return }
+            // A held shape is committed with the tool it was drawn with, then the change applies.
+            if heldStart != nil && settings != currentSettings { finishHeldShape() }
             // Do not swap a live Pencil tool during a stroke.
             if usingTool { pendingSettings = settings; return }
             guard settings != currentSettings else { return }
@@ -554,19 +615,29 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 canvas.tool = PKInkingTool(ink, color: UIColor(hex: settings.color), width: penW * scale)
             }
         }
-        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) { inputGeneration += 1; usingTool = true; restyleIfReady(); pendingRestyle = nil; toolStart = canvasView.drawing; viewport?.showLiveInk(true); commands?.target = self; onActivate?() }
+        func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+            finishHeldShape()
+            inputGeneration += 1; usingTool = true; restyleIfReady(); pendingRestyle = nil
+            viewport?.removeInkCover()
+            toolStart = canvasView.drawing; toolStartDepth = commands?.canvasUndoDepth ?? 0
+            viewport?.showLiveInk(true); commands?.target = self; onActivate?()
+        }
         private var toolStart: PKDrawing?
+        private var toolStartDepth = 0
+        /// Set while PencilKit's stroke is swapped for its rebuilt form: the steps in between are never
+        /// taken over as the page's drawing.
+        private var rebuilding = false
         /// Replaces the strokes PencilKit just wrote with the Goodnotes-style pens built from the same
         /// samples (fountain pen width by speed, pencil grain, tape strips, held shapes, ruler edges).
         /// The stroke PencilKit is finishing: its start drawing and when the Pencil lifted. PencilKit adds
         /// the stroke to the drawing around the end-of-tool callback, in either order, so both paths try.
-        private var pendingRestyle: (start: PKDrawing, lifted: Date)?
+        private var pendingRestyle: (start: PKDrawing, lifted: Date, depth: Int)?
         private func restyleIfReady() {
             guard let pending = pendingRestyle, let canvas, canvas.drawing.strokes.count > pending.start.strokes.count else { return }
             pendingRestyle = nil
-            restyleNewStrokes(since: pending.start, lifted: pending.lifted)
+            restyleNewStrokes(since: pending.start, lifted: pending.lifted, undoDepth: pending.depth)
         }
-        func restyleNewStrokes(since start: PKDrawing, lifted: Date = Date()) {
+        func restyleNewStrokes(since start: PKDrawing, lifted: Date = Date(), undoDepth: Int? = nil) {
             InkDiagnostics.log("restyle start canvas=\(canvas?.drawing.strokes.count ?? -1) start=\(start.strokes.count) writable=\(writable) tool=\(currentSettings?.tool.rawValue ?? "-") appleInk=\(currentSettings?.appleInk ?? false)")
             guard let canvas, writable, let settings = currentSettings, !settings.appleInk || settings.tape,
                   [.pen, .pencil, .marker, .shapes].contains(settings.tool) else { return }
@@ -625,11 +696,10 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     || settings.strokePattern != .solid
                     || (settings.tool == .pen && settings.penStyle != .ballpoint)
                 if !needsEngineRebuild {
-                    // Preserve the user's exact drawn stroke with zero geometric shift or thickness jump.
-                    // Only densify genuinely sparse strokes along PencilKit's own spline and clamp sub-minimum widths.
+                    // Preserve the user's exact drawn stroke: it is only rewritten to clamp widths below the minimum.
                     let minW = InkBuilder.minimumWidth(stroke.ink.inkType)
                     var preserved = stroke
-                    let needsWidthClamp = points.contains { !($0.size.width.isFinite) || $0.size.width < minW }
+                    let needsWidthClamp = points.contains { !($0.size.width.isFinite) || $0.size.width < minW - 0.001 }
                     if needsWidthClamp {
                         let clamped = points.map { p in
                             let w = max(minW, finite(p.size.width, minW))
@@ -637,15 +707,6 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                             return PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: w, height: h), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude)
                         }
                         preserved = PKStroke(ink: stroke.ink, path: PKStrokePath(controlPoints: clamped, creationDate: stroke.path.creationDate), transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
-                    }
-                    if points.count >= 3 {
-                        let totalLen = zip(points, points.dropFirst()).reduce(CGFloat(0)) { sum, pair in
-                            sum + hypot(pair.1.location.x - pair.0.location.x, pair.1.location.y - pair.0.location.y)
-                        }
-                        let avgSpacing = totalLen / CGFloat(max(1, points.count - 1))
-                        if avgSpacing > 2.5 {
-                            preserved = preserved.densified()
-                        }
                     }
                     rebuilt.append(preserved)
                     continue
@@ -686,40 +747,75 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 }
                 return true
             }
+            let depth = undoDepth ?? commands?.canvasUndoDepth ?? 0
+            func region(_ strokes: [PKStroke]) -> CGRect { strokes.reduce(CGRect.null) { $0.union($1.renderBounds) } }
             if let editable = recognizedEditableShape {
-                if canvas.undoManager?.canUndo == true {
-                    canvas.undoManager?.undo()
-                    if canvas.drawing.strokes.count < start.strokes.count, canvas.undoManager?.canRedo == true { canvas.undoManager?.redo() }
-                }
+                viewport?.coverInk(region(added).union(editable.bounds).insetBy(dx: -8, dy: -8))
+                rebuilding = true
+                removeNativeStroke(since: start, canvas: canvas)
                 if canvas.drawing.strokes.count != start.strokes.count { canvas.drawing = start }
                 drawing = start
+                rebuilding = false
                 syncVisualLayers(for: start, view: viewport)
+                schedulePersist()
                 // Goodnotes leaves a snapped shape unselected so writing continues at once.
                 viewport?.addShape(editable, select: false)
+                commands?.collapseCanvasUndo(to: depth, for: self)
                 return
             }
             let unchanged = rebuilt.count == added.count && zip(rebuilt, added).allSatisfy(strokesMatch)
-            let ruler = MainActor.assumeIsolated { RulerState.shared.visible }
-            if unchanged && !ruler { InkDiagnostics.log("kept as drawn"); return }
+            // A stroke that looks the same is never rewritten, so lifting the Pencil changes nothing on screen.
+            if unchanged && !rulerWouldMove(rebuilt) { InkDiagnostics.log("kept as drawn"); return }
             InkDiagnostics.log("restyle added=\(added.count) nativeW=\(added.first.map { InkDiagnostics.widths($0) } ?? "-") nativeBox=\(added.first.map { InkDiagnostics.box($0.renderBounds) } ?? "-") pts=\(added.first?.path.count ?? 0) t=\(added.first.map { InkDiagnostics.times($0) } ?? "-") rebuilt=\(rebuilt.count) rebuiltW=\(rebuilt.first.map { InkDiagnostics.widths($0) } ?? "-") rebuiltBox=\(rebuilt.first.map { InkDiagnostics.box($0.renderBounds) } ?? "-") ink=\(rebuilt.first.map { "\($0.ink.inkType.rawValue) a=\($0.ink.color.cgColor.alpha)" } ?? "-") width=\(settings.width) tool=\(settings.tool.rawValue) style=\(settings.penStyle.rawValue) scale=\(viewport?.renderScale ?? 0) alpha=\(canvas.alpha) overlay=\(viewport?.inkDetail.isHidden == false)")
             // Nothing to show instead: keep what PencilKit wrote rather than lose the stroke.
             guard !rebuilt.isEmpty else { return }
+            let probe = rebuilt.count == 1 && TapeInk.isProbe(rebuilt[0])
+            // The final drawing is worked out first and assigned once.
+            var next: PKDrawing?
+            if probe { next = rebuilt[0].path.first.flatMap { TapeInk.toggled(start, at: $0.location) } }
+            else { next = PKDrawing(strokes: start.strokes + rulerAligned(rebuilt)) }
+            viewport?.coverInk(region(added).union(region(next.map { Array($0.strokes.dropFirst(start.strokes.count)) } ?? [])).insetBy(dx: -8, dy: -8))
+            rebuilding = true
             // Take PencilKit's own undo step back so one undo removes the whole stroke.
-            if canvas.undoManager?.canUndo == true {
-                canvas.undoManager?.undo()
-                // Something else was on top of the undo stack: put it back.
-                if canvas.drawing.strokes.count < start.strokes.count, canvas.undoManager?.canRedo == true { canvas.undoManager?.redo() }
+            removeNativeStroke(since: start, canvas: canvas)
+            if let next {
+                replaceByUserCommand(next, canvas: canvas, before: start)
+                commands?.collapseCanvasUndo(to: depth, for: self)
+            } else {
+                // A tap of the tape tool that hit no tape leaves nothing behind.
+                if canvas.drawing.strokes.count != start.strokes.count { canvas.drawing = start }
+                drawing = start
+                syncVisualLayers(for: start, view: viewport)
+                schedulePersist()
             }
-            if canvas.drawing.strokes.count != start.strokes.count { canvas.drawing = start }
-            drawing = start
-            viewport?.inkInput.onCommit?(rebuilt)
+            rebuilding = false
             InkDiagnostics.log("after commit strokes=\(drawing.strokes.count) canvas=\(canvas.drawing.strokes.count) start=\(start.strokes.count) undo=\(canvas.undoManager?.canUndo ?? false)")
-            // If the rebuilt strokes did not land, put PencilKit's stroke back instead of losing it.
-            if drawing.strokes.count <= start.strokes.count, !(rebuilt.count == 1 && TapeInk.isProbe(rebuilt[0])) {
-                drawing = now; canvas.drawing = now; viewport?.inkDetail.update(now); persist()
-            }
+        }
+        private func removeNativeStroke(since start: PKDrawing, canvas: PKCanvasView) {
+            guard canvas.undoManager?.canUndo == true else { return }
+            canvas.undoManager?.undo()
+            // Something else was on top of the undo stack: put it back.
+            if canvas.drawing.strokes.count < start.strokes.count, canvas.undoManager?.canRedo == true { canvas.undoManager?.redo() }
         }
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            if rebuilding { return }
+            // PencilKit committed a stroke that a held shape had already replaced.
+            if let held = heldStart, canvasView.drawing.strokes.count > held.strokes.count {
+                // A stroke begun after the takeover is new writing, never the cancelled one.
+                if canvasView.drawing.strokes.dropFirst(held.strokes.count).contains(where: { $0.path.creationDate > heldDate }) {
+                    finishHeldShape()
+                    drawing = canvasView.drawing
+                    syncVisualLayers(for: drawing, view: viewport)
+                    schedulePersist()
+                    commands?.notifyDrawingChanged()
+                    return
+                }
+                rebuilding = true
+                removeNativeStroke(since: held, canvas: canvasView)
+                if canvasView.drawing.strokes.count > held.strokes.count { canvasView.drawing = held }
+                rebuilding = false
+                return
+            }
             // Sole authoritative drawing lives here. Never publish it through SwiftUI state.
             drawing = canvasView.drawing
             syncVisualLayers(for: drawing, view: viewport)
@@ -742,11 +838,13 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         }
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             InkDiagnostics.log("end tool=\(currentSettings?.tool.rawValue ?? "-") strokes=\(canvasView.drawing.strokes.count) start=\(toolStart?.strokes.count ?? -1)")
-            if let start = toolStart { toolStart = nil; pendingRestyle = (start, Date()) }
+            // The end of the cancelled stroke: the Pencil is still down, holding the shape.
+            if heldStart != nil { return }
+            if let start = toolStart { toolStart = nil; pendingRestyle = (start, Date(), toolStartDepth) }
             drawing = canvasView.drawing; schedulePersist()
             finishToolUse()
         }
-        func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) { viewport?.inkInput.committedCanvasDidRender() }
+        func canvasViewDidFinishRendering(_ canvasView: PKCanvasView) { viewport?.inkInput.committedCanvasDidRender(); viewport?.inkCanvasDidRender() }
         private func finishToolUse() {
             let erasing = currentSettings?.tool == .eraser && !cancelledInput
             let generation = inputGeneration
@@ -844,8 +942,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 self.schedulePersist(); self.commands?.notifyDrawingChanged(); self.commands?.refreshUndo()
             }
         }
-        private func replaceByUserCommand(_ next: PKDrawing, canvas: PKCanvasView) {
-            let before = drawing
+        private func replaceByUserCommand(_ next: PKDrawing, canvas: PKCanvasView, before previous: PKDrawing? = nil) {
+            let before = previous ?? drawing
             registerUndo(before, canvas: canvas)
             drawing = next; canvas.drawing = next; syncVisualLayers(for: next, view: viewport); schedulePersist()
             commands?.recordCanvasUndo(for: self)
@@ -854,7 +952,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         }
         private func registerUndo(_ before: PKDrawing, canvas: PKCanvasView) {
             canvas.undoManager?.registerUndo(withTarget: self) { target in
-                guard let c = target.canvas else { return }; target.viewport?.lasso.clearSelection(animated: false); target.replaceByUserCommand(before, canvas: c)
+                guard let c = target.canvas else { return }; target.viewport?.removeInkCover(); target.viewport?.lasso.clearSelection(animated: false); target.replaceByUserCommand(before, canvas: c)
             }
         }
         private func finishFilteredErase() {
@@ -890,10 +988,26 @@ final class SharpTiledLayer: CATiledLayer {
     override class func fadeDuration() -> CFTimeInterval { 0 }
 }
 
+/// Whether a tiled layer has drawn what was last asked of it. Tiles draw on background threads.
+final class TileProgress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting = true
+    private var lastDraw: CFTimeInterval = 0
+    func request() { lock.lock(); waiting = true; lock.unlock() }
+    func drew(at time: CFTimeInterval = CACurrentMediaTime()) { lock.lock(); waiting = false; lastDraw = time; lock.unlock() }
+    /// Drawn, and no further tile has arrived for a few frames.
+    func isSettled(at time: CFTimeInterval = CACurrentMediaTime()) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !waiting && time - lastDraw >= 0.05
+    }
+}
+
 /// Sharp overlay for a page layer. The owner keeps drawing a normal, always-ready base image
 /// underneath, so a tile that is still rendering never shows as an empty area, only as briefly softer.
 final class SharpDetailView: UIView {
     override class var layerClass: AnyClass { SharpTiledLayer.self }
+    let progress = TileProgress()
+    override func setNeedsDisplay() { progress.request(); super.setNeedsDisplay() }
     private let paint: (CGContext, CGRect) -> Void
     init(paint: @escaping (CGContext, CGRect) -> Void) {
         self.paint = paint
@@ -924,6 +1038,7 @@ final class SharpDetailView: UIView {
         guard let c = UIGraphicsGetCurrentContext() else { return }
         let size = bounds
         locked { paint(c, size) }
+        progress.drew()
     }
 }
 
@@ -968,6 +1083,7 @@ final class PaperView: UIView {
         if changed { setNeedsDisplay(); refreshBase() }
     }
     override func setNeedsDisplay() { detail.setNeedsDisplay() }
+    var tilesSettled: Bool { detail.progress.isSettled() }
     required init?(coder: NSCoder) { nil }
     /// The page used to draw itself in full on the main thread whenever it appeared, which made scrolling
     /// through zoomed-out notebooks stutter (~100 ms per page, logged on the device). A small preview is
@@ -1098,7 +1214,9 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     let textChrome = PageTextChromeView(frame: .zero)
     let lasso = LassoSelectionView(frame: .zero)
     lazy var holdPreview = HoldShapePreviewRecognizer(coordinateView: document)
-    private let holdPreviewLayer = CAShapeLayer()
+    /// The snapped shape while the Pencil still rests, drawn exactly as it will be committed.
+    private let holdShapeView = PageShapeLayerView()
+    private var shapeSettings = ToolSettings()
     private let pageID: String
     private let directory: URL
     private(set) var pageImages: [PageImage] = []
@@ -1177,12 +1295,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         pdfOverlay.onNavigateToPDFPage = { [weak self] idx in self?.onNavigateToPDFPage?(idx) }
         pdfOverlay.onHighlightRects = { [weak self] rects in self?.onHighlightPDFRects?(rects) }
         interaction.frame = document.bounds; interaction.backgroundColor = .clear; interaction.isHidden = true; document.addSubview(interaction)
-        holdPreviewLayer.strokeColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.9).cgColor
-        holdPreviewLayer.fillColor = UIColor(red: 0.25, green: 0.56, blue: 0.97, alpha: 0.08).cgColor
-        holdPreviewLayer.lineWidth = 2
-        holdPreviewLayer.lineDashPattern = [5, 4]
-        holdPreviewLayer.lineCap = .round; holdPreviewLayer.lineJoin = .round
-        document.layer.addSublayer(holdPreviewLayer)
+        holdShapeView.frame = document.bounds; document.addSubview(holdShapeView)
         imageOverlay.frame = document.bounds; document.addSubview(imageOverlay)
         shapeOverlay.frame = document.bounds; document.addSubview(shapeOverlay)
         textChrome.frame = document.bounds; document.addSubview(textChrome)
@@ -1224,17 +1337,8 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         }
         holdPreview.onPreviewChanged = { [weak self] shape in
             guard let self else { return }
-            CATransaction.begin(); CATransaction.setDisableActions(true)
-            if let shape, shape.points.count >= 2 {
-                let path = CGMutablePath()
-                path.move(to: shape.points[0])
-                for pt in shape.points.dropFirst() { path.addLine(to: pt) }
-                if shape.closed { path.closeSubpath() }
-                self.holdPreviewLayer.path = path
-            } else {
-                self.holdPreviewLayer.path = nil
-            }
-            CATransaction.commit()
+            let preview = shape.flatMap { PageShape.fromRecognized($0, settings: self.shapeSettings) }
+            self.holdShapeView.sync(preview.map { [$0] } ?? [])
         }
         textChrome.paperColorProvider = { [weak self] in self?.pageMetadata?.paperColor }
         textChrome.onBeginGeometryChange = { [weak self] in
@@ -1357,8 +1461,6 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         paperView.layer.contentsScale = scale
         interaction.contentScaleFactor = scale
         interaction.layer.contentsScale = scale
-        holdPreviewLayer.contentsScale = scale
-        holdPreviewLayer.allowsEdgeAntialiasing = true
         laser.contentsScale = scale
         laserCore.contentsScale = scale
         laserDot.contentsScale = scale
@@ -1367,11 +1469,12 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     func updatePage(_ page: NotebookPage) {
         let previous = pageMetadata; pageMetadata = page
         guard previous?.nativeSize != page.nativeSize || previous?.quarterTurns != page.quarterTurns || previous?.paper != page.paper || previous?.paperColor != page.paperColor || previous?.pdf != page.pdf || previous?.pdfPage != page.pdfPage else { return }
+        removeInkCover()
         content.bounds.size = page.size
         document.transform = .identity; document.bounds = CGRect(origin: .zero, size: page.nativeSize)
         document.center = CGPoint(x: content.bounds.midX, y: content.bounds.midY)
         document.transform = CGAffineTransform(rotationAngle: CGFloat(page.quarterTurns) * .pi / 2)
-        original.frame = document.bounds; imageUnderlay.frame = document.bounds; shapeLayer.frame = document.bounds; inkInput.frame = document.bounds; pdfOverlay.frame = document.bounds; interaction.frame = document.bounds; imageOverlay.frame = document.bounds; shapeOverlay.frame = document.bounds; textChrome.frame = document.bounds; lasso.frame = document.bounds
+        original.frame = document.bounds; imageUnderlay.frame = document.bounds; shapeLayer.frame = document.bounds; inkInput.frame = document.bounds; pdfOverlay.frame = document.bounds; interaction.frame = document.bounds; imageOverlay.frame = document.bounds; shapeOverlay.frame = document.bounds; holdShapeView.frame = document.bounds; textChrome.frame = document.bounds; lasso.frame = document.bounds
         inkDetail.frame = document.bounds
         layoutCanvas()
         paperView.page = page; paperView.frame = document.bounds
@@ -1382,6 +1485,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         scroll.contentSize = CGSize(width: page.size.width * scroll.zoomScale, height: page.size.height * scroll.zoomScale)
     }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { scrollView === scroll ? content : nil }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { removeInkCover() }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPage() }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) { updateRenderScale() }
     /// Deepest zoom, relative to the page's own size; pages also render sharp up to here.
@@ -1400,6 +1504,12 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         let budget = max(1, (8192 / longest * 4).rounded(.down) / 4)
         wantedScale = min(PageViewport.maximumZoom, max(1, outerZoom * scroll.zoomScale))
         let target = min(budget, wantedScale)
+        // Vector layers cost no page-sized bitmap, so shapes follow the full zoom beyond the canvas budget.
+        let vectorScale = max(window?.screen.scale ?? UIScreen.main.scale, 2.0) * wantedScale
+        if vectorScale != shapeLayer.renderScale {
+            removeInkCover()
+            shapeLayer.renderScale = vectorScale; shapeOverlay.renderScale = vectorScale; holdShapeView.renderScale = vectorScale
+        }
         InkDiagnostics.log("zoom outer=\(outerZoom) inner=\(scroll.zoomScale) wanted=\(wantedScale) budget=\(budget) target=\(target) render=\(renderScale) overlay=\(wantedScale > target + 0.01)")
         guard target != renderScale else { updateInkDetail(); return }
         renderScale = target; layoutCanvas(); updateInkDetail(); onRenderScale?()
@@ -1409,10 +1519,49 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     let inkDetail = InkDetailView()
     private var wantedScale: CGFloat = 1
     private var writing = false
+    private var overlayGeneration = 0
     private func updateInkDetail() {
         let sharpOverlay = (wantedScale > renderScale + 0.01 || hasPDFHighlights) && !writing
-        inkDetail.isHidden = !sharpOverlay
-        canvas.alpha = sharpOverlay ? 0.02 : 1
+        overlayGeneration += 1
+        guard sharpOverlay else { inkDetail.isHidden = true; canvas.alpha = 1; return }
+        inkDetail.isHidden = false
+        if canvas.alpha == 1 { dimCanvasWhenDrawn(generation: overlayGeneration, attempt: 0) }
+    }
+    /// The canvas stays visible until the tiles replacing it are on screen, so no stroke blinks in between.
+    /// The attempt limit covers tiles that are never asked to draw (off screen).
+    private func dimCanvasWhenDrawn(generation: Int, attempt: Int) {
+        guard generation == overlayGeneration else { return }
+        if attempt >= 20 || (attempt >= 2 && inkDetail.progress.isSettled() && (!hasPDFHighlights || paperView.tilesSettled)) {
+            canvas.alpha = 0.02
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.dimCanvasWhenDrawn(generation: generation, attempt: attempt + 1) }
+    }
+    /// A picture of the ink as it is on screen, held over the page while PencilKit renders a rebuilt drawing.
+    private(set) var inkCover: UIView?
+    func coverInk(_ region: CGRect) {
+        removeInkCover()
+        let area = region.intersection(document.bounds)
+        guard window != nil, !area.isNull, area.width >= 1, area.height >= 1,
+              let cover = document.resizableSnapshotView(from: area, afterScreenUpdates: false, withCapInsets: .zero) else { return }
+        cover.frame = area; cover.isUserInteractionEnabled = false
+        document.insertSubview(cover, aboveSubview: inkDetail)
+        inkCover = cover
+        fade(cover, after: 0.3)
+    }
+    func inkCanvasDidRender() { if let inkCover { fade(inkCover, after: 0.05) } }
+    private func fade(_ cover: UIView, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak cover] in
+            guard let self, let cover, self.inkCover === cover else { return }
+            UIView.animate(withDuration: 0.1, animations: { cover.alpha = 0 }, completion: { [weak self] _ in
+                cover.removeFromSuperview()
+                if self?.inkCover === cover { self?.inkCover = nil }
+            })
+        }
+    }
+    func removeInkCover() {
+        inkCover?.removeFromSuperview()
+        inkCover = nil
     }
     func setPDFHighlights(_ markers: [PKStroke], nonMarkerDrawing: PKDrawing) {
         hasPDFHighlights = !markers.isEmpty
@@ -1458,6 +1607,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
     func setTool(_ settings: ToolSettings, writable: Bool) {
         let previousTool = self.tool
         let tool = settings.tool; self.tool = tool; shape = settings.geometricShape
+        shapeSettings = settings
         laserTrail = settings.laserTrail
         // PencilKit has no Goodnotes-style standard eraser, so it, filtered erasing, and non-ink erasing run on the overlay.
         let overlay = [.geometry,.elements,.text,.laser].contains(tool) || (tool == .eraser && usesEraseOverlay(settings))
@@ -1480,6 +1630,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         interaction.isHidden = !overlay || !writable
         let touches = StylusInputPolicy.drawingTouches(finger: settings.finger, pencilConnected: settings.pencilConnected)
         let allowedTypes = touches.map { NSNumber(value: $0.rawValue) }
+        holdPreview.allowedTouchTypes = allowedTypes
         panInput?.allowedTouchTypes = allowedTypes
         panInput?.isEnabled = tool == .geometry
         eraseInput?.allowedTouchTypes = allowedTypes
@@ -2029,12 +2180,62 @@ extension PKStroke {
     }
 }
 
+/// PencilKit keeps few points for a quick stroke, which shows straight corners when zoomed in. Lifting the
+/// Pencil must not rewrite the stroke, so the smoothing happens where nothing can blink: when a page is
+/// loaded, and in the copy the sharp tiles draw.
+enum InkSmoothing {
+    /// Average control-point distance above which a stroke counts as sparse.
+    static let sparseSpacing: CGFloat = 2.5
+    /// Points one page may gain at the fine spacing; busier pages are sampled coarser.
+    static let pointBudget: CGFloat = 40_000
+
+    /// Length of a stroke that needs more points, nil when it stays as it is.
+    static func sparseLength(_ stroke: PKStroke) -> CGFloat? {
+        let count = stroke.path.count
+        // Tape is found by its shape, and lasso knows arrowheads by their three points.
+        guard count >= 3, !TapeInk.isTape(stroke), !TapeInk.isProbe(stroke) else { return nil }
+        var length: CGFloat = 0
+        var previous = stroke.path[stroke.path.startIndex].location
+        for point in stroke.path {
+            length += hypot(point.location.x - previous.x, point.location.y - previous.y)
+            previous = point.location
+        }
+        guard length / CGFloat(count - 1) > sparseSpacing else { return nil }
+        if count == 3, LassoFilter.isArrowhead(stroke.path.map(\.location)) { return nil }
+        return length
+    }
+    static func spacing(totalLength: CGFloat) -> CGFloat {
+        if totalLength / 0.5 <= pointBudget { return 0.5 }
+        return totalLength / 1 <= pointBudget ? 1 : 2
+    }
+    /// The same ink with sparse strokes resampled along their own spline. Dense drawings come back untouched.
+    static func smoothed(_ drawing: PKDrawing) -> PKDrawing {
+        var strokes = drawing.strokes
+        var sparse: [Int] = []
+        var total: CGFloat = 0
+        for (index, stroke) in strokes.enumerated() {
+            if let length = sparseLength(stroke) { sparse.append(index); total += length }
+        }
+        guard !sparse.isEmpty else { return drawing }
+        let step = spacing(totalLength: total)
+        for index in sparse { strokes[index] = strokes[index].densified(spacing: step) }
+        return PKDrawing(strokes: strokes)
+    }
+}
+
 /// Committed ink drawn in tiles at the exact on-screen zoom, for zooms beyond what the PencilKit canvas renders.
 final class InkDetailView: UIView {
     override class var layerClass: AnyClass { SharpTiledLayer.self }
     private let lock = NSLock()
     private var drawing = PKDrawing()
     private var dirty = false
+    private var revision = 0
+    /// The smoothed copy of `drawing`, made by the first tile that needs it, off the main thread.
+    private let smoothingLock = NSLock()
+    private var smoothedInk = PKDrawing()
+    private var smoothedRevision = 0
+    let progress = TileProgress()
+    override func setNeedsDisplay() { progress.request(); super.setNeedsDisplay() }
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear; isOpaque = false; isUserInteractionEnabled = false; overrideUserInterfaceStyle = .light
@@ -2051,13 +2252,18 @@ final class InkDetailView: UIView {
         layer.contentsScale = scale
     }
     func update(_ next: PKDrawing) {
-        lock.lock(); drawing = next; lock.unlock()
+        lock.lock(); drawing = next; revision += 1; lock.unlock()
         if isHidden { dirty = true } else { setNeedsDisplay() }
     }
     override var isHidden: Bool { didSet { if !isHidden && dirty { dirty = false; setNeedsDisplay() } } }
     override func draw(_ rect: CGRect) {
         guard let c = UIGraphicsGetCurrentContext() else { return }
-        lock.lock(); let ink = drawing; lock.unlock()
+        defer { progress.drew() }
+        lock.lock(); let raw = drawing, current = revision; lock.unlock()
+        smoothingLock.lock()
+        if smoothedRevision != current { smoothedInk = InkSmoothing.smoothed(raw); smoothedRevision = current }
+        let ink = smoothedInk
+        smoothingLock.unlock()
         guard !ink.strokes.isEmpty, ink.bounds.intersects(rect) else { return }
         c.setShouldAntialias(true)
         c.setAllowsAntialiasing(true)

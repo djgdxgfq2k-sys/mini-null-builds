@@ -12,11 +12,47 @@ final class ZoomAndShapeCleanupTests: XCTestCase {
         XCTAssertEqual(DefaultZoom.fitWidth(boundsWidth: 800, contentWidth: 0), 1)
     }
 
-    func testMinimumZoomIsTheFitAndFitDetection() {
-        XCTAssertEqual(DefaultZoom.minimumZoom(fit: 1.3), 1.3, accuracy: 0.0001)
-        XCTAssertEqual(DefaultZoom.minimumZoom(fit: 0.01), DefaultZoom.absoluteMinimum)
+    func testMinimumZoomIsHalfOfTheWholePageFit() {
+        // Portrait page in a landscape view: the height is the tighter fit.
+        XCTAssertEqual(DefaultZoom.minimumZoom(fitWidth: 1.9, fitHeight: 0.84), 0.42, accuracy: 0.0001)
+        XCTAssertEqual(DefaultZoom.minimumZoom(fitWidth: 0.6, fitHeight: 1.4), 0.3, accuracy: 0.0001)
+        XCTAssertEqual(DefaultZoom.minimumZoom(fitWidth: 0.05, fitHeight: 1), DefaultZoom.absoluteMinimum)
+        XCTAssertEqual(DefaultZoom.fitHeight(boundsHeight: 706, contentHeight: 353), 2, accuracy: 0.0001)
         XCTAssertTrue(DefaultZoom.isAtFit(1.001, fit: 1))
         XCTAssertFalse(DefaultZoom.isAtFit(1.5, fit: 1))
+    }
+
+    @MainActor func testZoomingOutStaysAcrossLayoutChangesAndKeepsCanvasesBounded() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let commands = CanvasCommands(), viewport = NotebookViewport(directory: root, commands: commands)
+        let pages = (0..<40).map { _ in NotebookPage() }
+        viewport.frame = CGRect(x: 0, y: 0, width: 1180, height: 706)
+        viewport.synchronize(pages: pages, settings: ToolSettings(), selected: 0); viewport.layoutIfNeeded()
+        let fit = DefaultZoom.fitWidth(boundsWidth: 1180, contentWidth: pages[0].size.width)
+        XCTAssertEqual(viewport.scroll.zoomScale, fit, accuracy: 0.001, "a notebook still opens fitted to the width")
+        let minimum = viewport.scroll.minimumZoomScale
+        XCTAssertLessThan(minimum * pages[0].size.height, 706, "the page can get smaller than the screen")
+        viewport.scroll.setZoomScale(minimum, animated: false)
+        viewport.scrollViewDidEndZooming(viewport.scroll, with: nil, atScale: minimum)
+        XCTAssertLessThanOrEqual(viewport.livePageCount, 16)
+        XCTAssertGreaterThan(viewport.scroll.contentInset.left, 24, "the small page is centred")
+        viewport.frame.size = CGSize(width: 805, height: 1000); viewport.layoutIfNeeded()
+        XCTAssertEqual(viewport.scroll.zoomScale, minimum, accuracy: 0.001)
+    }
+
+    @MainActor func testShapeLayersFollowTheZoom() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let viewport = PageViewport(page: NotebookPage(), directory: root)
+        let square = RecognizedShape(points: [CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 10), CGPoint(x: 90, y: 90), CGPoint(x: 10, y: 90)], closed: true)
+        viewport.addShape(try XCTUnwrap(PageShape.fromRecognized(square, settings: ToolSettings())), select: false)
+        let base = viewport.shapeLayer.renderScale
+        viewport.outerZoom = 4
+        XCTAssertEqual(viewport.shapeLayer.renderScale, base * 4, accuracy: 0.001)
+        XCTAssertEqual(viewport.shapeLayer.shapeLayers.first?.contentsScale ?? 0, base * 4, accuracy: 0.001)
     }
 
     func testNearlyHorizontalLineSnapsFlat() throws {
@@ -61,13 +97,5 @@ final class ZoomAndShapeCleanupTests: XCTestCase {
         XCTAssertEqual(box.points[1].x, box.points[2].x, accuracy: 0.001)
         XCTAssertEqual(box.points[2].y, box.points[3].y, accuracy: 0.001)
         XCTAssertEqual(box.points[3].x, box.points[0].x, accuracy: 0.001)
-    }
-
-    func testRotatedRectangleKeepsItsAngle() {
-        let a = CGFloat.pi / 5
-        func rot(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * cos(a) - p.y * sin(a), y: p.x * sin(a) + p.y * cos(a)) }
-        let base = [CGPoint(x: 0, y: 0), CGPoint(x: 120, y: 0), CGPoint(x: 120, y: 70), CGPoint(x: 0, y: 70), CGPoint(x: 0, y: 0)].map(rot)
-        let shape = RecognizedShape(points: base, closed: true)
-        XCTAssertEqual(ShapeCleanup.axisAlignedRectangle(shape).points, base)
     }
 }

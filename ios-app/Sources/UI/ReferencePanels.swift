@@ -30,14 +30,13 @@ struct ReferenceToolMenu: View {
                         Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16)
                     }
                 }
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
         }
         .padding(16)
         .frame(width: 280)
         .foregroundStyle(.white)
         .background(popoverSurface)
-        .presentationBackground(popoverSurface)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(popoverSurface)
         .buttonStyle(.solidPlain)
     }
 }

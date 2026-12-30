@@ -151,29 +151,6 @@ struct PopoverPassthroughRegion: UIViewRepresentable {
     func updateUIView(_ view: PopoverPassthroughView, context: Context) {}
 }
 
-/// Sits inside popover content and hands the regions to the popover that presents it.
-struct PopoverPassthroughInstaller: UIViewRepresentable {
-    func makeUIView(context: Context) -> InstallerView { InstallerView(frame: .zero) }
-    func updateUIView(_ view: InstallerView, context: Context) {}
-
-    final class InstallerView: UIView {
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in self?.install() }
-        }
-        private func install() {
-            guard let scene = window?.windowScene else { return }
-            var responder: UIResponder? = next
-            while let current = responder, !(current is UIViewController) { responder = current.next }
-            guard var controller = responder as? UIViewController else { return }
-            while let parent = controller.parent { controller = parent }
-            guard let popover = controller.presentationController as? UIPopoverPresentationController else { return }
-            popover.passthroughViews = PopoverPassthrough.regions(in: scene)
-        }
-    }
-}
-
 private struct PopoverEpochKey: EnvironmentKey { static let defaultValue = 0 }
 private struct PopoverPassthroughKey: EnvironmentKey { static let defaultValue = false }
 

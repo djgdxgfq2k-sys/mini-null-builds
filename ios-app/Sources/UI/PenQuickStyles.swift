@@ -259,7 +259,7 @@ struct FloatingSubBarDivider: View {
     }
     private func openCustomization() {
         writingMenu = false
-        customize()
+        PopoverSwitch.afterDismissal { customize() }
     }
 
     // MARK: Widths

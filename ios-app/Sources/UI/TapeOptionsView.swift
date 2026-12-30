@@ -14,7 +14,7 @@ struct TapeOptionsPanel: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 68)
-            .background(cardSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(cardSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             .padding(.horizontal, 16)
             sectionTitle("Breite").padding(.top, 14)
             HStack(spacing: 8) {
@@ -29,7 +29,7 @@ struct TapeOptionsPanel: View {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 70)
-                        .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
                     }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }.padding(.horizontal, 16).padding(.top, 8)
@@ -53,7 +53,7 @@ struct TapeOptionsPanel: View {
                     .padding(.horizontal, 16)
                     .frame(height: 50)
                     .contentShape(Rectangle())
-                }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous)).padding(.horizontal, 16).padding(.top, 18)
+                }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16).padding(.top, 18)
             }
         }.padding(.bottom, 18)
     }

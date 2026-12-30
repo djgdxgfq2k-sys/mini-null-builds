@@ -107,9 +107,12 @@ import FoundationModels
 
 struct WritingAidsView: View {
     @Binding var settings: ToolSettings
+    var width: CGFloat = 340
+    var titleHeight: CGFloat = 44
+    var surface: Color = Theme.popover
     var body: some View {
         VStack(spacing: 0) {
-            Text("Schreibhilfen").font(.reference(15, .semibold)).frame(height: 44)
+            Text("Schreibhilfen").font(.reference(titleHeight > 44 ? 17 : 15, .semibold)).frame(height: titleHeight)
             Form {
                 Section {
                     Toggle("Zum Formen halten", isOn: $settings.holdForShapes).toggleStyle(.reference)
@@ -128,7 +131,7 @@ struct WritingAidsView: View {
                     }
                 }
             }.scrollContentBackground(.hidden)
-        }.frame(width: 340, height: 470).background(Theme.popover).presentationBackground(Theme.popover)
+        }.frame(width: width, height: 470).background(surface).paintsPopover(surface)
     }
 }
 

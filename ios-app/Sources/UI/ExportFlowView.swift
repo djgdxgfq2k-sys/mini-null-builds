@@ -231,7 +231,7 @@ import UIKit
         }
         .preferredColorScheme(.dark)
         .presentationBackground(Palette.surface)
-        .presentationCornerRadius(28)
+        .presentationCornerRadius(PopoverMetrics.radius)
         .modifier(ReferenceFormSizing())
         .onChange(of: format) { _, _ in
             successText = nil

@@ -264,6 +264,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 @MainActor struct NotificationsSheetView: View {
     @ObservedObject var store: NotificationStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.closePopover) private var closePopover
     var onClose: (() -> Void)?
 
     private static let surfaceBackground = Theme.surface
@@ -289,6 +290,8 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
         store.setSelecting(false)
         if let onClose {
             onClose()
+        } else if let closePopover {
+            closePopover()
         } else {
             dismiss()
         }
@@ -308,8 +311,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
         .frame(width: 375, height: 667)
         .foregroundStyle(.white)
         .background(Self.surfaceBackground)
-        .presentationBackground(Self.surfaceBackground)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(Self.surfaceBackground)
         .preferredColorScheme(.dark)
         .buttonStyle(.solidPlain)
     }

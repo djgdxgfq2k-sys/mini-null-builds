@@ -7,6 +7,7 @@ import PhotosUI
     @EnvironmentObject private var store: LibraryStore
     @State private var folder: String?
     @State private var sidebarShown = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var newPopover = false
     @State private var notebookCreation = false
     @State private var whiteboardCreation = false
@@ -149,7 +150,7 @@ import PhotosUI
                 }
             }
         }
-        .overlayPreferenceValue(LibraryMenuAnchorKey.self) { anchors in menuOverlay(anchors) }
+        .overlayPreferenceValue(LibraryMenuAnchorKey.self) { anchors in menuOverlay(anchors).animation(EditorMotion.subbar, value: activeMenu) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .zip, .folder, UTType(importedAs: "com.goodnotesapp.goodnotes.v5"), UTType(exportedAs: "studio.nullmini.notebook")], allowsMultipleSelection: true) { result in
             Task { await importSelection(result) }
         }
@@ -277,6 +278,7 @@ import PhotosUI
                     sidebar.frame(width: ReferenceLayout.sidebar).background(sidebarBackground)
                         .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.2), lineWidth: 0.75) }
                         .padding(.leading, 10).padding(.bottom, 10)
+                        .transition(.move(edge: .leading))
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     topChrome
@@ -310,6 +312,7 @@ import PhotosUI
                     }.clipped()
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }.foregroundStyle(.white).tint(Theme.accent).buttonStyle(.solidPlain)
+                .animation(reduceMotion ? nil : EditorMotion.sidebar, value: sidebarShown)
                 .onChange(of: geo.size, initial: true) { _, size in librarySize = size }
                 .onChange(of: query) { _, next in scheduleContentSearch(for: next) }
                 .onDisappear { contentSearchTask?.cancel() }
@@ -568,19 +571,19 @@ import PhotosUI
     }
     private var newDocumentMenu: some View {
         NewDocumentPopover(
-            notebook: { newPopover = false; notebookCreation = true },
-            whiteboard: { newPopover = false; whiteboardCreation = true },
-            importFile: { newPopover = false; importing = true },
+            notebook: { newPopover = false; PopoverSwitch.afterDismissal { notebookCreation = true } },
+            whiteboard: { newPopover = false; PopoverSwitch.afterDismissal { whiteboardCreation = true } },
+            importFile: { newPopover = false; PopoverSwitch.afterDismissal { importing = true } },
             quickNote: { newPopover = false; if let item = store.add(title: "Unbenannt", parent: folder) { store.open(item.id) } },
-            scan: { newPopover = false; scanning = true },
-            image: { newPopover = false; choosingImage = true },
-            camera: { newPopover = false; takingPhoto = true },
+            scan: { newPopover = false; PopoverSwitch.afterDismissal { scanning = true } },
+            image: { newPopover = false; PopoverSwitch.afterDismissal { choosingImage = true } },
+            camera: { newPopover = false; PopoverSwitch.afterDismissal { takingPhoto = true } },
             folder: { newPopover = false; creatingFolder = true },
             textDocument: { newPopover = false; if let item = StudyDocuments.createTextDocument(store: store, parent: folder) { store.open(item.id) } },
             quickRecording: {
                 newPopover = false
                 let stamp = Date().formatted(.dateTime.day().month().hour().minute())
-                if let item = store.add(title: "Schnellaufnahme " + stamp, parent: folder) { store.openRecorder = true; store.open(item.id) }
+                if let item = store.add(title: "Schnellaufnahme " + stamp, parent: folder) { store.openRecorder = true; PopoverSwitch.afterDismissal { store.open(item.id) } }
             },
             flashcards: { newPopover = false; if let item = StudyDocuments.createFlashcards(store: store, parent: folder) { store.open(item.id) } },
             canScan: DocumentMediaPDF.canScan,
@@ -773,106 +776,108 @@ import PhotosUI
     private func chevron(_ item: LibraryItem, card: Bool = false) -> some View {
         Button { contextID = item.id } label: { chevronLabel(card: card) }.accessibilityLabel("Optionen für \(item.title)")
             .goodnotesPopover(isPresented: Binding(get: { contextID == item.id }, set: { if !$0 { contextID = nil } }), arrowEdge: .top) {
-                VStack(spacing: 12) {
-                    if trash {
-                        HStack {
-                            Text(item.title)
-                                .font(.reference(16, .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 46)
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+                FolderMenuPopover(item: item, store: store) { show in itemOptions(item, show: show) }
+            }
+    }
+    private func itemOptions(_ item: LibraryItem, show: @escaping (FolderMenuPage) -> Void) -> some View {
+        VStack(spacing: 12) {
+            if trash {
+                HStack {
+                    Text(item.title)
+                        .font(.reference(16, .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 46)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
 
-                        VStack(spacing: 0) {
-                            menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil }
-                            contextDivider
-                            menuRow("Endgültig löschen", symbol: "trash.slash", destructive: true) { pendingPermanentDelete = item; contextID = nil }
-                        }
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
-                    } else {
-                        Button {
+                VStack(spacing: 0) {
+                    menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil }
+                    contextDivider
+                    menuRow("Endgültig löschen", symbol: "trash.slash", destructive: true) { contextID = nil; PopoverSwitch.afterDismissal { pendingPermanentDelete = item } }
+                }
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+            } else {
+                Button {
+                    editItem = item
+                    title = item.title
+                    contextID = nil
+                    PopoverSwitch.afterDismissal { renaming = true }
+                } label: {
+                    HStack {
+                        Text(item.title)
+                            .font(.reference(16, .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 46)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+                    .contentShape(RoundedRectangle(cornerRadius: 20))
+                }
+                .buttonStyle(.solidPlain)
+                .accessibilityLabel("Umbenennen: \(item.title)")
+
+                if item.folder {
+                    VStack(spacing: 0) {
+                        menuRow("Farbe anpassen", symbol: "paintpalette") { show(.color) }
+                        contextDivider
+                        menuRow("Symbol festlegen", symbol: "face.smiling") { show(.symbol) }
+                    }
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+                }
+
+                VStack(spacing: 0) {
+                    menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") {
+                        store.toggleFavorite(item.id)
+                        contextID = nil
+                    }
+                    contextDivider
+                    if !item.folder {
+                        menuRow("Umbenennen", symbol: "pencil") {
                             editItem = item
                             title = item.title
                             contextID = nil
-                            renaming = true
-                        } label: {
-                            HStack {
-                                Text(item.title)
-                                    .font(.reference(16, .semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(height: 46)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
-                            .contentShape(RoundedRectangle(cornerRadius: 20))
+                            PopoverSwitch.afterDismissal { renaming = true }
                         }
-                        .buttonStyle(.solidPlain)
-                        .accessibilityLabel("Umbenennen: \(item.title)")
-
-                        if item.folder {
-                            VStack(spacing: 0) {
-                                menuRow("Farbe anpassen", symbol: "paintpalette") { edit(item, action: .color) }
-                                contextDivider
-                                menuRow("Symbol festlegen", symbol: "face.smiling") { edit(item, action: .symbol) }
-                            }
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+                        contextDivider
+                        menuRow("Duplizieren", symbol: "doc.on.doc") {
+                            _ = store.duplicate(item.id)
+                            thumbnailRevision += 1
+                            contextID = nil
                         }
-
-                        VStack(spacing: 0) {
-                            menuRow(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten", symbol: item.favorite ? "star.slash" : "star") {
-                                store.toggleFavorite(item.id)
-                                contextID = nil
-                            }
-                            contextDivider
-                            if !item.folder {
-                                menuRow("Umbenennen", symbol: "pencil") {
-                                    editItem = item
-                                    title = item.title
-                                    contextID = nil
-                                    renaming = true
-                                }
-                                contextDivider
-                                menuRow("Duplizieren", symbol: "doc.on.doc") {
-                                    _ = store.duplicate(item.id)
-                                    thumbnailRevision += 1
-                                    contextID = nil
-                                }
-                                contextDivider
-                            }
-                            menuRow("Bewegen", symbol: "arrow.right.square") { edit(item, action: .move) }
-                            contextDivider
-                            if item.folder {
-                                menuRow("In neuem Fenster öffnen", symbol: "rectangle.split.2x1") {
-                                    contextID = nil
-                                    FolderWindowLauncher.openInNewWindow(folderID: item.id, title: item.title)
-                                }
-                                contextDivider
-                            }
-                            menuRow("Exportieren", symbol: "arrow.up.doc") {
-                                exportRequest = ExportRequest(bookIDs: [item.id])
-                                contextID = nil
-                            }
-                            contextDivider
-                            menuRow("In den Papierkorb", symbol: "trash", destructive: true) {
-                                store.trash(item.id)
-                                contextID = nil
-                            }
+                        contextDivider
+                    }
+                    menuRow("Bewegen", symbol: "arrow.right.square") { contextID = nil; PopoverSwitch.afterDismissal { edit(item, action: .move) } }
+                    contextDivider
+                    if item.folder {
+                        menuRow("In neuem Fenster öffnen", symbol: "rectangle.split.2x1") {
+                            contextID = nil
+                            FolderWindowLauncher.openInNewWindow(folderID: item.id, title: item.title)
                         }
-                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
+                        contextDivider
+                    }
+                    menuRow("Exportieren", symbol: "arrow.up.doc") {
+                        contextID = nil
+                        PopoverSwitch.afterDismissal { exportRequest = ExportRequest(bookIDs: [item.id]) }
+                    }
+                    contextDivider
+                    menuRow("In den Papierkorb", symbol: "trash", destructive: true) {
+                        store.trash(item.id)
+                        contextID = nil
                     }
                 }
-                .padding(12)
-                .frame(width: 284)
-                .foregroundStyle(.white)
-                .background(Theme.surface)
-                .presentationBackground(Theme.surface)
-                .presentationCompactAdaptation(.popover)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
             }
+        }
+        .padding(12)
+        .frame(width: 284)
+        .foregroundStyle(.white)
+        .background(Theme.surface)
+        .paintsPopover(Theme.surface)
     }
     private var contextDivider: some View {
         Rectangle()

@@ -331,7 +331,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
         currentSettings = settings
         let ids = Set(activePages.map(\.id))
         for id in Array(entries.keys) where !ids.contains(id) {
-            if let entry = entries.removeValue(forKey: id) { entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
+            if let entry = entries.removeValue(forKey: id) { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
             whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
         }
         for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
@@ -485,7 +485,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
         // Building a page costs several milliseconds. While the finger or the momentum moves the notebook only the
         // pages on screen are built at once, the neighbours follow one per frame.
         var urgent = range
-        if fitted, scroll.isDragging || scroll.isDecelerating {
+        if fitted, scroll.isDragging || scroll.isDecelerating || scroll.isZooming {
             let onScreen = visibleIndices(in: stack.convert(scroll.bounds, from: scroll))
             if let first = onScreen.first, let last = onScreen.last, range.contains(first), range.contains(last) { urgent = first...last }
         }
@@ -532,12 +532,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
     }
 
     override func layoutSubviews() {
-        super.layoutSubviews(); scroll.frame = bounds
+        super.layoutSubviews()
+        let offsetBefore: CGPoint = scroll.contentOffset
+        scroll.frame = bounds
         layoutWhiteboardPill()
         guard bounds.width > 0, bounds.height > 0, bounds.size != lastSize, let first = pages.first else { return }
         lastSize = bounds.size
         changingLayout = true
         let initiallyFitted = fitted
+        var refitted = false
         if isInfiniteWhiteboard {
             fittedZoomScale = Self.whiteboardInitialZoom
             scroll.minimumZoomScale = Self.whiteboardMinZoom
@@ -560,14 +563,37 @@ private final class InfiniteWhiteboardPatternView: UIView {
             let followFit = !initiallyFitted || !userZoomed
             let fitChanged = !DefaultZoom.isAtFit(fittedZoomScale, fit: fit, tolerance: 0.001)
             fittedZoomScale = fit
-            scroll.minimumZoomScale = DefaultZoom.minimumZoom(fit: fit)
+            // A refit keeps the document line at the top of the view, as the sliding drawer scales about it.
+            let keptTop: CGFloat? = initiallyFitted && followFit && fitChanged && !currentSettings.horizontalPaging && scroll.zoomScale > 0
+                ? offsetBefore.y / scroll.zoomScale : nil
+            let contentHeight = currentSettings.horizontalPaging ? first.size.height : (pages.map { $0.size.height }.max() ?? first.size.height)
+            let minimum = DefaultZoom.minimumZoom(fitWidth: fit, fitHeight: DefaultZoom.fitHeight(boundsHeight: bounds.height, contentHeight: contentHeight))
+            // A size the user chose is never pushed back up by a layout change.
+            scroll.minimumZoomScale = followFit ? minimum : min(minimum, scroll.zoomScale)
             if followFit, !DefaultZoom.isAtFit(scroll.zoomScale, fit: fit, tolerance: 0.001) { scroll.zoomScale = fit }
             else if scroll.zoomScale < scroll.minimumZoomScale { scroll.zoomScale = scroll.minimumZoomScale }
             fitted = true; centerContent(); applyRenderZoom()
-            if !initiallyFitted || (followFit && fitChanged), let selectedID { scrollToPage(selectedID) }
+            if let keptTop {
+                let top: CGFloat = -scroll.contentInset.top
+                let bottom: CGFloat = max(top, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
+                let y: CGFloat = min(max(top, keptTop * scroll.zoomScale), bottom)
+                scroll.setContentOffset(CGPoint(x: -scroll.contentInset.left, y: y), animated: false)
+                refitted = true
+            } else if !initiallyFitted || (followFit && fitChanged), let selectedID {
+                scrollToPage(selectedID)
+            }
         }
         changingLayout = false
-        updateVisiblePage()
+        // A refit never turns the page by itself: the selection stays while its page is still in view.
+        if refitted, let selectedID, let index = pages.firstIndex(where: { $0.id == selectedID }),
+           pageFrames[selectedID]?.intersects(stack.convert(scroll.bounds, from: scroll)) == true {
+            changingLayout = true
+            ensureEntries(around: index, includeVisible: true)
+            changingLayout = false
+            applyRenderZoom()
+        } else {
+            updateVisiblePage()
+        }
         updateWhiteboardPill()
     }
     private func layoutPages() {
@@ -620,8 +646,10 @@ private final class InfiniteWhiteboardPatternView: UIView {
             inset = UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side)
         } else {
             let side = max(24, (bounds.width - scroll.contentSize.width) / 2)
-            let top = currentSettings.horizontalPaging ? max(60, (bounds.height - scroll.contentSize.height) / 2) : 64
-            let bottom = currentSettings.horizontalPaging ? max(24, (bounds.height - scroll.contentSize.height) / 2) : 44
+            // Content smaller than the view sits in the middle.
+            let free = (bounds.height - scroll.contentSize.height) / 2
+            let top = max(currentSettings.horizontalPaging ? 60 : 64, free)
+            let bottom = max(currentSettings.horizontalPaging ? 24 : 44, free)
             inset = UIEdgeInsets(top: top, left: side, bottom: bottom, right: side)
         }
         if scroll.contentInset != inset { scroll.contentInset = inset }
@@ -642,7 +670,9 @@ private final class InfiniteWhiteboardPatternView: UIView {
             let maxX = max(minX, scroll.contentSize.width + scroll.contentInset.right - bounds.width)
             scroll.setContentOffset(CGPoint(x: min(max(minX, targetX), maxX), y: -scroll.contentInset.top), animated: animated)
         } else {
-            scroll.setContentOffset(CGPoint(x: -scroll.contentInset.left, y: frame.minY * scroll.zoomScale - scroll.contentInset.top), animated: animated)
+            let allVisible = scroll.contentSize.height + scroll.contentInset.top + scroll.contentInset.bottom <= bounds.height + 0.5
+            let y = allVisible ? -scroll.contentInset.top : frame.minY * scroll.zoomScale - scroll.contentInset.top
+            scroll.setContentOffset(CGPoint(x: -scroll.contentInset.left, y: y), animated: animated)
         }
     }
     private func select(_ id: String, notify: Bool) {
@@ -706,7 +736,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
             scroll.zoom(to: zoomRect, animated: true)
             return
         }
-        if scroll.zoomScale > fittedZoomScale * 1.15 {
+        if scroll.zoomScale > fittedZoomScale * 1.15 || scroll.zoomScale < fittedZoomScale * 0.87 {
             scroll.setZoomScale(fittedZoomScale, animated: true)
         } else {
             let targetScale = min(scroll.maximumZoomScale, max(fittedZoomScale * 2.2, 2.0))
@@ -1015,8 +1045,11 @@ private final class InfiniteWhiteboardPatternView: UIView {
     var livePageCount: Int { entries.count }
     var visiblePageIndex: Int? { pages.firstIndex(where: { $0.id == selectedID }) }
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
-    func flush() { for entry in entries.values { entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
+    func flush() { for entry in entries.values { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        for entry in entries.values { entry.viewport.removeInkCover() }
+    }
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
         updateVisiblePage()

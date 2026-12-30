@@ -328,28 +328,23 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                             ),
                                             arrowEdge: .top
                                         ) {
-                                            VStack(spacing: 0) {
-                                                FolderOptionMenuRows(
-                                                    item: folderItem,
-                                                    onCustomizeColor: {
-                                                        folderContextID = nil
-                                                        folderCustomization = .color(folderItem)
-                                                    },
-                                                    onCustomizeSymbol: {
-                                                        folderContextID = nil
-                                                        folderCustomization = .symbol(folderItem)
-                                                    },
-                                                    onOpenInNewWindow: {
-                                                        folderContextID = nil
-                                                        FolderWindowLauncher.openInNewWindow(folderID: folderItem.id, title: folderItem.title)
-                                                    }
-                                                )
+                                            FolderMenuPopover(item: folderItem, store: store, appearanceStore: appearanceStore) { show in
+                                                VStack(spacing: 0) {
+                                                    FolderOptionMenuRows(
+                                                        item: folderItem,
+                                                        onCustomizeColor: { show(.color) },
+                                                        onCustomizeSymbol: { show(.symbol) },
+                                                        onOpenInNewWindow: {
+                                                            folderContextID = nil
+                                                            FolderWindowLauncher.openInNewWindow(folderID: folderItem.id, title: folderItem.title)
+                                                        }
+                                                    )
+                                                }
+                                                .padding(.vertical, 6)
+                                                .frame(width: 260)
+                                                .background(Theme.pill)
+                                                .paintsPopover(Theme.pill)
                                             }
-                                            .padding(.vertical, 6)
-                                            .frame(width: 260)
-                                            .background(Theme.pill)
-                                            .presentationBackground(Theme.pill)
-                                            .presentationCompactAdaptation(.popover)
                                         }
                                     }
                                 }

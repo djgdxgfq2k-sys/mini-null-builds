@@ -43,7 +43,7 @@ struct LassoFilter: Equatable {
         return handwriting
     }
 
-    private static func isArrowhead(_ pts: [CGPoint]) -> Bool {
+    static func isArrowhead(_ pts: [CGPoint]) -> Bool {
         guard pts.count == 3 else { return false }
         let a = hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
         let b = hypot(pts[2].x - pts[1].x, pts[2].y - pts[1].y)

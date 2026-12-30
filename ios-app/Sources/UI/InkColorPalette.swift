@@ -284,12 +284,12 @@ enum InkColorSlots {
                     ReferenceSlider(value: $settings.fillOpacity, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, ticks: 11).frame(height: 32)
                 }.font(.reference(14)).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 22)
             }
-        }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).presentationBackground(popoverSurface).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+        }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).paintsPopover(popoverSurface).buttonStyle(.solidPlain)
             .sheet(isPresented: $customSheet) {
                 NavigationStack {
                     Form { ColorPicker("Farbe", selection: $custom, supportsOpacity: false) }.goodnotesSheet().navigationTitle("Eigene Farbe")
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { customSheet = false } }; ToolbarItem(placement: .confirmationAction) { Button("Hinzufügen") { let color = UIColor(custom).displayP3Hex; palette.save(color); settings.color = color; customSheet = false } } }
-                }.presentationDetents([.medium])
+                }.presentationDetents([.medium]).environment(\.closePopover, nil)
             }
     }
 }

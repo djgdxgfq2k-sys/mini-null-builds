@@ -7,9 +7,12 @@ import SwiftUI
     var openMath: (() -> Void)? = nil
     /// Tape options only: removes every tape strip from the page.
     var removeAllTapes: (() -> Void)? = nil
-    @State private var writingAids = false
+    /// Test hook: the detail page to navigate to once the options are on screen.
+    var initialPage: DetailPage? = nil
     @StateObject private var quickStyles = PenQuickStyleStore()
-    @State private var penSettings = false
+    /// The detail page shown in place of the options; a new popover starts at the options.
+    @State private var page: DetailPage?
+    enum DetailPage: Hashable { case penSettings, writingAids }
     @State private var managingStyles = false
 
     static func panelSize(for tool: EditorTool) -> CGSize {
@@ -31,14 +34,21 @@ import SwiftUI
     var body: some View {
         options
             .foregroundStyle(.white).background(popoverSurface).tint(activeBlue).buttonStyle(.solidPlain)
-            .presentationBackground(popoverSurface).presentationCompactAdaptation(.popover)
-            .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings) }
+            .paintsPopover(popoverSurface)
+            .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings).environment(\.closePopover, nil) }
+            .onAppear { if let initialPage { page = initialPage } }
+            .onChange(of: tool) { _, _ in page = nil }
     }
     @ViewBuilder private var options: some View {
         if tool == .laser {
             LaserOptionsPanel(settings: $settings)
         } else {
-            scrollingOptions
+            PopoverPages(page: $page, root: scrollingOptions) { page in
+                switch page {
+                case .penSettings: penDetail
+                case .writingAids: WritingAidsView(settings: $settings, width: bodySize.width, titleHeight: 64, surface: popoverSurface)
+                }
+            }
         }
     }
     /// The tallest popovers in the reference photos.
@@ -86,14 +96,12 @@ import SwiftUI
             stabilization.padding(.horizontal, 16).padding(.top, 14)
             sectionTitle("Einstellungen").padding(.top, 18).padding(.bottom, 8)
             VStack(spacing: 0) {
-                Button { penSettings = true } label: { settingsRow("Stift-Einstellungen", chevron: true) }
-                    .goodnotesPopover(isPresented: $penSettings) { penDetail }
+                Button { page = .penSettings } label: { settingsRow("Stift-Einstellungen", chevron: true) }
                 rowDivider
-                Button { writingAids = true } label: { settingsRow("Schreibhilfen", chevron: true) }
-                    .goodnotesPopover(isPresented: $writingAids) { WritingAidsView(settings: $settings) }
+                Button { page = .writingAids } label: { settingsRow("Schreibhilfen", chevron: true) }
                 rowDivider
                 Button { openMath?() } label: { settingsRow("Mathe-Assistenz", chevron: true) }
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
             sectionTitle("Schnellzugriffsstile").padding(.top, 14).padding(.bottom, 10)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 18) {
@@ -107,7 +115,7 @@ import SwiftUI
             }.frame(height: 42)
             Button { managingStyles = true } label: {
                 HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52)
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
         }
     }
     private var eraserPanel: some View {
@@ -133,22 +141,22 @@ import SwiftUI
                 toggle("Gerade Linie zeichnen", value: $settings.straightHighlighter)
                 rowDivider
                 pencilConnection
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
         }
     }
     private var shapePanel: some View {
         VStack(spacing: 0) {
             sectionTitle("Einstellungen").padding(.top, 21).padding(.bottom, 10)
-            toggle("Halten und Ausrichten erfordern", value: $settings.holdForShapes).background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+            toggle("Halten und Ausrichten erfordern", value: $settings.holdForShapes).background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
             sectionTitle("Erweiterte Optionen").padding(.top, 22).padding(.bottom, 10)
-            VStack(spacing: 0) { toggle("An anderen Formen ausrichten", value: $settings.roundedShapes); rowDivider; toggle("Farbig ausfüllen", value: $settings.fillShapes) }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
-            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.top, 20)
+            VStack(spacing: 0) { toggle("An anderen Formen ausrichten", value: $settings.roundedShapes); rowDivider; toggle("Farbig ausfüllen", value: $settings.fillShapes) }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
+            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16).padding(.top, 20)
         }
     }
     private var pencilPanel: some View {
         VStack(spacing: 16) {
             penDetailContent.padding(.horizontal, 16)
-            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16)
+            pencilConnection.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
         }.padding(.top, 12).padding(.bottom, 18)
     }
     private var lassoPanel: some View {
@@ -168,7 +176,7 @@ import SwiftUI
                 toggle("Gleichungen", value: $settings.selectEquations); rowDivider
                 toggle(EditorChromeLabels.tape, value: $settings.selectTape); rowDivider
                 toggle("Notizzettel", value: $settings.selectNotes)
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.bottom, 11)
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16).padding(.bottom, 11)
         }
     }
     static func panelTitle(for tool: EditorTool, settings: ToolSettings) -> String {
@@ -198,7 +206,7 @@ import SwiftUI
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: 18))
+            .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var stabilization: some View {
@@ -206,7 +214,7 @@ import SwiftUI
         return VStack(spacing: 2) {
             HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11)).frame(height: 14)
             ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(Theme.divider)).frame(height: 30)
-        }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+        }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
     }
     private var pencilConnection: some View {
         Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { settingsRow(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden") }
@@ -231,7 +239,7 @@ import SwiftUI
                         rowDivider
                         sliderRow("Rundung der Spitze", value: $settings.tipRoundness)
                     }
-                }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+                }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             }
             VStack(spacing: 0) {
                 if tool != .pencil && settings.penStyle != .ballpoint {
@@ -255,7 +263,7 @@ import SwiftUI
                 }.padding(.horizontal, 16).frame(height: 52)
                 rowDivider
                 toggle("Einfache Apple-Stifte (Notfall)", value: $settings.appleInk)
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+            }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             Text("Nur einschalten, falls der Stift nicht schreibt. Dann fehlen Stiftarten, Druck und Glättung.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondary)
@@ -264,17 +272,16 @@ import SwiftUI
     }
     private var penDetail: some View {
         VStack(spacing: 0) {
-            Text("Stift-Einstellungen").font(.reference(17, .semibold)).frame(maxWidth: .infinity).frame(height: 56)
+            Text("Stift-Einstellungen").font(.reference(17, .semibold)).frame(maxWidth: .infinity).frame(height: 64)
             ScrollView {
                 penDetailContent.padding(.horizontal, 16).padding(.bottom, 18)
             }
         }
-        .frame(width: 340, height: 520)
+        .frame(width: bodySize.width)
+        .frame(maxHeight: 520)
         .foregroundStyle(.white)
         .background(popoverSurface)
         .tint(activeBlue)
-        .presentationBackground(popoverSurface)
-        .presentationCompactAdaptation(.popover)
     }
     private func sliderRow(_ title: String, value: Binding<Double>) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -320,7 +327,7 @@ struct LaserOptionsPanel: View {
                     .position(x: 70, y: 66.5)
             }
             .frame(width: 140, height: 89)
-            .background(selected ? EditorColors.capsule : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(selected ? EditorColors.capsule : Color.clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
         }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])

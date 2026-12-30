@@ -52,8 +52,7 @@ struct EditorMenuPopover: View {
         .frame(width: Self.width)
         .foregroundStyle(.white)
         .background(EditorColors.popover)
-        .presentationBackground(EditorColors.popover)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(EditorColors.popover)
         .buttonStyle(.solidPlain)
     }
 
@@ -63,7 +62,7 @@ struct EditorMenuPopover: View {
                 menuRow(entry, separated: entry.id != rows.last?.id)
             }
         }
-        .background(EditorColors.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(EditorColors.card, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
     }
 
     private func menuRow(_ entry: EditorMenuRow, separated: Bool) -> some View {
@@ -94,6 +93,6 @@ struct EditorMenuPopover: View {
                 .frame(height: 44)
                 .contentShape(Rectangle())
         }
-        .background(EditorColors.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(EditorColors.card, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
     }
 }

@@ -48,8 +48,7 @@ struct PageContextPopover: View {
             .padding(16)
             .frame(width: 280)
             .background(popoverSurface)
-            .presentationBackground(popoverSurface)
-            .presentationCompactAdaptation(.popover)
+            .paintsPopover(popoverSurface)
             .buttonStyle(.solidPlain)
     }
 

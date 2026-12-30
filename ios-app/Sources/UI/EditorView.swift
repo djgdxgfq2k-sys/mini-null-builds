@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import Combine
 
 @MainActor struct EditorView: View {
     @EnvironmentObject private var store: LibraryStore
@@ -8,6 +9,8 @@ import PDFKit
     /// Set when this editor lives in its own window (opened with "In neuem Fenster öffnen").
     var separateWindow = false
     var initialPageID: String? = nil
+    /// Test hook: opens and closes the page drawer as the toolbar buttons do.
+    var sidebarRequests: AnyPublisher<EditorPanel?, Never> = Empty<EditorPanel?, Never>().eraseToAnyPublisher()
     /// Held without observing: see `EditorModels`.
     @StateObject private var models = EditorModels()
     @State private var settings = ToolSettingsStore.load()
@@ -21,6 +24,9 @@ import PDFKit
     @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
     @State private var studying = false
     @State private var sidebar: EditorPanel?
+    /// What is on screen of `sidebar`, which may still be sliding.
+    @State private var sidebarSlide = SidebarSlide(nil)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var assistantDrawerOpen = false
     @State private var customizingToolbar = false
     @State private var moreTools = false
@@ -68,6 +74,7 @@ import PDFKit
         self.startOptionsOpen = startOptionsOpen
         // Capture hook: the sidebar is there from the first frame. It is view state only and never saved.
         _sidebar = State(initialValue: startSidebar)
+        _sidebarSlide = State(initialValue: SidebarSlide(startSidebar))
         // Only the reference captures seed a state; the store itself always loads writable.
         if startReadOnly || startTool != nil {
             var seeded: ToolSettings = ToolSettingsStore.load()
@@ -83,7 +90,7 @@ import PDFKit
     private var barColor: Color { settings.readOnly ? EditorColors.readOnlyRow : EditorColors.row2 }
     private var item: LibraryItem? { store.item(bookID) }
     private var isInfiniteWhiteboard: Bool { item?.isInfiniteWhiteboard == true }
-    private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); studying = true } : nil }
+    private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { studying = true } } : nil }
     private var page: NotebookPage? { guard let pages = item?.pages, pages.indices.contains(pageIndex) else { return nil }; return pages[pageIndex] }
     private var toolbarPosition: EditorToolbarPosition { EditorToolbarPosition(rawValue: toolbarPositionRaw) ?? .top }
     private var undoRedoPosition: EditorUndoRedoPosition { EditorUndoRedoPosition(rawValue: undoRedoPositionRaw) ?? .leading }
@@ -260,27 +267,9 @@ import PDFKit
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack(spacing: 0) {
-                if let sidebar, let item {
-                    DocumentSidebar(
-                        item: item,
-                        directory: store.directory(bookID),
-                        mode: sidebar,
-                        pageIndex: $pageIndex,
-                        close: { self.sidebar = nil },
-                        addPage: { addPage(page?.paper ?? "blank") },
-                        flush: { commands.flush() },
-                        pageAction: handlePageAction,
-                        onReorderPage: { sourceID, destIndex in reorderPage(sourceID, to: destIndex) },
-                        canPastePage: PageEditing.canPastePage(store: store),
-                        pastePage: { pasteCopiedPage() },
-                        restorePage: restorePage,
-                        purgeDeletedPages: {
-                            do { _ = try PageEditing.purgeDeletedPages(bookID: bookID, store: store) }
-                            catch { store.error = error.localizedDescription }
-                        },
-                        showRecordings: { panel = .audio }
-                    )
-                    .frame(width: ReferenceLayout.pageSidebar)
+                // The drawer itself lies on top; this keeps its place, so the canvas changes width only once.
+                if sidebarSlide.reserved {
+                    Color.clear.frame(width: ReferenceLayout.pageSidebar)
                 }
                 ZStack(alignment: .top) {
                     Theme.canvas
@@ -296,9 +285,13 @@ import PDFKit
                             addPage: { addPage(page.paper, position: 2) }
                         )
                         .equatable()
-                        if !settings.readOnly { floatingControls.transition(.opacity) }
+                        // While the drawer slides, the laid-out canvas is shown as it was and moves into place.
+                        .scaleEffect(sidebarSlide.scale, anchor: sidebarSlide.anchor)
+                        .offset(x: sidebarSlide.shift)
+                        if !settings.readOnly { floatingControls.padding(.leading, sidebarSlide.lead).transition(.opacity) }
                         if !isInfiniteWhiteboard && showPageNumber {
                             PageIndicatorFade(state: models.pageIndicator, content: pageCounter)
+                                .padding(.leading, sidebarSlide.lead)
                                 .transition(.opacity)
                         }
                     }
@@ -325,6 +318,10 @@ import PDFKit
                 }
             }
             .animation(EditorMotion.subbar, value: assistantDrawerOpen)
+            .background(Theme.canvas)
+            .overlay(alignment: .leading) { sidebarDrawer }
+            .onChange(of: sidebar) { _, next in moveSidebar(to: next) }
+            .onReceive(sidebarRequests) { next in sidebar = next }
             if toolbarAtBottom {
                 toolbar
                     .background(barColor.ignoresSafeArea(edges: .bottom))
@@ -379,6 +376,83 @@ import PDFKit
         .onChange(of: settings) { _, value in if !isCapture { ToolSettingsStore.save(value) } }
         .task { await openStartOptions() }
     }
+    @ViewBuilder private var sidebarDrawer: some View {
+        if let mode = sidebarSlide.panel, let item {
+            DocumentSidebar(
+                item: item,
+                directory: store.directory(bookID),
+                mode: mode,
+                pageIndex: $pageIndex,
+                close: { sidebar = nil },
+                addPage: { addPage(page?.paper ?? "blank") },
+                flush: { commands.flush() },
+                pageAction: handlePageAction,
+                onReorderPage: { sourceID, destIndex in reorderPage(sourceID, to: destIndex) },
+                canPastePage: PageEditing.canPastePage(store: store),
+                pastePage: { pasteCopiedPage() },
+                restorePage: restorePage,
+                purgeDeletedPages: {
+                    do { _ = try PageEditing.purgeDeletedPages(bookID: bookID, store: store) }
+                    catch { store.error = error.localizedDescription }
+                },
+                showRecordings: { panel = .audio }
+            )
+            .frame(width: ReferenceLayout.pageSidebar)
+            .offset(x: -ReferenceLayout.pageSidebar * (1 - sidebarSlide.reveal))
+        }
+    }
+    private func moveSidebar(to next: EditorPanel?) {
+        // Pages and search share the drawer: only its content cross-fades.
+        if next != nil && sidebarSlide.reserved {
+            withAnimation(reduceMotion ? nil : EditorMotion.subbar) { sidebarSlide.panel = next }
+            return
+        }
+        if next == nil && !sidebarSlide.reserved { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        let viewport: NotebookViewport? = canvasViewport
+        if reduceMotion {
+            viewport?.scroll.clipsToBounds = true
+            withTransaction(still) { sidebarSlide = SidebarSlide(next, generation: sidebarSlide.generation + 1) }
+            return
+        }
+        let motion: CanvasMotion = canvasMotion(opening: next != nil, viewport: viewport)
+        // A canvas shown smaller than it is laid out would lose its lower edge to the scroll view's clipping.
+        viewport?.scroll.clipsToBounds = motion.scale >= 1
+        // The layout takes its final form at once, transformed so that nothing on screen moves yet.
+        withTransaction(still) { sidebarSlide.prepare(next, drawer: ReferenceLayout.pageSidebar, motion: motion) }
+        let generation: Int = sidebarSlide.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+            // A later tap has taken over.
+            guard sidebarSlide.generation == generation else { return }
+            withAnimation(EditorMotion.sidebar) {
+                sidebarSlide.slide()
+            } completion: {
+                guard sidebarSlide.generation == generation else { return }
+                viewport?.scroll.clipsToBounds = true
+                if !sidebarSlide.reserved { sidebarSlide.panel = nil }
+            }
+        }
+    }
+    private var canvasViewport: NotebookViewport? {
+        var view: UIView? = commands.target?.viewport
+        while let current = view, !(current is NotebookViewport) { view = current.superview }
+        return view as? NotebookViewport
+    }
+    private func canvasMotion(opening: Bool, viewport: NotebookViewport?) -> CanvasMotion {
+        let drawer: CGFloat = ReferenceLayout.pageSidebar
+        let pages: [NotebookPage] = item?.pages ?? []
+        guard let viewport, viewport.bounds.width > 0, !pages.isEmpty else {
+            return CanvasMotion(travel: drawer / 2, scale: 1, anchor: .top)
+        }
+        let horizontal: Bool = settings.horizontalPaging
+        let pageWidth: CGFloat = horizontal ? pages[0].size.width : (pages.map { $0.size.width }.max() ?? pages[0].size.width)
+        // Pages that are all visible sit in the middle of the view and have to scale about it.
+        let centred: Bool = horizontal || viewport.scroll.contentSize.height + 128 < viewport.bounds.height
+        return CanvasMotion.resolve(width: viewport.bounds.width, drawer: drawer, opening: opening, pageWidth: pageWidth,
+                                    zoom: viewport.scroll.zoomScale, contentWidth: viewport.scroll.contentSize.width,
+                                    whiteboard: isInfiniteWhiteboard, centred: centred)
+    }
     /// Capture hook: opens the current tool's options once the editor is on screen.
     private func openStartOptions() async {
         guard startOptionsOpen, !startOptionsHandled else { return }
@@ -411,13 +485,24 @@ import PDFKit
     private var pencilGestures: some View {
         GeometryReader { geometry in
             PencilGestureView(enabled: !settings.readOnly && settings.pencilConnected, perform: handlePencilAction)
-                .popover(item: $pencilPalette, attachmentAnchor: .point(PencilPalette.anchor(pencilAnchor, in: geometry.size))) { palette in
-                    switch palette {
-                    case .tools: PencilToolPalette(settings: $settings, commands: commands, showColors: { pencilPalette = .colors }, showAttributes: { pencilPalette = .attributes })
-                    case .colors: InkColorPalette(settings: $settings)
-                    case .attributes: ToolOptionsView(tool: settings.tool, settings: $settings, openMath: { commands.flush(); panel = .math })
+                .goodnotesPopover(isPresented: pencilPaletteShown, anchorPoint: PencilPalette.anchor(pencilAnchor, in: geometry.size)) {
+                    if let palette = pencilPalette {
+                        PencilPalettePages(initial: palette, tools: { show in
+                            PencilToolPalette(settings: $settings, commands: commands, showColors: { show(.colors) }, showAttributes: { show(.attributes) })
+                        }, detail: { pencilPage($0) })
+                        .id(palette)
                     }
                 }
+        }
+    }
+    private var pencilPaletteShown: Binding<Bool> {
+        Binding(get: { pencilPalette != nil }, set: { if !$0 { pencilPalette = nil } })
+    }
+    @ViewBuilder private func pencilPage(_ palette: PencilPalette) -> some View {
+        switch palette {
+        case .colors: InkColorPalette(settings: $settings)
+        case .attributes: ToolOptionsView(tool: settings.tool, settings: $settings, openMath: openMath)
+        case .tools: EmptyView()
         }
     }
     private var pageCounter: some View {
@@ -561,16 +646,16 @@ import PDFKit
     }
     private var addPageButton: some View {
         Button { togglePopover(addingPage) { addingPage = true } } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.addPage)
-            .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
+            .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { PopoverSwitch.afterDismissal { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
     }
     private var shareButton: some View {
         Button { togglePopover(sharing) { sharing = true } } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.share)
-            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
+            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; PopoverSwitch.afterDismissal { openExport(.currentPage) } }, exportAll: { sharing = false; PopoverSwitch.afterDismissal { openExport(.all) } },exportNative: { sharing = false; PopoverSwitch.afterDismissal { export(.native) } }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; PopoverSwitch.afterDismissal { export(.original) } }, printDocument: { sharing = false; PopoverSwitch.afterDismissal { printDocument() } }, exportRange: { sharing = false; PopoverSwitch.afterDismissal { openExport(.selection) } }, printPage: { sharing = false; PopoverSwitch.afterDismissal { printDocument(currentPage: true) } }) }
     }
     private var moreButton: some View {
         Button { togglePopover(moreDocument) { moreDocument = true } } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
             .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
-                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging, tools: documentTools(for: item))
+                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; PopoverSwitch.afterDismissal { renaming = true } }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; PopoverSwitch.afterDismissal { panel = .report } }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; PopoverSwitch.afterDismissal { handlePageAction(action, index: pageIndex) } }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; PopoverSwitch.afterDismissal { customizingToolbar = true } }, study: studyAction, present: { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { presenting = true } }, openTemplatePicker: { moreDocument = false; PopoverSwitch.afterDismissal { changingTemplate = true } }, horizontalPaging: $settings.horizontalPaging, tools: documentTools(for: item))
             }
     }
 
@@ -598,10 +683,10 @@ import PDFKit
         Rectangle().fill(EditorColors.barDivider).frame(width: 0.5, height: 24).allowsHitTesting(false)
     }
     private func openMath() {
-        toolPopover = nil
-        inkOptions = false
+        // Also closes the sub bar's own popover, which only the epoch reaches.
+        dismissAllPopovers()
         commands.flush()
-        panel = .math
+        PopoverSwitch.afterDismissal { panel = .math }
     }
     private func removeAllTapes() {
         toolPopover = nil
@@ -625,7 +710,7 @@ import PDFKit
             Button("Mathe-Assistenz", systemImage: "function") { openPopover { openMath() } }
         }
         .goodnotesPopover(isPresented: $moreTools, arrowEdge: toolbarPopoverEdge) {
-            EditorMenuPopover(title: "Werkzeuge", rows: toolRows, customize: { moreTools = false; customizingToolbar = true })
+            EditorMenuPopover(title: "Werkzeuge", rows: toolRows, customize: { moreTools = false; PopoverSwitch.afterDismissal { customizingToolbar = true } })
         }
     }
     private var toolRows: [EditorMenuRow] {
@@ -640,7 +725,7 @@ import PDFKit
     }
     private func addImage() {
         moreTools = false
-        if let page { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) }
+        if let page { PopoverSwitch.afterDismissal { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) } }
     }
     private func addStickyNote() {
         moreTools = false
@@ -665,7 +750,7 @@ import PDFKit
         .buttonStyle(ToolbarPressStyle())
         .accessibilityLabel("Zubehör")
         .goodnotesPopover(isPresented: $accessories, arrowEdge: toolbarPopoverEdge) {
-            EditorMenuPopover(title: "Zubehör", rows: accessoryRows, customize: { accessories = false; customizingToolbar = true })
+            EditorMenuPopover(title: "Zubehör", rows: accessoryRows, customize: { accessories = false; PopoverSwitch.afterDismissal { customizingToolbar = true } })
         }
     }
     private var accessoryRows: [EditorMenuRow] {
@@ -687,7 +772,7 @@ import PDFKit
     }
     /// Rows of the "Mehr" popover that open something of the editor.
     private func documentTools(for item: LibraryItem?) -> DocumentMoreTools {
-        func closing(_ action: @escaping () -> Void) -> () -> Void { { moreDocument = false; action() } }
+        func closing(_ action: @escaping @MainActor () -> Void) -> () -> Void { { moreDocument = false; PopoverSwitch.afterDismissal(action) } }
         return DocumentMoreTools(
             training: closing { commands.flush(); training = true },
             assistant: closing { commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } },
@@ -973,6 +1058,69 @@ import PDFKit
             let found = await NotebookTextSearch.search(pages: pages, directory: directory, query: query)
             if !Task.isCancelled { searchResults = found }
         }
+    }
+}
+/// How the canvas has to be transformed, right after its width changed, to look as it did before.
+struct CanvasMotion: Equatable {
+    /// Horizontal distance its centre moves.
+    var travel: CGFloat
+    /// Old zoom over new zoom; 1 when the zoom stays.
+    var scale: CGFloat
+    var anchor: UnitPoint
+
+    static func resolve(width: CGFloat, drawer: CGFloat, opening: Bool, pageWidth: CGFloat, zoom: CGFloat,
+                        contentWidth: CGFloat, whiteboard: Bool, centred: Bool) -> CanvasMotion {
+        let next: CGFloat = opening ? width - drawer : width + drawer
+        let fit: CGFloat = DefaultZoom.fitWidth(boundsWidth: width, contentWidth: pageWidth)
+        if !whiteboard && DefaultZoom.isAtFit(zoom, fit: fit) {
+            // The canvas refits and keeps the document point at its top centre.
+            let scale: CGFloat = fit / DefaultZoom.fitWidth(boundsWidth: next, contentWidth: pageWidth)
+            return CanvasMotion(travel: drawer / 2, scale: scale, anchor: centred ? .center : .top)
+        }
+        // A zoom the user chose stays. Content wider than the view keeps its left edge, narrower content its centre.
+        let wide: Bool = contentWidth + 2 * DefaultZoom.sideMargin >= min(width, next)
+        return CanvasMotion(travel: wide ? drawer : drawer / 2, scale: 1, anchor: .top)
+    }
+}
+
+/// Geometry of the sliding page drawer. The canvas is laid out once per change and then only transformed.
+struct SidebarSlide: Equatable {
+    /// The drawer's content, kept until it has left the screen.
+    var panel: EditorPanel?
+    /// Whether the layout leaves room for the drawer.
+    var reserved: Bool
+    /// 0 is off screen, 1 fully shown.
+    var reveal: CGFloat
+    /// Offset and scale of the canvas from its laid-out place.
+    var shift: CGFloat = 0
+    var scale: CGFloat = 1
+    var anchor: UnitPoint = .top
+    /// Extra leading room of the floating controls, from the laid-out edge to the visible one.
+    var lead: CGFloat = 0
+    /// Counts the changes, so a delayed step of an earlier one does nothing.
+    var generation: Int
+
+    init(_ panel: EditorPanel?, generation: Int = 0) {
+        self.panel = panel
+        self.generation = generation
+        reserved = panel != nil
+        reveal = panel == nil ? 0 : 1
+    }
+    mutating func prepare(_ next: EditorPanel?, drawer: CGFloat, motion: CanvasMotion) {
+        generation += 1
+        let opening: Bool = next != nil
+        if let next { panel = next }
+        reserved = opening
+        shift = opening ? -motion.travel : motion.travel
+        lead = opening ? -drawer : drawer
+        scale = motion.scale
+        anchor = motion.anchor
+    }
+    mutating func slide() {
+        reveal = reserved ? 1 : 0
+        shift = 0
+        lead = 0
+        scale = 1
     }
 }
 enum ExportKind { case pdf, native, original }

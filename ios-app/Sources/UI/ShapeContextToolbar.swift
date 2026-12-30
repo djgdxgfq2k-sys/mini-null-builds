@@ -188,8 +188,7 @@ struct StrokeOptionsPopover: View {
         .frame(width: 320)
         .foregroundStyle(.white)
         .background(popoverSurface)
-        .presentationBackground(popoverSurface)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(popoverSurface)
         .buttonStyle(.solidPlain)
     }
 
@@ -246,7 +245,7 @@ struct StrokeOptionsPopover: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 92.5)
-            .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
         }
         .accessibilityLabel(pattern.rawValue)
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -120,12 +120,34 @@ enum PencilPalette: String, Identifiable {
                 Button(action: showColors) { Image(systemName: "plus").frame(width: 40, height: 40) }.accessibilityLabel("Weitere Farben")
             }
         }.padding(10).foregroundStyle(.white).background(Theme.popover).buttonStyle(.solidPlain)
-            .presentationBackground(Theme.popover).presentationCompactAdaptation(.popover)
+            .paintsPopover(Theme.popover)
     }
     private func tool(_ tool: EditorTool, asset: String, catalog: Bundle? = OriginalAssets.icons) -> some View {
         Button { settings.tool = tool } label: {
             OriginalIcon(name: asset, catalog: catalog, size: catalog == OriginalAssets.icons ? 36 : 24)
                 .frame(width: 40, height: 40).background(settings.tool == tool ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 11))
         }.accessibilityLabel(tool.label).accessibilityAddTraits(settings.tool == tool ? .isSelected : [])
+    }
+}
+
+/// The Pencil palette's popover: "Farben" and "Werkzeug-Optionen" replace the tool palette in place.
+@MainActor struct PencilPalettePages<Tools: View, Detail: View>: View {
+    let initial: PencilPalette
+    let tools: (_ show: @escaping (PencilPalette) -> Void) -> Tools
+    let detail: (PencilPalette) -> Detail
+    @State private var page: PencilPalette?
+
+    var body: some View {
+        if initial == .tools {
+            PopoverPages(page: $page, root: tools({ page = $0 })) { next in
+                // Room for the back button above the page's own header.
+                VStack(spacing: 0) {
+                    Color.clear.frame(width: 56, height: 56)
+                    detail(next)
+                }
+            }
+        } else {
+            detail(initial)
+        }
     }
 }

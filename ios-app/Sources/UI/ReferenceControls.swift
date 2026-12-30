@@ -103,6 +103,22 @@ struct ReferenceButtonRing: View {
 /// UIKit drops a popover presented while another one is still on screen. A row that switches from one
 /// of its popovers to another waits here until the first is gone.
 @MainActor enum PopoverSwitch {
+    /// For a popover row that closes its popover and then presents a sheet, alert or cover:
+    /// UIKit refuses those while the popover is still leaving.
+    static func afterDismissal(_ action: @escaping @MainActor () -> Void) {
+        guard GoodnotesPopoverHost.isAnyOnScreen else {
+            action()
+            return
+        }
+        Task { @MainActor in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(25))
+                if !GoodnotesPopoverHost.isAnyOnScreen { break }
+            }
+            action()
+        }
+    }
+
     /// Call before closing the old popover. Returns the waiting task, so a later close can cancel it.
     static func open(_ show: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
         guard PopoverPassthrough.isPresenting else {

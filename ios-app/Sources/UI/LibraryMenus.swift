@@ -143,14 +143,14 @@ private extension View {
             .frame(width: 232)
             .background {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
                         .fill(.ultraThinMaterial)
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
                         .fill(Theme.surface.opacity(0.76))
                 }
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous)
                     .stroke(.white.opacity(0.12), lineWidth: 0.75)
             }
             .shadow(color: .black.opacity(0.32), radius: 20, y: 10)
@@ -231,8 +231,8 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
         .frame(width: 360)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
-        .background(surfaceColor, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .presentationBackground(surfaceColor)
+        .background(surfaceColor, in: RoundedRectangle(cornerRadius: PopoverMetrics.radius, style: .continuous))
+        .paintsPopover(surfaceColor)
     }
 
     private var cardDivider: some View {
@@ -304,7 +304,7 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
                 },
                 onSelectSheet: { sheet in
                     menuPresented = false
-                    activeSheet = sheet
+                    PopoverSwitch.afterDismissal { activeSheet = sheet }
                 }
             )
         }

@@ -27,11 +27,19 @@ enum InkBuilder {
     static func strokes(_ input: [InkSample], settings: ToolSettings, creationDate: Date, seed: UInt32, recognizedShape: RecognizedShape? = nil) -> [PKStroke] {
         if settings.tool == .marker && settings.tape { return TapeInk.strokes(input, settings: settings, creationDate: creationDate) }
         if let shape = recognizedShape {
-            if settings.tool == .shapes { return GeometricInk.strokes(points: shape.points, settings: settings, closed: shape.closed) }
+            let arrows: [[CGPoint]] = GeometricInk.arrowheads(shape.points, tips: shape.arrowTips, width: settings.width)
+            if settings.tool == .shapes {
+                return GeometricInk.strokes(points: shape.points, settings: settings, closed: shape.closed)
+                    + arrows.map { StrokeFactory.stroke(points: GeometricInk.densified($0), color: UIColor(hex: settings.color), width: max(0.1, settings.width)) }
+            }
             let force = input.reduce(CGFloat(0)) { $0 + $1.force } / CGFloat(max(1, input.count))
-            let points = shape.points.enumerated().map { i, point in InkSample(point: point, time: (input.first?.time ?? 0) + Double(i) / 120, force: force, altitude: input.first?.altitude ?? .pi / 2, azimuth: input.first?.azimuth ?? 0, roll: input.first?.roll ?? 0) }
             var clean = settings; clean.stabilization = 0; clean.highlighterStabilization = 0; clean.straightHighlighter = false
-            return strokes(points, settings: clean, creationDate: creationDate, seed: seed)
+            func inked(_ outline: [CGPoint], _ style: ToolSettings) -> [PKStroke] {
+                let samples = GeometricInk.densified(outline).enumerated().map { i, point in InkSample(point: point, time: (input.first?.time ?? 0) + Double(i) / 120, force: force, altitude: input.first?.altitude ?? .pi / 2, azimuth: input.first?.azimuth ?? 0, roll: input.first?.roll ?? 0) }
+                return strokes(samples, settings: style, creationDate: creationDate, seed: seed)
+            }
+            var head = clean; head.strokePattern = .solid
+            return inked(shape.points, clean) + arrows.flatMap { inked($0, head) }
         }
         guard [.pen, .pencil, .marker, .shapes].contains(settings.tool) else { return [] }
         var samples = input.filter { $0.point.x.isFinite && $0.point.y.isFinite && $0.time.isFinite && $0.force.isFinite && $0.altitude.isFinite && $0.azimuth.isFinite && $0.roll.isFinite }

@@ -59,6 +59,23 @@ enum GeometricInk {
         let path = UIBezierPath(); guard let first = points.first else { return path }
         path.move(to: first); for point in points.dropFirst() { path.addLine(to: point) }; return path
     }
+    /// One arrowhead for each tip index, pointing away from its neighbour.
+    static func arrowheads(_ points: [CGPoint], tips: [Int], width: CGFloat) -> [[CGPoint]] {
+        tips.compactMap { tip -> [CGPoint]? in
+            guard points.indices.contains(tip), points.count > 1 else { return nil }
+            let before = tip > 0 ? points[tip - 1] : points[1]
+            return arrowhead([before, points[tip]], width: width)
+        }
+    }
+    /// Points every two points along the outline, so PencilKit's spline keeps the corners sharp.
+    static func densified(_ points: [CGPoint]) -> [CGPoint] {
+        points.enumerated().flatMap { index, point -> [CGPoint] in
+            guard index > 0 else { return [point] }
+            let before = points[index - 1], length = hypot(point.x - before.x, point.y - before.y)
+            let count = max(1, min(512, Int(ceil(length / 2))))
+            return (1...count).map { i in let t = CGFloat(i) / CGFloat(count); return CGPoint(x: before.x + (point.x - before.x)*t, y: before.y + (point.y - before.y)*t) }
+        }
+    }
     static func strokes(points: [CGPoint], settings: ToolSettings, closed: Bool) -> [PKStroke] {
         guard points.count > 1 else { return [] }
         let color = UIColor(hex: settings.color), width = max(0.1, settings.width)
@@ -72,12 +89,7 @@ enum GeometricInk {
             }
         }
         // Dense polyline controls retain corners in PencilKit's spline representation.
-        let dense = points.enumerated().flatMap { index, point -> [CGPoint] in
-            guard index > 0 else { return [point] }
-            let before = points[index - 1], length = hypot(point.x - before.x, point.y - before.y)
-            let count = max(1, min(512, Int(ceil(length / 2))))
-            return (1...count).map { i in let t = CGFloat(i) / CGFloat(count); return CGPoint(x: before.x + (point.x - before.x)*t, y: before.y + (point.y - before.y)*t) }
-        }
+        let dense = densified(points)
         if settings.strokePattern == .solid {
             strokes.append(StrokeFactory.stroke(points: dense, color: color, width: width))
             appendArrow(points, settings: settings, to: &strokes)

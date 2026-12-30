@@ -216,6 +216,24 @@ private enum FolderRecentColorStorage {
 }
 
 /// Fits compact Goodnotes popovers/sheets cleanly on iOS 18+ and iOS 17.
+private struct FolderSheetChrome: ViewModifier {
+    /// Inside a popover the page only brings its colour; as a sheet it styles the sheet.
+    let embedded: Bool
+    let fallbackHeight: CGFloat
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if embedded {
+            content.paintsPopover(Theme.surface)
+        } else {
+            content
+                .presentationBackground(Theme.surface)
+                .presentationCornerRadius(PopoverMetrics.radius)
+                .modifier(FolderPopoverPresentationSizing(fallbackHeight: fallbackHeight))
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
 private struct FolderPopoverPresentationSizing: ViewModifier {
     let fallbackHeight: CGFloat
 
@@ -253,6 +271,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
     let fallbackSymbol: String?
     @ObservedObject var appearanceStore: FolderAppearanceStore
     var onSave: ((String) -> Void)?
+    var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @Namespace private var segmentNamespace
@@ -268,8 +287,10 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
         fallbackColor: String,
         fallbackSymbol: String? = nil,
         appearanceStore: FolderAppearanceStore = .shared,
-        onSave: ((String) -> Void)? = nil
+        onSave: ((String) -> Void)? = nil,
+        embedded: Bool = false
     ) {
+        self.embedded = embedded
         self.folderID = folderID
         self.folderTitle = folderTitle
         self.fallbackColor = fallbackColor
@@ -370,10 +391,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
         }
         .frame(width: 396)
         .background(Theme.surface)
-        .presentationBackground(Theme.surface)
-        .presentationCornerRadius(28)
-        .modifier(FolderPopoverPresentationSizing(fallbackHeight: 266))
-        .preferredColorScheme(.dark)
+        .modifier(FolderSheetChrome(embedded: embedded, fallbackHeight: 266))
     }
 
     private var customColorTab: some View {
@@ -466,6 +484,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
     let fallbackSymbol: String?
     @ObservedObject var appearanceStore: FolderAppearanceStore
     var onSave: ((String?) -> Void)?
+    var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var selectedSymbol: String?
@@ -476,8 +495,10 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
         fallbackColor: String,
         fallbackSymbol: String? = nil,
         appearanceStore: FolderAppearanceStore = .shared,
-        onSave: ((String?) -> Void)? = nil
+        onSave: ((String?) -> Void)? = nil,
+        embedded: Bool = false
     ) {
+        self.embedded = embedded
         self.folderID = folderID
         self.folderTitle = folderTitle
         self.fallbackColor = fallbackColor
@@ -512,9 +533,38 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
         }
         .frame(width: 340)
         .background(Theme.surface)
-        .presentationBackground(Theme.surface)
-        .presentationCornerRadius(28)
-        .modifier(FolderPopoverPresentationSizing(fallbackHeight: 232))
-        .preferredColorScheme(.dark)
+        .modifier(FolderSheetChrome(embedded: embedded, fallbackHeight: 232))
+    }
+}
+
+enum FolderMenuPage: Hashable { case color, symbol }
+
+/// A folder's option menu; "Farbe anpassen" and "Symbol festlegen" change the content of the same popover.
+@MainActor struct FolderMenuPopover<Root: View>: View {
+    let item: LibraryItem
+    let store: LibraryStore
+    var appearanceStore: FolderAppearanceStore = .shared
+    @ViewBuilder let root: (_ show: @escaping (FolderMenuPage) -> Void) -> Root
+    @State private var page: FolderMenuPage?
+
+    var body: some View {
+        PopoverPages(page: $page, root: root({ page = $0 })) { page in
+            switch page {
+            case .color:
+                FolderColorCustomizationSheet(folderID: item.id, folderTitle: item.title, fallbackColor: item.color, fallbackSymbol: item.symbol, appearanceStore: appearanceStore, onSave: { color in
+                    if var updated = store.item(item.id) {
+                        updated.color = color
+                        store.update(updated, deferred: true)
+                    }
+                }, embedded: true)
+            case .symbol:
+                FolderSymbolCustomizationSheet(folderID: item.id, folderTitle: item.title, fallbackColor: item.color, fallbackSymbol: item.symbol, appearanceStore: appearanceStore, onSave: { symbol in
+                    if var updated = store.item(item.id) {
+                        updated.symbol = symbol
+                        store.update(updated, deferred: true)
+                    }
+                }, embedded: true)
+            }
+        }
     }
 }

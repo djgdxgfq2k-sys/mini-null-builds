@@ -1,7 +1,7 @@
 import CoreGraphics
 
-/// Pure zoom rules for the notebook view: pages open fitted to the width (like Goodnotes) and zooming out
-/// stops at that fit instead of letting the page shrink to a speck.
+/// Pure zoom rules for the notebook view: pages open fitted to the width (like Goodnotes) and can be zoomed
+/// out until they are clearly smaller than the screen, but not down to a speck.
 enum DefaultZoom {
     static let sideMargin: CGFloat = 24
     static let absoluteMinimum: CGFloat = 0.1
@@ -17,9 +17,15 @@ enum DefaultZoom {
         return min(openingMaximum, max(absoluteMinimum, raw))
     }
 
-    /// Smallest zoom the user may reach: the fitted zoom, as in Goodnotes.
-    static func minimumZoom(fit: CGFloat) -> CGFloat {
-        min(absoluteMaximum, max(absoluteMinimum, fit))
+    /// Zoom at which a whole page of `contentHeight` fills the height of the view.
+    static func fitHeight(boundsHeight: CGFloat, contentHeight: CGFloat) -> CGFloat {
+        guard boundsHeight.isFinite, contentHeight.isFinite, boundsHeight > 0, contentHeight > 0 else { return 1 }
+        return boundsHeight / contentHeight
+    }
+
+    /// Smallest zoom the user may reach: half of what shows a whole page, so it can get smaller than the screen.
+    static func minimumZoom(fitWidth: CGFloat, fitHeight: CGFloat) -> CGFloat {
+        min(absoluteMaximum, max(absoluteMinimum, min(fitWidth, fitHeight) * 0.5))
     }
 
     /// Whether a zoom value counts as "still at the default fit" (no user zoom to preserve).

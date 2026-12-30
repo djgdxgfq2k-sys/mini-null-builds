@@ -30,7 +30,7 @@ import SwiftUI
                 if advanced { closeAll() } else { present { advanced = true } }
             } label: { OriginalIcon(name: "newToolbar/toggles-some", size: 24).foregroundStyle(.white).frame(width: 44, height: 45) }
                 .accessibilityLabel("Erweiterte Einstellungen")
-                .goodnotesPopover(isPresented: $advanced, arrowEdge: .top) { EraserAdvancedOptions(settings: $settings) { advanced = false; clearPage() } }
+                .goodnotesPopover(isPresented: $advanced, arrowEdge: .top) { EraserAdvancedOptions(settings: $settings) { advanced = false; PopoverSwitch.afterDismissal { clearPage() } } }
                 .padding(.leading, 3.5)
             sizeButton(0, label: "Kleiner Radierer", art: 24, slot: 44)
             sizeButton(1, label: "Mittlerer Radierer", art: 36, slot: 56).padding(.leading, 2)
@@ -114,8 +114,7 @@ struct EraserAdvancedOptions: View {
         .frame(width: Self.size.width)
         .frame(idealHeight: Self.size.height, maxHeight: Self.size.height)
         .background(Color.black)
-        .presentationBackground(Color.black)
-        .presentationCompactAdaptation(.popover)
+        .paintsPopover(Color.black)
     }
 
     private func sectionHeader(_ title: String) -> some View {
