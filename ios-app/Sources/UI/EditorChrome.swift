@@ -70,18 +70,35 @@ struct ActiveTabShape: Shape {
     }
 }
 
-/// What the tab bar showed last. The editor is rebuilt for every notebook, so the new tab bar starts from
-/// this and glides to the present state.
-struct EditorTabSnapshot: Equatable {
-    let active: String
-    let open: [String]
-    @MainActor static var shown: EditorTabSnapshot?
+/// A tab switch asks for one short fade of the next canvas. It is only an added animation: the layer's
+/// opacity stays 1, so the page is there even if the animation never runs.
+@MainActor enum TabCrossFade {
+    static let duration: CFTimeInterval = 0.15
+    private static var requested: CFTimeInterval?
 
-    /// Where the tab bar of a new editor starts; nil shows the present state at once.
-    static func start(_ shown: EditorTabSnapshot?, for bookID: String) -> EditorTabSnapshot? {
-        guard let shown, shown.active != bookID else { return nil }
-        return shown
+    static func request() { requested = CACurrentMediaTime() }
+
+    /// True once, and only for the canvas that appears right after the request.
+    static func consume() -> Bool {
+        defer { requested = nil }
+        guard let requested else { return false }
+        return CACurrentMediaTime() - requested < 1
     }
+}
+
+/// Carries the active tab's title into the view hierarchy, where tests can read it back; SwiftUI text cannot be.
+struct ActiveTabMarker: UIViewRepresentable {
+    let title: String
+
+    final class Marker: UIView { var title = "" }
+
+    func makeUIView(context: Context) -> Marker {
+        let view = Marker()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        return view
+    }
+    func updateUIView(_ view: Marker, context: Context) { view.title = title }
 }
 
 /// Visibility of the page counter: shown on `poke()`, hidden again after `linger` without one.

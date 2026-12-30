@@ -27,6 +27,12 @@ final class FadeSheetHost: UIHostingController<AnyView> {
         if animated && isBeingPresented { scale(from: Self.startScale, to: 1) }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Full size once it is there, whatever became of the animation.
+        presentationController?.presentedView?.transform = .identity
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         if animated && isBeingDismissed { scale(from: 1, to: Self.startScale) }

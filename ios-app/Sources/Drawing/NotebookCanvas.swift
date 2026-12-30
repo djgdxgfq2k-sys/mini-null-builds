@@ -140,6 +140,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
         let coordinator: CanvasSurface.Coordinator
     }
     let scroll = UIScrollView()
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, TabCrossFade.consume() else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        fade.duration = TabCrossFade.duration
+        layer.add(fade, forKey: "tabSwitch")
+    }
     private let stack = UIView()
     private var entries: [String: Entry] = [:]
     private var placeholders: [String: UIView] = [:]

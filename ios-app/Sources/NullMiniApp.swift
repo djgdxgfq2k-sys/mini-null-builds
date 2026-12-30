@@ -77,7 +77,7 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
         }
         // Only opening and closing animate; switching tabs inside the editor is instant.
         .animation(LibraryMotion.animation(closed ? LibraryMotion.close : LibraryMotion.open), value: closed)
-        .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages"; if id == nil { LibraryOpening.shared.end(); EditorTabSnapshot.shown = nil } }
+        .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages"; if id == nil { LibraryOpening.shared.end() } }
         .alert("Hinweis",isPresented:Binding(get:{ store.error != nil },set:{ if !$0 {store.error = nil} })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }
 }

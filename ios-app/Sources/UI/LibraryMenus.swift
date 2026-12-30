@@ -295,6 +295,8 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
         }
         .accessibilityLabel("Menü")
         .onChange(of: menuPresented) { _, shown in onPresentedChange(shown) }
+        // A button that leaves the toolbar with its menu open must not keep the others dimmed.
+        .onDisappear { onPresentedChange(false) }
         .goodnotesPopover(isPresented: $menuPresented, arrowEdge: .top) {
             LibraryProfileMenuPopover(
                 onNavigateDocuments: {

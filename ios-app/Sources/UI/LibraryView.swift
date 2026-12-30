@@ -682,6 +682,11 @@ import PhotosUI
         guard !LibraryMotion.captureRun, !LibraryMotion.reducesMotion, !listLayout,
               let from = LibraryOpening.shared.frame("new-folder") else { return }
         landingID = id
+        // The new cell is hidden while the folder flies to it, and must show even if the flight never runs.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1))
+            if landingID == id { landingID = nil; flight = nil }
+        }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(80))
             guard let to = LibraryMotion.coverSource(frame: LibraryOpening.shared.frame(id), visible: LibraryOpening.shared.frame("viewport") ?? .zero) else { landingID = nil; return }

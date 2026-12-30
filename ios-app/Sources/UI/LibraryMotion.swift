@@ -171,7 +171,13 @@ struct LibraryOpeningCover: Identifiable, Equatable {
     @discardableResult func begin(itemID: String, sourceKey: String, image: UIImage?, visible: CGRect) -> Bool {
         cover = nil
         guard let image, let source = LibraryMotion.coverSource(frame: frames[sourceKey], visible: visible) else { return false }
-        cover = LibraryOpeningCover(itemID: itemID, source: source, image: image)
+        let next = LibraryOpeningCover(itemID: itemID, source: source, image: image)
+        cover = next
+        // The cover view takes itself away; this also does it if that view never gets to run.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.end(next.id)
+        }
         return true
     }
 

@@ -407,6 +407,8 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         }
         // Touches meant for what lies behind go there at once.
         target.isUserInteractionEnabled = false
+        // It leaves when the animation ends; this also does it if that end is never reported.
+        DispatchQueue.main.asyncAfter(deadline: .now() + PopoverMotion.closeDuration + 0.3) { self.leave() }
         if UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: PopoverMotion.plainFade, delay: 0, options: [.beginFromCurrentState], animations: { target.alpha = 0 }) { [weak self] _ in self?.leave() }
             return

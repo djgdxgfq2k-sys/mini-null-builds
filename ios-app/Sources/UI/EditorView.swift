@@ -59,10 +59,6 @@ import Combine
     @State private var popoverEpoch = 0
     /// The third row, put away by tapping its tool again. View state only; another tool brings it back.
     @State private var rowHidden = false
-    /// The tab bar as the previous notebook's editor left it, for the first frame only.
-    @State private var tabStart: EditorTabSnapshot?
-    /// The canvas fades in after a tab switch.
-    @State private var canvasVeil = false
     /// A popover waiting for the previous one to leave the screen.
     @State private var pendingPopover: Task<Void, Never>?
     @State private var accessories = false
@@ -78,9 +74,6 @@ import Combine
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
         isCapture = startReadOnly || startTool != nil || startOptionsOpen
         self.startOptionsOpen = startOptionsOpen
-        let previousTabs = separateWindow ? nil : EditorTabSnapshot.start(EditorTabSnapshot.shown, for: bookID)
-        _tabStart = State(initialValue: previousTabs)
-        _canvasVeil = State(initialValue: previousTabs != nil)
         // Capture hook: the sidebar is there from the first frame. It is view state only and never saved.
         _sidebar = State(initialValue: startSidebar)
         _sidebarSlide = State(initialValue: SidebarSlide(startSidebar))
@@ -296,7 +289,6 @@ import Combine
                             addPage: { addPage(page.paper, position: 2) }
                         )
                         .equatable()
-                        .overlay { Theme.canvas.opacity(canvasVeil ? 1 : 0).allowsHitTesting(false) }
                         // While the drawer slides, the laid-out canvas is shown as it was and moves into place.
                         .scaleEffect(sidebarSlide.scale, anchor: sidebarSlide.anchor)
                         .offset(x: sidebarSlide.shift)
@@ -540,12 +532,8 @@ import Combine
             .editorAnimation(EditorMotion.editMode, value: settings.readOnly)
     }
     private func tabStrip(available: CGFloat) -> some View {
-        // A snapshot of another library's notebooks is of no use.
-        let start: EditorTabSnapshot? = tabStart.flatMap { old in
-            store.opened.contains(bookID) && old.open.allSatisfy { store.item($0) != nil } ? old : nil
-        }
-        let open: [String] = start?.open ?? store.opened
-        let current: String = start?.active ?? bookID
+        // The model is drawn as it is from the first frame: nothing here waits for a callback.
+        let open: [String] = store.opened
         let flare = EditorTabLayout.flare
         let width = EditorTabLayout.width(available: available - 2 * flare, count: open.count)
         let fits = width * CGFloat(open.count) + 2 * flare <= available
@@ -553,28 +541,23 @@ import Combine
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(open, id: \.self) { id in
-                        tab(id, in: open, current: current, width: width)
+                        tab(id, in: open, width: width)
                     }
                 }
                 // One highlight behind all tabs, so it glides to the chosen one.
-                .background(alignment: .topLeading) { tabHighlight(at: open.firstIndex(of: current), width: width) }
+                .background(alignment: .topLeading) { tabHighlight(at: open.firstIndex(of: bookID), width: width) }
                 .padding(.horizontal, flare)
                 .editorAnimation(.easeInOut(duration: 0.2), value: open)
-                .editorAnimation(.easeInOut(duration: 0.2), value: current)
             }
             .scrollDisabled(fits)
-            .onAppear {
-                DispatchQueue.main.async {
-                    tabStart = nil
-                    withAnimation(EditorMotion.allowed(EditorMotion.selection)) { canvasVeil = false }
-                    proxy.scrollTo(bookID)
-                }
-            }
+            .onAppear { DispatchQueue.main.async { proxy.scrollTo(bookID) } }
         }
-        .onChange(of: EditorTabSnapshot(active: bookID, open: store.opened), initial: true) { _, now in
-            // The editor being replaced must not overwrite what the new one starts from.
-            if !separateWindow && store.active == bookID { EditorTabSnapshot.shown = now }
-        }
+    }
+    private func closeTab(_ id: String) {
+        commands.flush()
+        // Closing the shown notebook brings another one's canvas.
+        if id == bookID && store.opened.count > 1 { TabCrossFade.request() }
+        store.close(id)
     }
     @ViewBuilder private func tabHighlight(at index: Int?, width: CGFloat) -> some View {
         if let index {
@@ -583,26 +566,27 @@ import Combine
                 .offset(x: width * CGFloat(index))
         }
     }
-    private func tab(_ id: String, in open: [String], current: String, width: CGFloat) -> some View {
-        let active = id == current
-        let separator = EditorTabLayout.showsSeparator(at: open.firstIndex(of: id) ?? 0, tabs: open, active: current)
+    private func tab(_ id: String, in open: [String], width: CGFloat) -> some View {
+        let active = id == bookID
+        let separator = EditorTabLayout.showsSeparator(at: open.firstIndex(of: id) ?? 0, tabs: open, active: bookID)
         return HStack(spacing: 0) {
             if active {
                 Menu {
                     Button("Umbenennen", systemImage: "pencil") { newTitle = item?.title ?? ""; renaming = true }
                     Button("Lesezeichen", systemImage: "bookmark") { sidebar = .bookmarks }
-                    Button("Schließen", systemImage: "xmark") { commands.flush(); store.close(id) }
+                    Button("Schließen", systemImage: "xmark") { closeTab(id) }
                 } label: { tabTitle(id, active: true) }.accessibilityLabel(EditorChromeLabels.documentOptions)
             } else {
-                Button { commands.flush(); store.active = id } label: { tabTitle(id, active: false) }
+                Button { commands.flush(); TabCrossFade.request(); store.active = id } label: { tabTitle(id, active: false) }
             }
-            Button { commands.flush(); store.close(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(active ? EditorColors.activeClose : EditorColors.inactiveTitle).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
+            Button { closeTab(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(active ? EditorColors.activeClose : EditorColors.inactiveTitle).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
         }
         .font(.reference(14, .medium))
         .foregroundStyle(active ? Color.white : EditorColors.inactiveTitle)
         .frame(width: width, height: ReferenceLayout.tabs)
         // The first divider sits between the home button and the tab, left of the flare.
         .overlay(alignment: .leading) { if separator { Rectangle().fill(EditorColors.tabDivider).frame(width: 0.5, height: 32).offset(x: open.first == id ? -8 : 0, y: 1) } }
+        .background { if active { ActiveTabMarker(title: store.item(id)?.title ?? "") } }
         .zIndex(active ? 1 : 0)
         // A closed tab folds away while its neighbours move up.
         .transition(.asymmetric(insertion: .opacity, removal: AnyTransition.scale(scale: 0.01, anchor: .leading).combined(with: .opacity)))

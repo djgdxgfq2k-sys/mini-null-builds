@@ -20,13 +20,6 @@ import XCTest
         }
     }
 
-    func testARebuiltTabBarStartsFromWhatWasShown() {
-        let shown = EditorTabSnapshot(active: "a", open: ["a", "b"])
-        XCTAssertNil(EditorTabSnapshot.start(nil, for: "b"), "opened from the library")
-        XCTAssertNil(EditorTabSnapshot.start(shown, for: "a"), "the same notebook again")
-        XCTAssertEqual(EditorTabSnapshot.start(shown, for: "b"), shown)
-    }
-
     func testSecondTapOnEveryToolTogglesItsRowOrItsOptions() {
         let withRow: Set<EditorTool> = [.pen, .pencil, .marker, .shapes, .eraser, .geometry, .text]
         let withPopover: Set<EditorTool> = [.lasso, .laser]

@@ -32,15 +32,15 @@ import PDFKit
         let book = try XCTUnwrap(store.items.first(where: { !$0.folder }))
         await capture("library-1180x820", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         store.open(book.id)
-        await capture("editor-1180x820", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
-        await capture("editor-portrait", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 820, height: 1180), topInset: 32)
+        await capture("editor-1180x820", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32, tab: book.title)
+        await capture("editor-portrait", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 820, height: 1180), topInset: 32, tab: book.title)
         let savedSettings = ToolSettingsStore.load()
         defer { ToolSettingsStore.save(savedSettings) }
         let editorStates: [(String, EditorTool, Bool)] = [("eraser", .eraser, false), ("laser", .laser, false), ("lasso", .lasso, false), ("read-only", .pen, true)]
         for (name, tool, readOnly) in editorStates {
             var state = savedSettings; state.tool = tool; state.readOnly = readOnly
             ToolSettingsStore.save(state)
-            await capture("editor-\(name)", view: EditorView(bookID: book.id, startReadOnly: readOnly).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
+            await capture("editor-\(name)", view: EditorView(bookID: book.id, startReadOnly: readOnly).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32, tab: book.title)
         }
         ToolSettingsStore.save(savedSettings)
         // A fresh library holds the subject folders; one is a favourite to show the red star.
@@ -179,7 +179,7 @@ import PDFKit
         store.open(first.id)
 
         ToolSettingsStore.save(ToolSettings())
-        await capture("ref-editor-read-only", view: EditorView(bookID: first.id, startReadOnly: true).environmentObject(store), size: screen, topInset: 32)
+        await capture("ref-editor-read-only", view: EditorView(bookID: first.id, startReadOnly: true).environmentObject(store), size: screen, topInset: 32, tab: first.title)
         XCTAssertFalse(ToolSettingsStore.load().readOnly, "The read-only capture must not be saved")
 
         let tools: [(String, EditorTool)] = [("ink", .pen), ("highlighter", .marker), ("eraser", .eraser), ("shapes", .geometry), ("lasso", .lasso), ("laser", .laser)]
@@ -187,19 +187,19 @@ import PDFKit
             var state = ToolSettings()
             state.tool = tool
             ToolSettingsStore.save(state)
-            await capture("ref-editor-\(name)", view: EditorView(bookID: first.id, startTool: tool).environmentObject(store), size: screen, topInset: 32)
+            await capture("ref-editor-\(name)", view: EditorView(bookID: first.id, startTool: tool).environmentObject(store), size: screen, topInset: 32, tab: first.title)
         }
 
         var laser = ToolSettings()
         laser.tool = .laser
         ToolSettingsStore.save(laser)
-        await capture("ref-editor-laser-popover", view: EditorView(bookID: first.id, startTool: .laser, startOptionsOpen: true).environmentObject(store), size: screen, topInset: 32, wholeWindow: true, wait: 1_200_000_000)
+        await capture("ref-editor-laser-popover", view: EditorView(bookID: first.id, startTool: .laser, startOptionsOpen: true).environmentObject(store), size: screen, topInset: 32, wholeWindow: true, wait: 1_200_000_000, tab: first.title)
 
         ToolSettingsStore.save(ToolSettings())
         store.open(second.id)
         store.open(first.id)
         XCTAssertEqual(store.opened.count, 2)
-        await capture("ref-editor-two-tabs", view: EditorView(bookID: first.id).environmentObject(store), size: screen, topInset: 32)
+        await capture("ref-editor-two-tabs", view: EditorView(bookID: first.id).environmentObject(store), size: screen, topInset: 32, tab: first.title)
         // Search opens beside the page and narrows the third row. Six tabs, so the strip scrolls to the last one.
         var latest: String = first.id
         for title in ["Beispiel Whiteboard", "Schwerpunkte Muster", "Einstieg Beispiel", "Verlauf Beispielreihe"] {
@@ -207,7 +207,7 @@ import PDFKit
             store.open(extra.id)
             latest = extra.id
         }
-        await capture("ref-editor-search", view: EditorView(bookID: latest, startSidebar: .search).environmentObject(store), size: screen, topInset: 32)
+        await capture("ref-editor-search", view: EditorView(bookID: latest, startSidebar: .search).environmentObject(store), size: screen, topInset: 32, tab: "Verlauf Beispielreihe")
     }
 
     func testReferenceParityPopovers() async throws {
@@ -234,7 +234,7 @@ import PDFKit
         let saved: ToolSettings = ToolSettingsStore.load()
         defer { ToolSettingsStore.save(saved) }
         ToolSettingsStore.save(ToolSettings())
-        await capture("ref-editor-portrait-ink", view: EditorView(bookID: portraitBook.id, startTool: .pen).environmentObject(portraitStore), size: CGSize(width: 820, height: 1180), topInset: 32)
+        await capture("ref-editor-portrait-ink", view: EditorView(bookID: portraitBook.id, startTool: .pen).environmentObject(portraitStore), size: CGSize(width: 820, height: 1180), topInset: 32, tab: portraitBook.title)
         await capture("ref-popover-eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: EraserAdvancedOptions.size)
         var shapes = ToolSettings()
         shapes.tool = .geometry
@@ -354,7 +354,11 @@ import PDFKit
         }
     }
 
-    private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0, wholeWindow: Bool = false, wait: UInt64 = 400_000_000) async {
+    private static func views<T: UIView>(in view: UIView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(in: $0) as [T] }
+    }
+
+    private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0, wholeWindow: Bool = false, wait: UInt64 = 400_000_000, tab: String? = nil) async {
         let root = AnyView(view.preferredColorScheme(.dark))
         let host = UIHostingController(rootView: topInset == 0 ? AnyView(root.ignoresSafeArea()) : root)
         host.overrideUserInterfaceStyle = .dark
@@ -367,6 +371,14 @@ import PDFKit
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         try? await Task.sleep(nanoseconds: wait)
         host.view.layoutIfNeeded()
+        if let tab {
+            // An editor capture shows the tab of the opened document, inside the visible part of the strip.
+            let markers: [ActiveTabMarker.Marker] = Self.views(in: host.view)
+            XCTAssertEqual(markers.map { $0.title }, [tab], "Active tab: \(name)")
+            if let marker = markers.first {
+                XCTAssertTrue(marker.convert(marker.bounds, to: host.view).intersects(host.view.bounds), "Active tab off screen: \(name)")
+            }
+        }
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
         // A window snapshot is blank in the test host, so a popover is drawn over the editor by hand.
         let presented: UIViewController? = host.presentedViewController
@@ -399,6 +411,19 @@ import PDFKit
             }
             XCTAssertGreaterThan(colours.count, 4, "Flat reference capture: \(name)")
             XCTAssertGreaterThan(visiblePixels, 8, "Blank reference capture: \(name)")
+            if tab != nil {
+                // The white page really is there: right of a sidebar and below the bars.
+                var white = 0
+                var total = 0
+                for row in 20..<60 {
+                    for column in 26..<60 {
+                        let index = (row * 64 + column) * 4
+                        total += 1
+                        if pixels[index] > 225 && pixels[index + 1] > 225 && pixels[index + 2] > 225 { white += 1 }
+                    }
+                }
+                XCTAssertGreaterThan(Double(white) / Double(total), 0.3, "No page in editor capture: \(name)")
+            }
         }
         XCTAssertEqual(image.size, size, name)
         let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
