@@ -313,7 +313,7 @@ enum GoodnotesModalTheme {
             // Custom Goodnotes iPadOS 26 modal header bar
             ZStack {
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.reference(17, .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .padding(.horizontal, 68)
@@ -394,7 +394,7 @@ enum GoodnotesModalTheme {
         VStack(alignment: .leading, spacing: 10) {
             if let header {
                 Text(header)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.reference(14, .medium))
                     .foregroundStyle(GoodnotesModalTheme.sectionHeader)
                     .padding(.horizontal, 18)
             }
@@ -405,7 +405,7 @@ enum GoodnotesModalTheme {
 
             if let footer {
                 Text(footer)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.reference(13, .regular))
                     .foregroundStyle(GoodnotesModalTheme.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 18)
@@ -432,13 +432,13 @@ struct GoodnotesNavigationRowLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(title)
-                .font(.system(size: 16, weight: .regular))
+                .font(.reference(16, .regular))
                 .foregroundStyle(.white)
                 .lineLimit(1)
             Spacer(minLength: 8)
             if let detail {
                 Text(detail)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.reference(15, .regular))
                     .foregroundStyle(detailColor)
                     .lineLimit(1)
             }
@@ -460,7 +460,7 @@ struct GoodnotesToggleRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 16, weight: .regular))
+                .font(.reference(16, .regular))
                 .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
@@ -484,7 +484,7 @@ struct GoodnotesMenuPickerRow<MenuContent: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 16, weight: .regular))
+                .font(.reference(16, .regular))
                 .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -493,7 +493,7 @@ struct GoodnotesMenuPickerRow<MenuContent: View>: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(selectionLabel)
-                        .font(.system(size: 15, weight: .regular))
+                        .font(.reference(15, .regular))
                         .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
@@ -519,7 +519,7 @@ struct GoodnotesCheckmarkRow: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.reference(16, .regular))
                     .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -546,12 +546,12 @@ struct GoodnotesValueRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 16, weight: .regular))
+                .font(.reference(16, .regular))
                 .foregroundStyle(.white)
                 .lineLimit(1)
             Spacer(minLength: 8)
             Text(value)
-                .font(.system(size: 15, weight: .regular))
+                .font(.reference(15, .regular))
                 .foregroundStyle(GoodnotesModalTheme.secondaryText)
                 .lineLimit(1)
         }
@@ -571,7 +571,7 @@ struct GoodnotesTextFieldRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(title)
-                .font(.system(size: 16, weight: .regular))
+                .font(.reference(16, .regular))
                 .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
                 .lineLimit(1)
             Spacer(minLength: 8)
@@ -583,7 +583,7 @@ struct GoodnotesTextFieldRow: View {
                         .keyboardType(keyboard)
                 }
             }
-            .font(.system(size: 15, weight: .regular))
+            .font(.reference(15, .regular))
             .foregroundStyle(disabled ? GoodnotesModalTheme.secondaryText : .white)
             .multilineTextAlignment(.trailing)
             .textInputAutocapitalization(.never)
@@ -611,7 +611,7 @@ struct GoodnotesActionRow: View {
                         .tint(.white)
                 }
                 Text(title)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.reference(16, .regular))
                     .foregroundStyle(
                         disabled
                             ? GoodnotesModalTheme.secondaryText
@@ -650,10 +650,10 @@ struct GoodnotesActionRow: View {
                         ServerConnectionSettingsView(showBack: true, onDismissSheet: { dismiss() })
                     } label: {
                         HStack(spacing: 10) {
-                            Text("Server & Tailscale").font(.system(size: 16)).foregroundStyle(.white).lineLimit(1)
+                            Text("Server & Tailscale").font(.reference(16)).foregroundStyle(.white).lineLimit(1)
                             Spacer(minLength: 8)
                             CompanionStatusDot(tone: connection.status.tone, size: 8)
-                            Text(connection.status.short).font(.system(size: 15))
+                            Text(connection.status.short).font(.reference(15))
                                 .foregroundStyle(connection.status.tone == .bad ? CompanionStyle.bad : GoodnotesModalTheme.secondaryText).lineLimit(1)
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(GoodnotesModalTheme.chevron)
                         }
@@ -1113,7 +1113,7 @@ struct GoodnotesActionRow: View {
             GoodnotesModalSection(header: "Wort hinzufügen") {
                 HStack(spacing: 10) {
                     TextField("Fachbegriff oder Name", text: $newWord)
-                        .font(.system(size: 16))
+                        .font(.reference(16))
                         .foregroundStyle(.white)
                         .autocorrectionDisabled()
                     Button("Hinzufügen") {
@@ -1121,7 +1121,7 @@ struct GoodnotesActionRow: View {
                             newWord = ""
                         }
                     }
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.reference(15, .semibold))
                     .foregroundStyle(
                         newWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             ? GoodnotesModalTheme.secondaryText
@@ -1137,7 +1137,7 @@ struct GoodnotesActionRow: View {
             GoodnotesModalSection(header: "Gespeicherte Wörter (\(settings.state.customWords.count))") {
                 if settings.state.customWords.isEmpty {
                     Text("Noch keine eigenen Wörter hinterlegt.")
-                        .font(.system(size: 15))
+                        .font(.reference(15))
                         .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         .padding(.horizontal, 18)
                         .frame(minHeight: GoodnotesModalTheme.rowHeight, alignment: .leading)
@@ -1146,7 +1146,7 @@ struct GoodnotesActionRow: View {
                         if index > 0 { GoodnotesCardDivider() }
                         HStack(spacing: 12) {
                             Text(word)
-                                .font(.system(size: 16))
+                                .font(.reference(16))
                                 .foregroundStyle(.white)
                             Spacer(minLength: 8)
                             Button {
@@ -1289,7 +1289,7 @@ struct GoodnotesActionRow: View {
             if let statusMessage {
                 GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 14))
+                        .font(.reference(14))
                         .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
@@ -1327,16 +1327,16 @@ struct GoodnotesActionRow: View {
                 GoodnotesGroupedCard {
                     HStack(spacing: 14) {
                         Text("NM")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.reference(18, .semibold))
                             .foregroundStyle(.white)
                             .frame(width: 48, height: 48)
                             .background(Color(hex: "#B85D3B"), in: Circle())
                         VStack(alignment: .leading, spacing: 3) {
                             Text("NullMini")
-                                .font(.system(size: 17, weight: .semibold))
+                                .font(.reference(17, .semibold))
                                 .foregroundStyle(.white)
                             Text("Version \(appVersion)")
-                                .font(.system(size: 14))
+                                .font(.reference(14))
                                 .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         }
                         Spacer(minLength: 0)

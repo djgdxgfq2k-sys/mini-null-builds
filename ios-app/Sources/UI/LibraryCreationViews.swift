@@ -286,7 +286,7 @@ struct FolderCreationView: View {
             VStack(spacing: 0) {
                 HStack {
                     roundButton("xmark", color: Color(hex: "#2C2C2E"), strokeOpacity: 0.10, weight: .light, size: 20, label: CreationAccessibility.cancelLabel) { close() }
-                    Spacer(); Text("Neuer Ordner").font(.system(size: 17, weight: .semibold)); Spacer()
+                    Spacer(); Text("Neuer Ordner").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
                     roundButton("checkmark", color: Color(hex: "#6BB8F7"), strokeOpacity: 0, weight: .regular, size: 21, label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
                 }.padding(.horizontal, 14).padding(.top, 10)
                 Spacer(minLength: 20)
@@ -363,7 +363,7 @@ struct NotebookCreationView: View {
                         .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
                 }
                 .accessibilityLabel(CreationAccessibility.cancelLabel)
-                Spacer(); Text("Neues Notizbuch").font(.system(size: 17, weight: .semibold)); Spacer()
+                Spacer(); Text("Neues Notizbuch").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
                 Button {
                     create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Notizbuch" : title, paper, paperColor, paperSize.size, coverOn ? coverColor : nil)
                     dismiss()
@@ -378,9 +378,9 @@ struct NotebookCreationView: View {
             }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
-                    Text("PAPIER").font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(height: 13)
+                    Text("PAPIER").font(.reference(11)).foregroundStyle(Theme.secondary).frame(height: 13)
                     PaperTemplatePreview(paper: paper, color: paperColor, notebookCorners: true).frame(width: 126, height: 178).padding(.top, 14)
-                    Text(papers.first(where: { $0.0 == paper })?.1 ?? "").font(.system(size: 14)).frame(height: 17).padding(.top, 8)
+                    Text(papers.first(where: { $0.0 == paper })?.1 ?? "").font(.reference(14)).frame(height: 17).padding(.top, 8)
                 }.padding(.top, 11).padding(.bottom, 12).frame(width: 160).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                     .overlay(alignment: .bottom) { Capsule().fill(Theme.libraryAccent).frame(width: 64, height: 4).offset(y: 2) }.frame(maxWidth: .infinity)
                 VStack(alignment: .leading, spacing: 12) {
@@ -407,8 +407,8 @@ struct NotebookCreationView: View {
                                 }
                             }.frame(height: 48).padding(.horizontal, 16).transition(.opacity)
                         }
-                    }.font(.system(size: 15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
-                    Text("PAPIER-VORLAGEN").font(.system(size: 11)).tracking(0.2).foregroundStyle(Theme.secondary).padding(.leading, 16).offset(y: 5)
+                    }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
+                    Text("PAPIER-VORLAGEN").font(.reference(11.75)).tracking(0.2).foregroundStyle(Theme.secondary).padding(.leading, 16).offset(y: 5)
                     VStack(spacing: 0) {
                         Menu { ForEach(NotebookPaperSize.allCases, id: \.self) { choice in Button(choice.rawValue) { paperSize = choice } } } label: { HStack { Text("Größe"); Spacer(); Text(paperSize.rawValue).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16) }
                         Divider().padding(.leading, 16)
@@ -419,25 +419,25 @@ struct NotebookCreationView: View {
                         } label: {
                             HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: paperColor)).frame(width: 20, height: 20); Text(PaperColorNaming.localizedName(for: paperColor)).foregroundStyle(Theme.secondary); Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Theme.secondary) }.frame(height: 44).padding(.horizontal, 16)
                         }
-                    }.font(.system(size: 15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
+                    }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                 }.frame(width: 340).padding(.top, -4)
             }.padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 17)
             Divider().overlay(Theme.border)
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text("Papier-Vorlagen").font(.system(size: 20, weight: .semibold)); Spacer()
-                    if editingTemplates { Button("Als Standard") { UserDefaults.standard.set(paper, forKey: "nullmini.defaultPaper"); editingTemplates = false }.font(.system(size: 15)).foregroundStyle(Theme.accent) }
-                    Button(editingTemplates ? "Fertig" : "Bearbeiten") { withAnimation(.easeInOut(duration: 0.2)) { editingTemplates.toggle() } }.font(.system(size: 15)).foregroundStyle(Theme.accent)
+                    Text("Papier-Vorlagen").font(.reference(19.5, .semibold)).referenceTracking(19.5); Spacer()
+                    if editingTemplates { Button("Als Standard") { UserDefaults.standard.set(paper, forKey: "nullmini.defaultPaper"); editingTemplates = false }.font(.reference(15, .medium)).foregroundStyle(Theme.accent) }
+                    Button(editingTemplates ? "Fertig" : "Bearbeiten") { withAnimation(.easeInOut(duration: 0.2)) { editingTemplates.toggle() } }.font(.reference(15, .medium)).foregroundStyle(Theme.accent)
                 }
-                if editingTemplates { Text("Wähle eine Vorlage und tippe auf „Als Standard“: neue Notizbücher beginnen dann damit.").font(.system(size: 13)).foregroundStyle(Theme.secondary) }
-                Text("Herkömmlich").font(.system(size: 18, weight: .semibold))
+                if editingTemplates { Text("Wähle eine Vorlage und tippe auf „Als Standard“: neue Notizbücher beginnen dann damit.").font(.reference(13)).foregroundStyle(Theme.secondary) }
+                Text("Herkömmlich").font(.reference(18, .semibold)).referenceTracking(18)
                 HStack(spacing: 34) {
                     ForEach(papers, id: \.0) { value, label in
                         VStack(spacing: 12) {
                             Button { withAnimation(.easeInOut(duration: 0.15)) { paper = value } } label: {
                                 VStack(spacing: 16) {
                                     PaperTemplatePreview(paper: value, color: paperColor, notebookCorners: true).frame(height: 154).overlay(alignment: .bottom) { if value == paper { Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(Theme.libraryAccent).background(.white, in: Circle()).offset(y: 6) } }
-                                    Text(label).font(.system(size: 12)).lineLimit(1)
+                                    Text(label).font(.reference(11.75)).lineLimit(1)
                                 }
                             }
                             .accessibilityLabel(PaperColorNaming.templateLabel(paperName: label, color: paperColor))
@@ -456,7 +456,7 @@ struct NotebookCreationView: View {
                         }.frame(width: 108)
                     }
                 }.padding(.leading, 5).frame(width: 672, alignment: .leading).padding(.top, 3)
-                Text("Weitere Vorlagen").font(.system(size: 15, weight: .semibold)).padding(.top, -4)
+                Text("Weitere Vorlagen").font(.reference(15, .semibold)).referenceTracking(15).padding(.top, -4)
             }.padding(.horizontal, 20).padding(.top, 24)
             Spacer(minLength: 12)
         }.foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCornerRadius(34).preferredColorScheme(.dark).modifier(ReferenceFormSizing())

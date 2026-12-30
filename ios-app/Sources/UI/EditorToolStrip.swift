@@ -1,85 +1,78 @@
 import SwiftUI
 
-/// The tools in the middle of the blue toolbar, left to right.
+/// The tool slots in the middle of the blue toolbar, left to right.
 enum ToolStripItem: String, CaseIterable, Identifiable {
-    case fountainPen, ballpoint, highlighter, eraser, shapes, lasso, elements, text, laser
+    case lasso, writing, eraser, shapes, laser
     var id: String { rawValue }
 
-    var tool: EditorTool {
+    /// Distance from the centre of the group; see `ToolbarLayout`.
+    var offset: CGFloat {
         switch self {
-        case .fountainPen, .ballpoint: return .pen
-        case .highlighter: return .marker
+        case .lasso: return -186.5
+        case .writing: return -132
+        case .eraser: return -82
+        case .shapes: return -32
+        case .laser: return 18
+        }
+    }
+    func tool(_ settings: ToolSettings) -> EditorTool {
+        switch self {
+        case .lasso: return .lasso
+        case .writing: return settings.writingTool
         case .eraser: return .eraser
         case .shapes: return .geometry
-        case .lasso: return .lasso
-        case .elements: return .elements
-        case .text: return .text
         case .laser: return .laser
         }
     }
-    var label: String {
-        switch self {
-        case .fountainPen: return PenStyle.fountain.rawValue
-        case .ballpoint: return PenStyle.ballpoint.rawValue
-        default: return tool.label
+    func label(_ settings: ToolSettings) -> String {
+        guard self == .writing else { return tool(settings).label }
+        switch settings.writingTool {
+        case .pen: return settings.penStyle.rawValue
+        case .marker: return settings.tape ? EditorChromeLabels.tape : EditorTool.marker.label
+        case .shapes: return EditorChromeLabels.drawShape
+        default: return settings.writingTool.label
         }
     }
     func asset(_ settings: ToolSettings) -> String {
         switch self {
-        case .fountainPen: return "newToolbar/writing_tools/tools/fountain_pen"
-        case .ballpoint: return "newToolbar/writing_tools/tools/" + (settings.penStyle == .brush ? "brush_pen" : "ball_pen")
-        case .highlighter: return "newToolbar/writing_tools/tools/highlighter"
+        case .lasso: return "newToolbar/lasso/" + (settings.rectangularLasso ? "lasso_rectangular" : "lasso_freehand")
+        case .writing: return "newToolbar/writing_tools/writing_tools"
         case .eraser: return "newToolbar/eraser/eraser_stroke"
         case .shapes: return "newToolbar/shapes"
-        case .lasso: return settings.rectangularLasso ? "newToolbar/lasso/lasso_rectangular" : "newToolbar/lasso/lasso"
-        case .elements: return "newToolbar/element"
-        case .text: return "newToolbar/text"
         case .laser: return "newToolbar/laser_pointer"
         }
     }
-    /// The options popover of this slot: the shapes slot shows the snap settings of "Formen zeichnen".
-    var optionsKind: EditorTool { self == .shapes ? .shapes : tool }
-    /// Layer that carries the current ink colour on the nib; nil for tools without ink.
-    func colorLayer(_ settings: ToolSettings) -> String? {
-        switch self {
-        case .fountainPen, .ballpoint:
-            return "_selected_color_" + (settings.strokePattern == .dashed ? "dashed" : (settings.strokePattern == .dotted ? "dotted" : "solid"))
-        case .highlighter: return "_selected_color_" + (settings.straightHighlighter ? "straight" : "freehand")
-        default: return nil
-        }
-    }
     func isSelected(_ settings: ToolSettings) -> Bool {
-        guard settings.tool == tool else { return false }
-        switch self {
-        case .fountainPen: return settings.penStyle == .fountain
-        case .ballpoint: return settings.penStyle != .fountain
-        case .highlighter: return !settings.tape
-        default: return true
-        }
+        if self == .writing { return ToolSettings.writingTools.contains(settings.tool) }
+        return settings.tool == tool(settings)
     }
     func select(in settings: inout ToolSettings) {
-        switch self {
-        case .fountainPen: settings.penStyle = .fountain
-        case .ballpoint: if settings.penStyle == .fountain { settings.penStyle = .ballpoint }
-        default: break
-        }
-        settings.tape = false
-        settings.tool = tool
+        settings.tool = tool(settings)
     }
-    /// Tapping the active tool again opens its options, where it has any.
-    var hasOptions: Bool { ![.elements, .text].contains(self) }
+    /// The options popover of this slot: the shapes slot shows the snap settings of "Formen zeichnen".
+    func optionsKind(_ settings: ToolSettings) -> EditorTool { self == .shapes ? .shapes : tool(settings) }
     /// Tools without a third row mark their popover with a chevron in the widened pill.
     var showsChevron: Bool { self == .lasso || self == .laser }
 
-    /// Respects "Werkzeugleiste anpassen".
+    /// Respects "Werkzeugleiste anpassen". A hidden slot leaves its place empty.
     static func visible(_ settings: ToolSettings) -> [ToolStripItem] {
         allCases.filter { item in
             switch item {
-            case .fountainPen, .ballpoint, .highlighter: return settings.toolbarTools.contains(.pen)
-            case .elements: return !settings.hiddenToolbarItems.contains("elements")
-            case .text: return !settings.hiddenToolbarItems.contains("text")
-            default: return settings.toolbarTools.contains(item.tool)
+            case .writing: return settings.toolbarTools.contains(.pen)
+            case .lasso: return settings.toolbarTools.contains(.lasso)
+            case .eraser: return settings.toolbarTools.contains(.eraser)
+            case .shapes: return settings.toolbarTools.contains(.geometry)
+            case .laser: return settings.toolbarTools.contains(.laser)
             }
+        }
+    }
+    /// A tool picked in "Werkzeuge" takes over the laser slot while it is active.
+    static func borrowedAsset(_ tool: EditorTool) -> String? {
+        switch tool {
+        case .text: return "newToolbar/text"
+        case .elements: return "newToolbar/element"
+        case .hand: return "newToolbar/selection"
+        default: return nil
         }
     }
 }
@@ -88,15 +81,17 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     @Binding var settings: ToolSettings
     @Binding var optionsTool: EditorTool?
     var popoverEdge: Edge
-    var pitch: CGFloat
+    var layout: ToolbarLayout
     var dismissPopovers: () -> Void
     /// Closes whatever is open and runs the action once it is gone.
     var openPopover: (@escaping () -> Void) -> Void
     var openMath: () -> Void
     var removeAllTapes: () -> Void
+    var customize: () -> Void
 
     private struct Slot {
         let label: String
+        let asset: String
         let selected: Bool
         /// Identifies the slot's popover in `optionsTool`.
         let tool: EditorTool
@@ -104,91 +99,78 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
         let hasOptions: Bool
         let chevron: Bool
     }
-    private struct ExtraTool {
-        let tool: EditorTool
-        let asset: String
-        let label: String
-        let colorLayer: String?
-    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(ToolStripItem.visible(settings)) { item in
-                itemSlot(item)
+        ZStack(alignment: .topLeading) {
+            ForEach(items) { item in
+                slot(info(item), select: { item.select(in: &settings) })
+                    .position(x: layout.x(item.offset), y: 22)
             }
-            if let extra { extraSlot(extra).transition(.opacity.combined(with: .scale(scale: 0.9))) }
+            if let borrowed {
+                slot(borrowed, select: {})
+                    .position(x: layout.x(ToolStripItem.laser.offset), y: 22)
+                    .transition(.opacity)
+            }
         }
+        .frame(width: layout.width, height: 44)
     }
 
-    private func itemSlot(_ item: ToolStripItem) -> some View {
-        let selected = item.isSelected(settings)
-        let info = Slot(label: item.label, selected: selected, tool: item.tool, optionsKind: item.optionsKind,
-                        hasOptions: item.hasOptions, chevron: item.showsChevron && selected)
-        return slot(info, select: { item.select(in: &settings) }) {
-            artwork(item.asset(settings), selected: selected, layer: item.colorLayer(settings), color: settings.color)
-        }
+    private var items: [ToolStripItem] {
+        let all = ToolStripItem.visible(settings)
+        return borrowed == nil ? all : all.filter { $0 != .laser }
     }
 
-    /// A tool picked from "Weitere Werkzeuge" shows here while it is active.
-    private var extra: ExtraTool? {
-        switch settings.tool {
-        case .hand: return ExtraTool(tool: .hand, asset: "newToolbar/selection", label: EditorTool.hand.label, colorLayer: nil)
-        case .pencil: return ExtraTool(tool: .pencil, asset: "newToolbar/writing_tools/tools/pencil", label: EditorTool.pencil.label, colorLayer: "_selected_color")
-        case .shapes: return ExtraTool(tool: .shapes, asset: "newToolbar/pen_shapes", label: EditorChromeLabels.drawShape, colorLayer: nil)
-        case .marker where settings.tape: return ExtraTool(tool: .marker, asset: "newToolbar/writing_tools/tools/tape", label: EditorChromeLabels.tape, colorLayer: "_selected_color")
-        default: return nil
-        }
+    private var borrowed: Slot? {
+        let tool = settings.tool
+        guard let asset = ToolStripItem.borrowedAsset(tool) else { return nil }
+        return Slot(label: tool.label, asset: asset, selected: true, tool: tool, optionsKind: tool, hasOptions: false, chevron: false)
     }
 
-    private func extraSlot(_ extra: ExtraTool) -> some View {
-        let info = Slot(label: extra.label, selected: true, tool: extra.tool, optionsKind: extra.tool,
-                        hasOptions: extra.tool != .hand, chevron: false)
-        let color = extra.tool == .marker ? settings.tapeColor : settings.color
-        return slot(info, select: {}) {
-            artwork(extra.asset, selected: true, layer: extra.colorLayer, color: color)
-        }
+    private func info(_ item: ToolStripItem) -> Slot {
+        let selected: Bool = item.isSelected(settings)
+        return Slot(label: item.label(settings), asset: item.asset(settings), selected: selected, tool: item.tool(settings),
+                    optionsKind: item.optionsKind(settings), hasOptions: true, chevron: item.showsChevron && selected)
     }
 
-    private static let activeInk = Color(referenceHex: "#1D1B1B")
-
-    @ViewBuilder private func artwork(_ asset: String, selected: Bool, layer: String?, color: String) -> some View {
+    @ViewBuilder private func artwork(_ asset: String, selected: Bool) -> some View {
         if !selected {
             OriginalIcon(name: asset, size: 24).foregroundStyle(.white)
-        } else if let layer {
-            WritingToolIcon(base: asset, selected: true, color: color, colorLayer: layer)
-                .foregroundStyle(Self.activeInk)
         } else if OriginalAssets.image(asset + "_selected", in: OriginalAssets.toolbar) != nil {
             OriginalIcon(name: asset + "_selected", size: 24, original: true)
         } else {
-            OriginalIcon(name: asset, size: 24).foregroundStyle(Self.activeInk)
+            OriginalIcon(name: asset, size: 24).foregroundStyle(EditorColors.selectedInk)
         }
     }
 
-    private func slot<Icon: View>(_ info: Slot, select: @escaping () -> Void, @ViewBuilder icon: () -> Icon) -> some View {
+    private func slot(_ info: Slot, select: @escaping () -> Void) -> some View {
         Button { tap(info, select: select) } label: {
-            slotLabel(info, icon: icon())
+            slotLabel(info)
         }
         .buttonStyle(ToolbarPressStyle())
         .accessibilityLabel(info.label)
         .accessibilityAddTraits(info.selected ? .isSelected : [])
+        // Holding a tool opens the toolbar's customisation, as in the original.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in openPopover(customize) })
         .goodnotesPopover(isPresented: optionsShown(info), arrowEdge: popoverEdge) {
             ToolOptionsView(tool: info.optionsKind, settings: $settings, openMath: openMath,
                             removeAllTapes: info.tool == .marker && settings.tape ? removeAllTapes : nil)
         }
     }
 
-    private func slotLabel<Icon: View>(_ info: Slot, icon: Icon) -> some View {
-        HStack(spacing: 2) {
-            icon
+    private func slotLabel(_ info: Slot) -> some View {
+        let pill: CGFloat = info.chevron ? 46 : ReferenceLayout.selected
+        let hit: CGFloat = max(pill, ReferenceLayout.button * layout.scale)
+        return HStack(spacing: 2) {
+            artwork(info.asset, selected: info.selected)
             if info.chevron {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Self.activeInk.opacity(0.55))
+                    .foregroundStyle(EditorColors.selectedInk.opacity(0.55))
                     .accessibilityHidden(true)
             }
         }
-        .frame(width: info.chevron ? 46 : ReferenceLayout.selected, height: ReferenceLayout.selected)
-        .background(info.selected ? Theme.activeTool : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .frame(width: pitch, height: ReferenceLayout.button)
+        .frame(width: pill, height: ReferenceLayout.selected)
+        .background(info.selected ? EditorColors.selectedPill : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(width: hit, height: ReferenceLayout.button)
     }
 
     private func optionsShown(_ info: Slot) -> Binding<Bool> {

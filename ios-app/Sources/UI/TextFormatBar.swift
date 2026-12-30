@@ -19,13 +19,13 @@ struct TextFormatBar: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) { Text(TextFormatting.familyTitle(state.fontFamily)).font(.system(size: 14)).lineLimit(1); Image(systemName: "chevron.down").font(.system(size: 9)) }
+                HStack(spacing: 4) { Text(TextFormatting.familyTitle(state.fontFamily)).font(.reference(14)).lineLimit(1); Image(systemName: "chevron.down").font(.system(size: 9)) }
                     .frame(width: 112, height: 36)
             }.accessibilityLabel("Schriftart")
             divider
             Button { center.send(.sizeStep(-TextFormatting.sizeStep)) } label: { Image(systemName: "minus").frame(width: 32, height: 36) }
                 .disabled(state.fontSize <= TextFormatting.minSize).accessibilityLabel("Schrift kleiner")
-            Text("\(Int(state.fontSize.rounded()))").font(.system(size: 15, weight: .medium).monospacedDigit()).frame(width: 30).accessibilityLabel("Schriftgröße")
+            Text("\(Int(state.fontSize.rounded()))").font(.reference(15, .medium).monospacedDigit()).frame(width: 30).accessibilityLabel("Schriftgröße")
             Button { center.send(.sizeStep(TextFormatting.sizeStep)) } label: { Image(systemName: "plus").frame(width: 32, height: 36) }
                 .disabled(state.fontSize >= TextFormatting.maxSize).accessibilityLabel("Schrift größer")
             divider

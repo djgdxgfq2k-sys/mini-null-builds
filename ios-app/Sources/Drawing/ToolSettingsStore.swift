@@ -38,6 +38,9 @@ enum ToolSettingsStore {
         if abs(result.stabilization - PenWidthModel.legacyStabilization) < 0.0005 { result.stabilization = PenWidthModel.defaultStabilization }
         result.tapeWidth = result.tapeWidth.isFinite ? min(60, max(2, result.tapeWidth)) : PenWidthModel.tapePresets[1]
         result.fillOpacity = unit(result.fillOpacity, fallback: 1); result.eraserSize = min(2, max(0, result.eraserSize))
+        // Older settings have no writing tool: a stored writing tool is the last one used.
+        if ToolSettings.writingTools.contains(result.tool) { result.writingTool = result.tool }
+        else if !ToolSettings.writingTools.contains(result.writingTool) { result.writingTool = .pen }
         result.readOnly = false
         return result
     }

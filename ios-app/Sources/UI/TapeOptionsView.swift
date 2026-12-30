@@ -24,7 +24,7 @@ struct TapeOptionsPanel: View {
                         VStack(spacing: 8) {
                             Capsule().fill(.white).frame(width: 36, height: min(16, max(4, width * 0.55)))
                             Text(PenWidthModel.label(points: width))
-                                .font(.system(size: 11, weight: selected ? .medium : .regular))
+                                .font(.reference(11, selected ? .medium : .regular))
                                 .foregroundStyle(.white)
                         }
                         .frame(maxWidth: .infinity)
@@ -46,7 +46,7 @@ struct TapeOptionsPanel: View {
                 Button(action: removeAll) {
                     HStack(spacing: 12) {
                         Image(systemName: "trash").font(.system(size: 16, weight: .light))
-                        Text("Alle Tapes entfernen").font(.system(size: 15))
+                        Text("Alle Tapes entfernen").font(.reference(15))
                         Spacer()
                     }
                     .foregroundStyle(destructiveRed)

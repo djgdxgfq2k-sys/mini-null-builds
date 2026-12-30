@@ -56,9 +56,16 @@ struct ToolSettings: Equatable, Codable {
         default: return nil
         }
     }
+    /// The pointer is always this red, whatever the ink colour is.
+    static let laserInk = "#FF2D20"
+    /// Tools behind the single writing button of the toolbar; `tape` tells highlighter and tape apart.
+    static let writingTools: Set<EditorTool> = [.pen, .pencil, .marker, .shapes]
+    /// The writing tool used last: what the writing button selects again.
+    var writingTool = EditorTool.pen
     var tool = EditorTool.pen {
         didSet {
             guard tool != oldValue else { return }
+            if Self.writingTools.contains(tool) { writingTool = tool }
             if let oldKey = Self.styleKey(for: oldValue) {
                 toolStyles[oldKey] = ToolStrokeStyle(color: color, width: width, widthPresets: widthPresets)
             }
@@ -1494,7 +1501,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
         twoFingerUndo?.isEnabled = writable && !settings.readOnly
         threeFingerRedo?.isEnabled = writable && !settings.readOnly
         tapInput?.allowedTouchTypes = (tool == .eraser ? touches : [.direct, .pencil, .indirectPointer]).map { NSNumber(value: $0.rawValue) }
-        laserColor = UIColor(hex: settings.color(for: .laser))
+        laserColor = UIColor(hex: ToolSettings.laserInk)
         if tool == .laser {
             configureLaserLayers()
         } else {

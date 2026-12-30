@@ -80,7 +80,7 @@ struct WhiteboardCreationView: View {
                 .accessibilityLabel(CreationAccessibility.cancelLabel)
                 Spacer()
                 Text("Neues Whiteboard")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.reference(17, .semibold)).referenceTracking(17)
                 Spacer()
                 Button {
                     create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Whiteboard" : title, paper, color, template)
@@ -100,7 +100,7 @@ struct WhiteboardCreationView: View {
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 14) {
                     Text("HINTERGRUND")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.reference(11, .medium))
                         .tracking(0.3)
                         .foregroundStyle(Theme.secondary)
                     Group {
@@ -113,8 +113,8 @@ struct WhiteboardCreationView: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(.white.opacity(0.08), lineWidth: 0.75)
                     }
-                    Text(template?.name ?? patternName).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.system(size: 10)).foregroundStyle(Theme.secondary) }
+                    Text(template?.name ?? patternName).font(.reference(13, .medium)).lineLimit(1)
+                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary) }
                 }.frame(width: 244)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(spacing: 0) {
@@ -150,7 +150,7 @@ struct WhiteboardCreationView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         Text("HINTERGRUND")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.reference(11, .medium))
                             .tracking(0.3)
                             .foregroundStyle(Theme.secondary)
                             .padding(.leading, 16)
@@ -198,15 +198,15 @@ struct WhiteboardCreationView: View {
                                 .stroke(.white.opacity(0.06), lineWidth: 0.5)
                         }
                     }
-                }.font(.system(size: 15)).frame(width: 340)
+                }.font(.reference(15)).frame(width: 340)
             }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 32).padding(.bottom, 34)
             Rectangle().fill(Color(hex: "#323235")).frame(height: 0.75)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Text("Lege mit einer Vorlage los").font(.system(size: 20, weight: .semibold))
+                    Text("Lege mit einer Vorlage los").font(.reference(20, .semibold)).referenceTracking(20)
                     ForEach(WhiteboardTemplate.sections, id: \.0) { title, entries in
                         VStack(alignment: .leading, spacing: 28) {
-                            Text(title).font(.system(size: 15, weight: .semibold)).padding(.horizontal, 20)
+                            Text(title).font(.reference(15, .semibold)).padding(.horizontal, 20)
                             ScrollView(.horizontal) {
                                 HStack(alignment: .top, spacing: 16) {
                                     ForEach(entries) { entry in
@@ -224,7 +224,7 @@ struct WhiteboardCreationView: View {
                                                                 .strokeBorder(isSelected ? Color(hex: "#6BB8F7") : .white.opacity(0.08), lineWidth: isSelected ? 2.5 : 0.75)
                                                         }
                                                 }
-                                                Text(entry.name).font(.system(size: 12))
+                                                Text(entry.name).font(.reference(12))
                                             }.frame(width: 206)
                                         }
                                         .accessibilityLabel(entry.name)
@@ -275,12 +275,24 @@ private struct WhiteboardBackgroundPreview: View {
     let page: NotebookPage
     let directory: URL
     var revision = 0
+    /// Vector stand-ins for the frame and pen tray in builds without the catalog.
+    private var frameStandIn: some View {
+        RoundedRectangle(cornerRadius: 8).fill(Color(white: 0.72))
+    }
+    private var trayStandIn: some View {
+        ZStack(alignment: .trailing) {
+            UnevenRoundedRectangle(topLeadingRadius: 3, bottomLeadingRadius: 9, bottomTrailingRadius: 9, topTrailingRadius: 3).fill(Color(white: 0.8))
+            Capsule().fill(.white).frame(width: 23, height: 6).padding(.trailing, 11)
+        }
+    }
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 if let catalog = OriginalAssets.library { Image("canvases/back/canvas_back", bundle: catalog).resizable().scaledToFit() }
+                else { frameStandIn }
                 NotebookPreview(page: page, directory: directory, revision: revision).padding(.horizontal, geometry.size.width * 0.025).padding(.top, geometry.size.height * 0.025).padding(.bottom, geometry.size.height * 0.06)
                 if let catalog = OriginalAssets.library { Image("canvases/front/canvas_front", bundle: catalog).resizable().scaledToFit().frame(width: geometry.size.width * 0.77).offset(y: 4) }
+                else { trayStandIn.frame(width: geometry.size.width * 0.77, height: 16).offset(y: 3) }
             }
         }
     }

@@ -19,26 +19,40 @@ import SwiftUI
         case .marker, .pencil: return CGSize(width: 393, height: 384)
         case .shapes: return CGSize(width: 393, height: 426)
         case .lasso: return CGSize(width: 393, height: 663)
-        case .laser: return CGSize(width: 320, height: 232)
+        case .laser: return LaserOptionsPanel.size
         default: return CGSize(width: 320, height: 200)
         }
     }
-    private let popoverSurface = Theme.surface
-    private let cardSurface = Theme.card
+    private let popoverSurface = EditorColors.popover
+    private let cardSurface = EditorColors.card
     private let dividerColor = Theme.divider
     private let toggleTint = Theme.toggleGreen
     private let activeBlue = Theme.activeBlue
 
     var body: some View {
-        ZStack(alignment: .top) {
-            ScrollView { panelContent.padding(.top, 64) }
-                .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
-            Text(title).font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 64)
-                .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
-        }.frame(width: bodySize.width).frame(idealHeight: min(bodySize.height, 580), maxHeight: min(bodySize.height, 580))
+        options
             .foregroundStyle(.white).background(popoverSurface).tint(activeBlue).buttonStyle(.solidPlain)
             .presentationBackground(popoverSurface).presentationCompactAdaptation(.popover)
             .sheet(isPresented: $managingStyles) { QuickStyleManager(store: quickStyles, settings: $settings) }
+    }
+    @ViewBuilder private var options: some View {
+        if tool == .laser {
+            LaserOptionsPanel(settings: $settings)
+        } else {
+            scrollingOptions
+        }
+    }
+    /// The tallest popovers in the reference photos.
+    private var heightLimit: CGFloat { tool == .lasso ? 662 : 610 }
+    private var scrollingOptions: some View {
+        ZStack(alignment: .top) {
+            ScrollView { panelContent.padding(.top, 64) }
+                .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
+            Text(title).font(.reference(17, .semibold)).frame(maxWidth: .infinity).frame(height: 64)
+                .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
+        }
+        .frame(width: bodySize.width)
+        .frame(idealHeight: min(bodySize.height, heightLimit), maxHeight: min(bodySize.height, heightLimit))
     }
     private var isTape: Bool { tool == .marker && settings.tape }
     private var bodySize: CGSize { isTape ? CGSize(width: 393, height: 430) : Self.panelSize(for: tool) }
@@ -51,7 +65,6 @@ import SwiftUI
         case .pencil: pencilPanel
         case .shapes: shapePanel
         case .lasso: lassoPanel
-        case .laser: laserPanel
         default: EmptyView()
         }
     }
@@ -94,7 +107,7 @@ import SwiftUI
                 }.padding(.horizontal, 27)
             }.frame(height: 42)
             Button { managingStyles = true } label: {
-                HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52)
+                HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52)
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
         }
     }
@@ -106,7 +119,7 @@ import SwiftUI
                     option(style.rawValue, asset: asset, selectedAsset: asset + "_selected_alternate", catalog: OriginalAssets.icons, size: style == .precision ? 24 : 36, original: true, height: 90, selected: settings.eraserStyle == style) { settings.eraserStyle = style }
                 }
             }.padding(.horizontal, 20).padding(.top, 17)
-            Text(settings.eraserStyle == .stroke ? "Ganze Striche durch einmaliges Berühren löschen" : "Lösche nur die berührten Bereiche").font(.system(size: 12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 31).padding(.top, 12)
+            Text(settings.eraserStyle == .stroke ? "Ganze Striche durch einmaliges Berühren löschen" : "Lösche nur die berührten Bereiche").font(.reference(12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 31).padding(.top, 12)
         }
     }
     private var markerPanel: some View {
@@ -157,33 +170,13 @@ import SwiftUI
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18)).padding(.horizontal, 16).padding(.bottom, 11)
         }
     }
-    private var laserPanel: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                option("Punkt", asset: "newToolbar/laser_pointer_dot", size: 33, original: true, height: 88, selected: !settings.laserTrail) { settings.laserTrail = false }
-                option("Linie", asset: "newToolbar/laser_pointer_trail", size: 33, original: true, height: 88, selected: settings.laserTrail) { settings.laserTrail = true }
-            }
-            laserColorRow
-        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
-    }
-    private var laserColorRow: some View {
-        HStack(spacing: 0) {
-            ForEach(["#FF2D20", "#0A84FF", "#30D158", "#BF5AF2"], id: \.self) { hex in
-                let selected = settings.color.uppercased() == hex
-                Button { settings.color = hex } label: {
-                    InkColorSwatch(color: hex, selected: selected, diameter: 22).frame(maxWidth: .infinity).frame(height: 44)
-                }
-                .accessibilityLabel("Laserfarbe \(hex)")
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
-    }
     static func panelTitle(for tool: EditorTool, settings: ToolSettings) -> String {
         if tool == .marker && settings.tape { return EditorChromeLabels.tape }
         switch tool {
         case .pen: return settings.penStyle.rawValue
         case .eraser: return "Radierertyp"
-        case .shapes: return EditorChromeLabels.drawShape
+        // The original shows this title untranslated.
+        case .shapes: return "Draw Shape"
         case .lasso: return "Lasso-Werkzeug"
         default: return tool.label
         }
@@ -200,7 +193,7 @@ import SwiftUI
                         OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(.white)
                     }
                 }.frame(height: 36).offset(y: asset.contains("lasso_mode") ? 4.5 : (asset.contains("eraser") ? 5 : 0))
-                Text(title).font(.system(size: 11, weight: selected ? .medium : .regular)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.reference(11, selected ? .medium : .regular)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
@@ -210,7 +203,7 @@ import SwiftUI
     private var stabilization: some View {
         let value = Binding(get: { tool == .marker ? settings.highlighterStabilization : settings.stabilization }, set: { if tool == .marker { settings.highlighterStabilization = $0 } else { settings.stabilization = $0 } })
         return VStack(spacing: 2) {
-            HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11, weight: .medium)).frame(height: 14)
+            HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11)).frame(height: 14)
             ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(Theme.divider)).frame(height: 30)
         }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
     }
@@ -270,7 +263,7 @@ import SwiftUI
     }
     private var penDetail: some View {
         VStack(spacing: 0) {
-            Text("Stift-Einstellungen").font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 56)
+            Text("Stift-Einstellungen").font(.reference(17, .semibold)).frame(maxWidth: .infinity).frame(height: 56)
             ScrollView {
                 penDetailContent.padding(.horizontal, 16).padding(.bottom, 18)
             }
@@ -293,7 +286,59 @@ import SwiftUI
         }.padding(.horizontal, 16).padding(.vertical, 10)
     }
     private func sectionTitle(_ title: String) -> some View { Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).frame(height: 18).padding(.horizontal, 31) }
-    private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) } }.font(.system(size: 15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
+    private func settingsRow(_ title: String, chevron: Bool = false) -> some View { HStack { Text(title); Spacer(); if chevron { Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) } }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52).contentShape(Rectangle()) }
     private var rowDivider: some View { Color.clear.frame(height: 0.5).overlay { Rectangle().fill(dividerColor).frame(height: 0.5).padding(.horizontal, 16) } }
-    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).font(.system(size: 15)).tint(toggleTint).padding(.horizontal, 16).frame(height: 52) }
+    private func toggle(_ title: String, value: Binding<Bool>) -> some View { Toggle(title, isOn: value).font(.reference(15)).tint(toggleTint).padding(.horizontal, 16).frame(height: 52) }
+}
+
+/// "Laserpointer": two cards, dot or line. The pointer itself is always red.
+struct LaserOptionsPanel: View {
+    static let size = CGSize(width: 320, height: 177)
+    @Binding var settings: ToolSettings
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text("Laserpointer")
+                .font(.reference(17, .semibold))
+                .position(x: 160, y: 32)
+            card("Punkt", asset: "newToolbar/laser_pointer_dot", trail: false)
+                .position(x: 86, y: 116.5)
+            card("Linie", asset: "newToolbar/laser_pointer_trail", trail: true)
+                .position(x: 234, y: 116.5)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+    }
+
+    private func card(_ title: String, asset: String, trail: Bool) -> some View {
+        let selected: Bool = settings.laserTrail == trail
+        return Button { settings.laserTrail = trail } label: {
+            ZStack(alignment: .topLeading) {
+                art(asset, trail: trail).position(x: 70, y: 31.5)
+                Text(title)
+                    .font(.reference(11, selected ? .medium : .regular))
+                    .position(x: 70, y: 66.5)
+            }
+            .frame(width: 140, height: 89)
+            .background(selected ? EditorColors.capsule : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func art(_ asset: String, trail: Bool) -> some View {
+        if OriginalAssets.image(asset, in: OriginalAssets.toolbar) != nil {
+            OriginalIcon(name: asset, size: 33, original: true)
+        } else if trail {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 1))
+                path.addQuadCurve(to: CGPoint(x: 17, y: 1), control: CGPoint(x: 7, y: 11))
+            }
+            .stroke(Color(hex: ToolSettings.laserInk), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            .frame(width: 17, height: 8)
+        } else {
+            Circle().fill(Color(hex: ToolSettings.laserInk))
+                .frame(width: 7, height: 7)
+                .shadow(color: Color(hex: ToolSettings.laserInk), radius: 3)
+        }
+    }
 }

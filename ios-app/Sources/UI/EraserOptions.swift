@@ -4,6 +4,8 @@ struct EraserContextToolbar: View {
     @Binding var settings: ToolSettings
     let selectType: () -> Void
     let clearPage: () -> Void
+    /// Set from outside to open the type popover (capture hook).
+    var typeRequest: Binding<Bool> = .constant(false)
     @State private var typePopover = false
     @State private var advanced = false
     @Environment(\.popoverEpoch) private var popoverEpoch
@@ -14,15 +16,16 @@ struct EraserContextToolbar: View {
             Button {
                 advanced = false
                 typePopover.toggle()
+                typeRequest.wrappedValue = false
             } label: {
                 HStack(spacing: 5) {
                     OriginalIcon(name: typeAsset, size: 24).foregroundStyle(.white)
-                    Text(typeName).font(.system(size: 15))
+                    Text(typeName).font(.reference(14))
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
                 }
                 .frame(width: 118, height: 36).background(Theme.divider, in: RoundedRectangle(cornerRadius: 13.5))
             }.accessibilityLabel("Radierertyp")
-                .goodnotesPopover(isPresented: $typePopover, arrowEdge: .top) { ToolOptionsView(tool: .eraser, settings: $settings) }
+                .goodnotesPopover(isPresented: typeShown, arrowEdge: .top) { ToolOptionsView(tool: .eraser, settings: $settings) }
             .padding(.leading, 3)
             Button {
                 typePopover = false
@@ -38,7 +41,12 @@ struct EraserContextToolbar: View {
             Spacer(minLength: 0)
         }
         .frame(width: 362, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
-        .onChange(of: popoverEpoch) { _, _ in typePopover = false; advanced = false }
+        .onChange(of: popoverEpoch) { _, _ in typePopover = false; advanced = false; typeRequest.wrappedValue = false }
+    }
+
+    private var typeShown: Binding<Bool> {
+        Binding(get: { typePopover || typeRequest.wrappedValue },
+                set: { typePopover = $0; if !$0 { typeRequest.wrappedValue = false } })
     }
 
     private func sizeButton(_ index: Int, label: String, art: CGFloat, slot: CGFloat) -> some View {
@@ -135,7 +143,7 @@ struct EraserAdvancedOptions: View {
                 }.padding(.top, 64)
             }
             Text("Erweiterte Einstellungen")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 64)
                 .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))

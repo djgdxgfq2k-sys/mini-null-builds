@@ -110,11 +110,11 @@ struct PageMediaRequest: Identifiable, Equatable {
                 VStack(spacing: 24) {
                     Picker("Papierfarbe", selection: $color) { Text("Weiß").tag("#FFFFFF"); Text("Gelb").tag("#F7F6E9"); Text("Dunkel").tag("#3F3B3B") }.pickerStyle(.segmented)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 24) {
-                        ForEach(papers, id: \.0) { paper, title in Button { insert(paper, color); dismiss() } label: { VStack(spacing: 12) { PaperTemplatePreview(paper: paper, color: color).frame(width: 95, height: 135); Text(title).font(.system(size: 13)) } } }
+                        ForEach(papers, id: \.0) { paper, title in Button { insert(paper, color); dismiss() } label: { VStack(spacing: 12) { PaperTemplatePreview(paper: paper, color: color).frame(width: 95, height: 135); Text(title).font(.reference(13)) } } }
                     }
                     if !customStore.templates.isEmpty {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("EIGENE VORLAGEN").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            Text("EIGENE VORLAGEN").font(.reference(11, .semibold)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading)
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 120))], spacing: 20) {
                                 ForEach(customStore.templates) { tpl in
                                     Button {
@@ -125,7 +125,7 @@ struct PageMediaRequest: Identifiable, Equatable {
                                             CustomTemplateThumbnail(url: customStore.fileURL(for: tpl)).frame(width: 95, height: 135)
                                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                                                 .overlay { RoundedRectangle(cornerRadius: 4).stroke(Theme.border, lineWidth: 1) }
-                                            Text(tpl.title).font(.system(size: 13)).lineLimit(1)
+                                            Text(tpl.title).font(.reference(13)).lineLimit(1)
                                         }
                                     }
                                 }

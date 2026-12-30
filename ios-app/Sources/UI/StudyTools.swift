@@ -85,7 +85,7 @@ import FoundationModels
             }
             Text(assistant.status).font(.caption).foregroundStyle(Theme.secondary)
             if !assistant.pageText.isEmpty {
-                ScrollView { Text(assistant.pageText).font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                ScrollView { Text(assistant.pageText).font(.reference(13)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
                     .frame(maxHeight: 160).padding(10).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 10))
             }
             if !math {
@@ -109,7 +109,7 @@ struct WritingAidsView: View {
     @Binding var settings: ToolSettings
     var body: some View {
         VStack(spacing: 0) {
-            Text("Schreibhilfen").font(.system(size: 15, weight: .semibold)).frame(height: 44)
+            Text("Schreibhilfen").font(.reference(15, .semibold)).frame(height: 44)
             Form {
                 Section {
                     Toggle("Zum Formen halten", isOn: $settings.holdForShapes)

@@ -11,7 +11,7 @@ struct PageAddPopover: View {
     var body: some View {
         VStack(spacing: 0) {
             Text("Seite hinzufügen")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold)).referenceTracking(17)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
@@ -21,9 +21,9 @@ struct PageAddPopover: View {
                         .pickerStyle(.segmented)
                         .frame(height: 32)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Neue Vorlagen").font(.system(size: 15, weight: .semibold))
+                        Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15)
                         Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
-                            .font(.system(size: 12))
+                            .font(.reference(12))
                             .foregroundStyle(PopoverPalette.secondaryText)
                     }
                     .padding(.horizontal, 6)
@@ -40,7 +40,7 @@ struct PageAddPopover: View {
                                                 .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
                                         }
                                     Text(title)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.reference(12))
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.85)
                                 }
@@ -78,7 +78,7 @@ struct PageAddPopover: View {
     }
     private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16) }
     private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true) -> some View {
-        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.system(size: 15)); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.reference(15)).referenceTracking(15); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -116,7 +116,7 @@ struct ExportPopover: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(Self.title)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold)).referenceTracking(17)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 56)
@@ -215,7 +215,7 @@ struct ExportPopover: View {
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 13, weight: .regular))
+                .font(.reference(13))
                 .foregroundStyle(PopoverPalette.secondaryText)
                 .padding(.leading, 14)
             VStack(spacing: 0) {
@@ -240,7 +240,7 @@ struct ExportPopover: View {
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
             Text(title)
-                .font(.system(size: 15, weight: .regular))
+                .font(.reference(15)).referenceTracking(15)
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.88)
@@ -264,11 +264,11 @@ struct ExportPopover: View {
                 .frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.reference(15)).referenceTracking(15)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.leading)
                 Text(subtitle)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.reference(13.5))
                     .foregroundStyle(PopoverPalette.secondaryText)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -338,7 +338,7 @@ struct DocumentMorePopover: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(Self.title)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold)).referenceTracking(17)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: Metrics.header)
@@ -432,7 +432,7 @@ struct DocumentMorePopover: View {
                                         .frame(width: 20, height: 20)
                                         .frame(width: 24, height: 24)
                                     Text("Bestimmte Objekte löschen")
-                                        .font(.system(size: 15, weight: .regular))
+                                        .font(.reference(15)).referenceTracking(15)
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.88)
@@ -504,18 +504,18 @@ struct DocumentMorePopover: View {
                             }
                             divider()
                             Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly)
-                                .font(.system(size: 15, weight: .regular))
+                                .font(.reference(15))
                                 .padding(.horizontal, 16)
                                 .frame(height: Metrics.row)
                             divider()
                             Toggle("Mit Finger zeichnen", isOn: finger)
-                                .font(.system(size: 15, weight: .regular))
+                                .font(.reference(15))
                                 .padding(.horizontal, 16)
                                 .frame(height: Metrics.row)
                             if let horizontalPaging {
                                 divider()
                                 Toggle("Horizontales Blättern", isOn: horizontalPaging)
-                                    .font(.system(size: 15, weight: .regular))
+                                    .font(.reference(15))
                                     .padding(.horizontal, 16)
                                     .frame(height: Metrics.row)
                             }
@@ -601,7 +601,7 @@ struct DocumentMorePopover: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Color(referenceHex: "#98989E"))
             .padding(.leading, 14)
     }
@@ -620,14 +620,14 @@ struct DocumentMorePopover: View {
                 .foregroundStyle(tint)
                 .frame(width: 24, height: 24)
             Text(title)
-                .font(.system(size: 15, weight: .regular))
+                .font(.reference(15)).referenceTracking(15)
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.88)
             Spacer(minLength: 0)
             if let trailingText {
                 Text(trailingText)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.reference(14))
                     .foregroundStyle(PopoverPalette.secondaryText)
             }
             if chevron {
@@ -678,7 +678,7 @@ struct ReferenceRowLabel: View {
         HStack(spacing: 12) {
             if let asset { OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 20) }
             else if let system { Image(systemName: system).font(.system(size: 18)).frame(width: 20) }
-            Text(title).font(.system(size: 15)); Spacer()
+            Text(title).font(.reference(15)).referenceTracking(15); Spacer()
         }.padding(.horizontal, 14).frame(height: 44.5).contentShape(Rectangle())
     }
 }

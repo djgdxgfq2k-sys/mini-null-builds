@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The one lecture control in the toolbar: tap starts or stops listening, holding opens every other action.
-/// A 5 pt dot shows the state; there is no floating bar.
+/// While it listens it wears the selected-tool look; there is no floating bar.
 @MainActor struct LectureAudioButton: View {
     let companion: CompanionController
     let openRecordings: () -> Void
@@ -13,13 +13,11 @@ import SwiftUI
         Menu {
             LectureMenuItems(controller: companion, openRecordings: openRecordings, afterPopovers: afterPopovers)
         } label: {
-            OriginalIcon(name: "navbar/microphone", size: 36)
+            OriginalIcon(name: "mediaAndDevices/microphone-01", size: 24)
+                .foregroundStyle(status.listening ? EditorColors.selectedInk : Color.white)
                 .frame(width: 36, height: 36)
-                .overlay(alignment: .bottomTrailing) {
-                    Circle().fill(status.tone == .idle ? Color.white.opacity(0.45) : status.tone.color)
-                        .frame(width: 5, height: 5).offset(x: -5, y: -5)
-                }
-                .frame(width: 44, height: 44)
+                .background(status.listening ? EditorColors.selectedPill : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(width: 40, height: 44)
         } primaryAction: {
             afterPopovers { companion.setListening(!status.listening) }
         }

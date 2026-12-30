@@ -77,26 +77,21 @@ struct ShapeContextToolbar: View {
 
     @ViewBuilder
     private func shapeGlyph(_ shape: GeometricShape) -> some View {
-        if OriginalAssets.image(shape.asset, in: OriginalAssets.toolbar) != nil {
+        if OriginalAssets.image(shape.asset, in: OriginalAssets.toolbar) != nil || EditorGlyph.kind(for: shape.asset) != nil {
             OriginalIcon(name: shape.asset, size: 24)
         } else {
             switch shape {
-            case .freehand:
-                Image(systemName: "square.on.circle")
-                    .font(.system(size: 16, weight: .regular))
-            case .elbow:
-                Image(systemName: "arrow.turn.down.right")
-                    .font(.system(size: 15, weight: .medium))
-            case .curve:
-                Image(systemName: "scribble")
-                    .font(.system(size: 16, weight: .medium))
+            case .freehand, .elbow, .curve:
+                EmptyView()
             case .rectangle:
                 Rectangle()
-                    .stroke(Color.white, lineWidth: 1.6)
+                    .fill(Color.white.opacity(0.22))
+                    .overlay { Rectangle().stroke(Color.white, lineWidth: 1.6) }
                     .frame(width: 17, height: 17)
             case .ellipse:
                 Circle()
-                    .stroke(Color.white, lineWidth: 1.6)
+                    .fill(Color.white.opacity(0.22))
+                    .overlay { Circle().stroke(Color.white, lineWidth: 1.6) }
                     .frame(width: 18, height: 18)
             case .triangle:
                 ShapeOutlineTriangle()
@@ -154,8 +149,8 @@ private struct ShapeOutlineDiamond: Shape {
 struct StrokeOptionsPopover: View {
     @Binding var settings: ToolSettings
     var presetIndex: Int? = nil
-    private let popoverSurface = Theme.surface
-    private let cardSurface = Theme.card
+    private let popoverSurface = EditorColors.popover
+    private let cardSurface = EditorColors.card
     private let activeBlue = Theme.activeBlue
     private var supportsPattern: Bool { settings.tool != .marker }
     private var widthSectionTitle: String {
@@ -167,60 +162,103 @@ struct StrokeOptionsPopover: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            Text("Stricheinstellungen")
-                .font(.system(size: 17, weight: .semibold))
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-            if supportsPattern {
-                HStack(spacing: 8) {
-                    ForEach(StrokePattern.allCases, id: \.self) { pattern in
-                        let selected = settings.strokePattern == pattern
-                        Button { settings.strokePattern = pattern } label: {
-                            VStack(spacing: 18) {
-                                Path { path in path.move(to: CGPoint(x: 0, y: 2)); path.addLine(to: CGPoint(x: 24, y: 2)) }
-                                    .stroke(activeBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: pattern == .solid ? [] : (pattern == .dashed ? [4.5, 3] : [0.5, 3.5])))
-                                    .frame(width: 24, height: 4)
-                                Text(pattern.rawValue)
-                                    .font(.system(size: 11, weight: selected ? .medium : .regular))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 78)
-                            .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        }
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            }
+            header
+            if supportsPattern { patternCards }
             Text(widthSectionTitle)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12))
                 .foregroundStyle(Theme.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, supportsPattern ? 22 : 8)
-            HStack(spacing: 14) {
-                Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), Double(settings.width / 2.83464567)))
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .frame(width: 62, alignment: .leading)
-                ReferenceSlider(value: Binding(get: { Double(settings.width / 2.83464567) }, set: { value in settings.width = CGFloat(value) * 2.83464567; if let presetIndex, settings.widthPresets.indices.contains(presetIndex) { settings.widthPresets[presetIndex] = settings.width } }), range: settings.tool == .marker ? 0.5...10 : 0.05...3, tapered: true)
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 54)
-            .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 18)
+                .frame(height: 16)
+                .padding(.horizontal, 27.5)
+                .padding(.top, supportsPattern ? 31.5 : 4)
+            widthRow
         }
-        .frame(width: 328)
+        .frame(width: 320)
         .foregroundStyle(.white)
         .background(popoverSurface)
         .presentationBackground(popoverSurface)
         .presentationCompactAdaptation(.popover)
         .buttonStyle(.solidPlain)
+    }
+
+    private var header: some View {
+        ZStack(alignment: .leading) {
+            Text("Stricheinstellungen")
+                .font(.reference(17, .semibold))
+                .frame(maxWidth: .infinity)
+            Menu {
+                Button("Standardstärken wiederherstellen", systemImage: "arrow.counterclockwise") { resetWidths() }
+            } label: {
+                OriginalIcon(name: "newToolbar/tool_settings", size: 24)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
+            }
+            .accessibilityLabel("Stärken zurücksetzen")
+            .padding(.leading, 10)
+        }
+        .frame(height: 64)
+    }
+
+    private func resetWidths() {
+        let presets: [CGFloat] = settings.tool == .marker ? PenWidthModel.markerPresets
+            : (settings.tool == .pencil ? PenWidthModel.pencilPresets : PenWidthModel.penPresets)
+        settings.widthPresets = presets
+        settings.width = presets[presetIndex.map { min(2, max(0, $0)) } ?? 1]
+    }
+
+    private var patternCards: some View {
+        HStack(spacing: 1.5) {
+            ForEach(StrokePattern.allCases, id: \.self) { pattern in
+                patternCard(pattern)
+            }
+        }
+        .padding(.horizontal, 12.5)
+        .padding(.top, 13)
+    }
+
+    private func patternCard(_ pattern: StrokePattern) -> some View {
+        let selected: Bool = settings.strokePattern == pattern
+        let dash: [CGFloat] = pattern == .solid ? [] : (pattern == .dashed ? [4.5, 3] : [0.5, 3.5])
+        let style = StrokeStyle(lineWidth: 2, lineCap: .round, dash: dash)
+        return Button { settings.strokePattern = pattern } label: {
+            VStack(spacing: 28) {
+                Path { path in path.move(to: CGPoint(x: 0, y: 2)); path.addLine(to: CGPoint(x: 17, y: 2)) }
+                    .stroke(activeBlue, style: style)
+                    .frame(width: 17, height: 4)
+                Text(pattern.rawValue)
+                    .font(.reference(11, selected ? .medium : .regular))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .frame(width: 52)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 92.5)
+            .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .accessibilityLabel(pattern.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var widthRow: some View {
+        let value = Binding<Double>(get: { Double(settings.width / 2.83464567) }, set: { setWidth(millimetres: $0) })
+        let range: ClosedRange<Double> = settings.tool == .marker ? 0.5...10 : 0.05...3
+        return HStack(spacing: 12) {
+            Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), value.wrappedValue))
+                .font(.reference(13).monospacedDigit())
+                .frame(width: 58, alignment: .leading)
+            ReferenceSlider(value: value, range: range, tapered: true)
+        }
+        .padding(.leading, 30)
+        .padding(.trailing, 22)
+        .frame(height: 44)
+        .padding(.top, 8)
+        .padding(.bottom, 17)
+    }
+
+    private func setWidth(millimetres: Double) {
+        settings.width = CGFloat(millimetres) * 2.83464567
+        if let presetIndex, settings.widthPresets.indices.contains(presetIndex) { settings.widthPresets[presetIndex] = settings.width }
     }
 }
 

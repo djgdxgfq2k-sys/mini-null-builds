@@ -1,50 +1,17 @@
 import SwiftUI
 
+/// The round chevron of row 3: the writing tools without a slot of their own.
 struct WritingToolMenu: View {
     let pencil: () -> Void
     let customize: () -> Void
     var tape: () -> Void = {}
-    private let popoverSurface = Theme.surface
-    private let cardSurface = Theme.card
-    private let dividerColor = Theme.divider
 
     var body: some View {
-        VStack(spacing: 14) {
-            Text("Schreibwerkzeug").font(.system(size: 17, weight: .semibold)).frame(height: 32)
-            VStack(spacing: 0) {
-                Button(action: pencil) { row("Bleistift", asset: "newToolbar/writing_tools/tools/pencil") }
-                Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
-                Button(action: tape) { row(EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape") }
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
-            Button(action: customize) {
-                HStack(spacing: 12) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .light)).foregroundStyle(.white).frame(width: 24)
-                    Text("Werkzeugleiste anpassen").font(.system(size: 15))
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
-                }
-                .padding(.horizontal, 14)
-                .frame(height: 48)
-                .contentShape(Rectangle())
-            }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
-        }
-        .padding(16)
-        .frame(width: 320)
-        .foregroundStyle(.white)
-        .background(popoverSurface)
-        .presentationBackground(popoverSurface)
-        .presentationCompactAdaptation(.popover)
-        .buttonStyle(.solidPlain)
+        EditorMenuPopover(title: "Schreibwerkzeug", rows: rows, customize: customize)
     }
-    private func row(_ label: String, asset: String) -> some View {
-        HStack(spacing: 12) {
-            OriginalIcon(name: asset, size: 24).foregroundStyle(.white)
-            Text(label).font(.system(size: 15))
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 48)
-        .contentShape(Rectangle())
+    private var rows: [EditorMenuRow] {
+        [EditorMenuRow(title: "Bleistift", asset: "newToolbar/writing_tools/tools/pencil", action: pencil),
+         EditorMenuRow(title: EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape", action: tape)]
     }
 }
 

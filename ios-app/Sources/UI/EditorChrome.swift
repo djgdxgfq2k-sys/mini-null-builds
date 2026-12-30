@@ -28,7 +28,7 @@ enum ContextRow: Hashable {
     }
     var width: CGFloat {
         switch self {
-        case .ink: return 290
+        case .ink: return InkRowLayout.fullWidth
         case .eraser: return 362
         case .shapes: return 459
         case .text: return 500

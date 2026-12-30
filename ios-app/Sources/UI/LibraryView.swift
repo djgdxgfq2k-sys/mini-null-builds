@@ -233,14 +233,14 @@ import PhotosUI
             let docked: Bool = sidebarShown && geo.size.width > 800
             HStack(spacing: 0) {
                 if docked {
-                    sidebar.frame(width: ReferenceLayout.sidebar).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 26))
+                    sidebar.frame(width: ReferenceLayout.sidebar).background(sidebarBackground)
                         .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.1), lineWidth: 0.75) }
                         .padding(.leading, 10).padding(.bottom, 10)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     topChrome
                     if folder == nil {
-                        Text(heading).font(.system(size: 32, weight: .bold)).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
+                        Text(heading).font(.reference(32, .medium, fallback: .system(size: 32, weight: .bold))).referenceTracking(32).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
                     }
                     libraryToolbar.padding(.top, folder == nil ? 0 : 22)
                     if searchShown {
@@ -278,6 +278,16 @@ import PhotosUI
                 .onDisappear { contentSearchTask?.cancel() }
         }.coordinateSpace(name: "library").background(Theme.library.ignoresSafeArea())
     }
+    /// Flat #0F0F0F panel with the faint glow the original shows at its right edge, 300 pt down the screen.
+    private var sidebarBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 26)
+        return shape.fill(Theme.sidebar)
+            .overlay {
+                RadialGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0)], center: UnitPoint(x: 1, y: 0.4), startRadius: 0, endRadius: 190)
+                    .clipShape(shape)
+                    .allowsHitTesting(false)
+            }
+    }
     private var topChrome: some View {
         HStack(spacing: 12) {
             if !sidebarShown { Button { sidebarShown = true } label: { roundChromeLabel("sidebar.left") }.accessibilityLabel("Seitenleiste einblenden") }
@@ -304,7 +314,7 @@ import PhotosUI
         .overlay { headerTitle }
     }
     @ViewBuilder private var headerTitle: some View {
-        if folder != nil { Text(heading).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
+        if folder != nil { Text(heading).font(.reference(17, .semibold)).referenceTracking(17).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
     }
     private func roundChromeLabel(_ symbol: String) -> some View {
         Image(systemName: symbol).frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle())
@@ -332,7 +342,7 @@ import PhotosUI
         Button { activeMenu = activeMenu == .filter ? nil : .filter } label: {
             HStack(spacing: 12) {
                 filterIcon.frame(width: 20)
-                Text(filter).font(.system(size: 15))
+                Text(filter).font(.reference(15)).referenceTracking(15)
             }.frame(height: 36).contentShape(Rectangle())
         }
         .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
@@ -342,7 +352,7 @@ import PhotosUI
     }
     private var emptyTrashButton: some View {
         Button { confirmingEmptyTrash = true } label: {
-            Label("Papierkorb leeren", systemImage: "trash.slash").font(.system(size: 14, weight: .medium))
+            Label("Papierkorb leeren", systemImage: "trash.slash").font(.reference(14, .medium))
                 .padding(.horizontal, 12).frame(height: 36)
                 .background(Color(hex: "#8E2E27"), in: Capsule())
         }
@@ -351,7 +361,7 @@ import PhotosUI
         Button { newPopover.toggle() } label: {
             HStack(spacing: 8.5) {
                 Image(systemName: "plus").resizable().scaledToFit().frame(width: 16, height: 16).accessibilityHidden(true)
-                Text("Neu").font(.system(size: 15))
+                Text("Neu").font(.reference(15)).referenceTracking(15)
             }.frame(width: 88, height: 36).background(Theme.libraryAccent, in: Capsule())
         }
         .goodnotesPopover(isPresented: $newPopover, arrowEdge: .top) { newDocumentMenu }
@@ -398,7 +408,7 @@ import PhotosUI
     private var selectionToolbar: some View {
         HStack(spacing: 16) {
             Button("Abbrechen") { selecting = false; selectedIDs.removeAll() }
-            Text("\(visibleSelectedIDs.count) ausgewählt").font(.system(size: 13)).foregroundStyle(Theme.secondary)
+            Text("\(visibleSelectedIDs.count) ausgewählt").font(.reference(13)).foregroundStyle(Theme.secondary)
             Spacer()
             Button("Alle auswählen") { selectedIDs = Set(visible.map(\.id)) }
             if trash {
@@ -428,11 +438,11 @@ import PhotosUI
                 } label: { Image(systemName: "square.and.arrow.up") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl exportieren")
                 Button { for id in visibleSelectedIDs { store.trash(id) }; selectedIDs.removeAll(); selecting = false } label: { Image(systemName: "trash") }.disabled(visibleSelectedIDs.isEmpty).accessibilityLabel("Auswahl in Papierkorb")
             }
-        }.font(.system(size: 15)).foregroundStyle(Theme.accent)
+        }.font(.reference(15)).foregroundStyle(Theme.accent)
     }
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack { Spacer(); Button { sidebarShown = false } label: { Image(systemName: "sidebar.left").font(.system(size: 19.5)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 8)
+            HStack { Spacer(); Button { sidebarShown = false } label: { Image(systemName: "sidebar.left").font(.system(size: 19.5)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 10)
             sideButton("Dokumente", symbol: "folder.fill", selected: !favorites && !trash && librarySection == nil) { navigate() }
             sideButton("Favoriten", symbol: "bookmark", selected: favorites) { navigate(favorites: true) }
             sideButton("Geteilt", symbol: "person.2", selected: librarySection == "Geteilt") { navigate(); librarySection = "Geteilt" }
@@ -445,12 +455,25 @@ import PhotosUI
             HStack(spacing: 8.5) {
                 if let asset = ["Dokumente": "documents", "Favoriten": "favorite", "Geteilt": "shared-documents", "Marketplace": "marketplace"][title] {
                     // The tint only reaches the system-symbol fallback; catalog art keeps its own colours.
-                    OriginalIcon(name: "tabbar/" + asset + (selected ? "-active" : ""), catalog: OriginalAssets.icons, size: 24, original: true)
+                    sidebarIcon(title, asset: "tabbar/" + asset + (selected ? "-active" : ""), selected: selected)
                         .foregroundStyle(selected ? Self.sidebarTint(title) : Color.white)
                 } else { Image(systemName: symbol).font(.system(size: 22)).frame(width: 23) }
-                Text(title).font(.system(size: 15, weight: selected ? .semibold : .regular)); Spacer()
+                Text(title).font(.reference(15, selected ? .medium : .regular)).referenceTracking(15); Spacer()
             }.padding(.horizontal, 17).frame(height: 48).foregroundStyle(.white).background(selected ? Theme.selectedRow : .clear, in: Capsule())
         }.padding(.horizontal, 16)
+    }
+    /// Catalog art when available. The favourites stand-in adds the star that SF's bookmark lacks.
+    private func sidebarIcon(_ title: String, asset: String, selected: Bool) -> some View {
+        Group {
+            if title == "Favoriten" && OriginalAssets.image(asset, in: OriginalAssets.icons) == nil {
+                ZStack {
+                    Image(systemName: selected ? "bookmark.fill" : "bookmark").font(.system(size: 20, weight: .light))
+                    Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(selected ? Color(referenceHex: "#D4B7EA") : Color.white).offset(y: -2.5)
+                }.frame(width: 24, height: 24).accessibilityHidden(true)
+            } else {
+                OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 24, original: true)
+            }
+        }
     }
     private static func sidebarTint(_ title: String) -> Color {
         switch title {
@@ -598,9 +621,9 @@ import PhotosUI
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
             cardTitle(item)
             if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
-                Text(snippet).font(.system(size: 10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
+                Text(snippet).font(.reference(10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
             }
-            Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 8.75)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1).frame(height: 10.5).padding(.top, 4)
+            Text(Theme.libraryDate.string(from: item.modified)).font(.reference(9.75, .regular, fallback: .system(size: 8.75))).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1).frame(height: 10.5).padding(.top, 4)
         }
         .background(alignment: .top) { pressedCard(item) }
         .scaleEffect(heroZoomingItemID == item.id && isHeroZoomed ? 1.06 : 1.0)
@@ -685,7 +708,7 @@ import PhotosUI
                     if trash {
                         HStack {
                             Text(item.title)
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.reference(16, .semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
@@ -709,7 +732,7 @@ import PhotosUI
                         } label: {
                             HStack {
                                 Text(item.title)
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.reference(16, .semibold))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
@@ -797,7 +820,7 @@ import PhotosUI
                     .foregroundStyle(foreground)
                     .frame(width: 24, alignment: .center)
                 Text(label)
-                    .font(.system(size: 15.5, weight: .regular))
+                    .font(.reference(15.5))
                     .foregroundStyle(foreground)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -1002,7 +1025,7 @@ import PhotosUI
         VStack(spacing: 0) {
             ZStack {
                 Text("Speicherort wählen")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.reference(17, .semibold))
                     .foregroundStyle(.white)
                 HStack {
                     Button(action: onCancel) {
@@ -1028,11 +1051,11 @@ import PhotosUI
                 itemPreview
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item?.title ?? "\(selectedIDs.count) Elemente")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.reference(16, .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                     Text(currentLocationLabel)
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.reference(13))
                         .foregroundStyle(Color(hex: "#8E8E93"))
                         .lineLimit(1)
                 }
@@ -1047,7 +1070,7 @@ import PhotosUI
                     .foregroundStyle(Color(hex: "#8E8E93"))
                 TextField("", text: $searchQuery, prompt: Text("Suchen").foregroundStyle(Color(hex: "#8E8E93")))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 16))
+                    .font(.reference(16))
                     .foregroundStyle(.white)
                     .autocorrectionDisabled()
                 if !searchQuery.isEmpty {
@@ -1074,7 +1097,7 @@ import PhotosUI
                 LazyVStack(spacing: 8) {
                     if destinations.isEmpty {
                         Text("Keine Ordner gefunden")
-                            .font(.system(size: 15))
+                            .font(.reference(15))
                             .foregroundStyle(Color(hex: "#8E8E93"))
                             .frame(maxWidth: .infinity)
                             .padding(.top, 32)
@@ -1090,7 +1113,7 @@ import PhotosUI
                                         .foregroundStyle(Color(hex: "#3DA6FF"))
                                         .frame(width: 24, alignment: .center)
                                     Text(destination.title)
-                                        .font(.system(size: 16, weight: .regular))
+                                        .font(.reference(16))
                                         .foregroundStyle(.white)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
@@ -1188,8 +1211,8 @@ private struct LibraryEmptyState: View {
         VStack(spacing: 0) {
             Image(systemName: symbol).font(.system(size: 72, weight: .light)).foregroundStyle(color)
                 .frame(height: 104).symbolRenderingMode(.hierarchical)
-            Text(title).font(.system(size: 15, weight: .semibold)).padding(.top, 18)
-            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(maxWidth: 310).padding(.top, 8)
+            Text(title).font(.reference(15, .semibold)).padding(.top, 18)
+            Text(detail).font(.reference(12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(maxWidth: 310).padding(.top, 8)
         }.frame(maxWidth: .infinity)
     }
 }

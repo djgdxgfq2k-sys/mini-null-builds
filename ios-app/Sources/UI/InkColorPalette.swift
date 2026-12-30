@@ -73,67 +73,146 @@ struct InkColorSwatch: View {
     }
 }
 
-/// Three colour slots per tool. Picking a new colour replaces the slot that was active, so the other two stay.
+/// Twelve colour slots per tool. Picking a new colour replaces the slot that was active, so the others stay.
 enum InkColorSlots {
-    static let count = 3
+    static let count = 12
     static func key(_ tool: EditorTool, tape: Bool) -> String { "nullmini.colorSlots." + (tape ? "tape" : tool.rawValue) }
 
+    static let penDefaults: [String] = [
+        "#000000", "#F33E3E", "#53A9FF", "#4CC64D", "#FFFFFF", "#000001",
+        "#F6C91C", "#FFFFFF", "#CCCCCB", "#5E5E5E", "#8FD3BD", "#273A49"
+    ]
+    static let highlighterDefaults: [String] = [
+        "#8F902C", "#42942A", "#3B8695", "#000000", "#FE0100", "#933E7D",
+        "#FF0000", "display-p3:#EFCB4A", "#FF9F40", "#FF6FA8", "#54AAFE", "#4CC74F"
+    ]
+
     static func defaults(_ tool: EditorTool, tape: Bool) -> [String] {
-        if tape { return Array(ToolPalettes.tape.prefix(count)) }
+        if tape { return filled(ToolPalettes.tape) }
         switch tool {
-        case .pen: return ["#000001", Theme.inks[1], Theme.inks[0]]   // black, blue, red
-        default: return Array(ToolPalettes.colors(for: tool).prefix(count))
+        case .marker: return highlighterDefaults
+        case .pencil: return filled(ToolPalettes.pencil)
+        default: return penDefaults
         }
     }
-    static func updated(_ slots: [String], from old: String?, to new: String) -> [String] {
-        guard !slots.contains(new) else { return slots }
+    private static func filled(_ base: [String]) -> [String] {
+        Array((base + penDefaults).prefix(count))
+    }
+
+    /// The same colour, however it is written (sRGB hex or a Display P3 string).
+    static func same(_ a: String, _ b: String) -> Bool {
+        if a.caseInsensitiveCompare(b) == .orderedSame { return true }
+        let x = components(a), y = components(b)
+        return abs(x.red - y.red) < 0.015 && abs(x.green - y.green) < 0.015 && abs(x.blue - y.blue) < 0.015
+    }
+    private static func components(_ hex: String) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(hex: hex).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return (red, green, blue)
+    }
+
+    static func updated(_ slots: [String], from old: String?, to new: String, at preferred: Int? = nil) -> [String] {
+        guard !slots.contains(where: { same($0, new) }) else { return slots }
         var next = slots
-        let index = old.flatMap { slots.firstIndex(of: $0) } ?? max(0, slots.count - 1)
+        let previous: Int? = old.flatMap { value in slots.firstIndex(where: { same($0, value) }) }
+        let index: Int = preferred ?? previous ?? max(0, slots.count - 1)
         if next.indices.contains(index) { next[index] = new } else { next = [new] }
         return next
     }
+
+    /// Keeps the colours of an earlier, shorter row in front and appends the defaults it lacks.
+    static func migrated(_ saved: [String], fallback: [String]) -> [String] {
+        var missing = fallback
+        for color in saved {
+            if let index = missing.firstIndex(where: { same($0, color) }) { missing.remove(at: index) }
+        }
+        return Array((saved + missing).prefix(count))
+    }
+
     static func load(_ key: String, fallback: [String], from defaults: UserDefaults = .standard) -> [String] {
-        guard let saved = defaults.stringArray(forKey: key), saved.count == count else { return fallback }
-        return saved
+        guard let saved = defaults.stringArray(forKey: key), !saved.isEmpty else { return fallback }
+        return saved.count == count ? saved : migrated(saved, fallback: fallback)
     }
 }
 
-/// The colour part of the floating capsule. Give it `.id(InkColorSlots.key(…))` so each tool keeps its own slots.
+/// The colour part of the floating capsule; only it scrolls. Give it `.id(InkColorSlots.key(…))` so each
+/// tool keeps its own slots.
 struct InkColorSlotRow: View {
     @Binding var settings: ToolSettings
     private let isTape: Bool
     private let key: String
-    private let openPalette: () -> Void
+    private let width: CGFloat
+    @Binding private var paletteOpen: Bool
+    private let willOpen: () -> Void
     @State private var slots: [String]
+    /// The slot last tapped; tells two slots of the same colour apart.
+    @State private var picked: Int?
+    /// The swatch the palette hangs on: it stays put while the palette changes the colour.
+    @State private var paletteAnchor: Int?
 
-    init(settings: Binding<ToolSettings>, isTape: Bool, openPalette: @escaping () -> Void) {
-        _settings = settings; self.isTape = isTape; self.openPalette = openPalette
+    init(settings: Binding<ToolSettings>, isTape: Bool, width: CGFloat, paletteOpen: Binding<Bool>, willOpen: @escaping () -> Void) {
+        _settings = settings; _paletteOpen = paletteOpen
+        self.isTape = isTape; self.width = width; self.willOpen = willOpen
         let tool = settings.wrappedValue.tool
-        key = InkColorSlots.key(tool, tape: isTape)
-        let saved = InkColorSlots.load(key, fallback: InkColorSlots.defaults(tool, tape: isTape))
-        _slots = State(initialValue: InkColorSlots.updated(saved, from: nil, to: isTape ? settings.wrappedValue.tapeColor : settings.wrappedValue.color))
+        let slotKey = InkColorSlots.key(tool, tape: isTape)
+        key = slotKey
+        let saved = InkColorSlots.load(slotKey, fallback: InkColorSlots.defaults(tool, tape: isTape))
+        let current = isTape ? settings.wrappedValue.tapeColor : settings.wrappedValue.color
+        _slots = State(initialValue: InkColorSlots.updated(saved, from: nil, to: current))
     }
 
     private var active: String { isTape ? settings.tapeColor : settings.color }
 
+    private var selectedIndex: Int? {
+        if let picked, slots.indices.contains(picked), InkColorSlots.same(slots[picked], active) { return picked }
+        return slots.firstIndex(where: { InkColorSlots.same($0, active) })
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(slots, id: \.self) { color in
-                let selected = active == color
-                Button {
-                    if selected { openPalette() } else if isTape { settings.tapeColor = color } else { settings.color = color }
-                } label: {
-                    InkColorSwatch(color: color, selected: selected, diameter: 20, ring: Color(referenceHex: "#484A4D"))
-                        .frame(width: 44, height: 44)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(Array(slots.enumerated()), id: \.offset) { index, color in
+                        swatch(index, color: color).id(index)
+                    }
                 }
-                .accessibilityLabel("Farbe \(color)")
-                .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
-                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+            .frame(width: width, height: 44)
+            .onAppear {
+                if let index = selectedIndex, CGFloat(index + 1) * 44 > width { proxy.scrollTo(index, anchor: .trailing) }
             }
         }
         .onChange(of: active) { old, new in
-            slots = InkColorSlots.updated(slots, from: old, to: new)
+            // The tapped slot only counts while it still holds the colour that is being replaced.
+            let held: Int? = picked.flatMap { slots.indices.contains($0) && InkColorSlots.same(slots[$0], old) ? $0 : nil }
+            slots = InkColorSlots.updated(slots, from: old, to: new, at: held)
             UserDefaults.standard.set(slots, forKey: key)
+        }
+    }
+
+    private func swatch(_ index: Int, color: String) -> some View {
+        let selected: Bool = selectedIndex == index
+        let shown = Binding<Bool>(get: { paletteAnchor == index && paletteOpen && !isTape }, set: { if !$0 && paletteAnchor == index { paletteOpen = false } })
+        return Button { tap(index, color: color, selected: selected) } label: {
+            InkColorSwatch(color: color, selected: selected, diameter: 20, ring: EditorColors.selectedWidth)
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Farbe \(color)")
+        .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .goodnotesPopover(isPresented: shown) { InkColorPalette(settings: $settings) }
+    }
+
+    private func tap(_ index: Int, color: String, selected: Bool) {
+        if selected {
+            guard !isTape else { return }
+            willOpen()
+            picked = index
+            paletteAnchor = index
+            paletteOpen = true
+        } else {
+            picked = index
+            if isTape { settings.tapeColor = color } else { settings.color = color }
         }
     }
 }
@@ -160,8 +239,8 @@ struct InkColorSlotRow: View {
     private var colors: [String] { tab == 0 ? presetsForTool + palette.saved.filter { !presetsForTool.contains($0) } : (tab == 1 ? palette.saved : palette.recent) }
     private var title: String {
         if settings.tool == .marker { return "Textmarker-Farbe" }
-        if [.shapes, .geometry, .elements].contains(settings.tool) { return "Farbe" }
-        return settings.penStyle == .fountain ? "Füller-Farbe" : "Stift-Farbe"
+        if [.geometry, .elements].contains(settings.tool) { return "Farbe" }
+        return "Füller-Farbe"
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -169,8 +248,8 @@ struct InkColorSlotRow: View {
                 Button { custom = Color(hex: settings.color); customSheet = true } label: {
                     OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 38, height: 38).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
                 }.accessibilityLabel("Eigene Farbe auswählen")
-                Spacer(minLength: 0); Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.system(size: 15, weight: .medium)).padding(.horizontal, 14).frame(height: 36).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
+                Spacer(minLength: 0); Text(title).font(.reference(17, .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
+                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.reference(15, .medium)).padding(.horizontal, 14).frame(height: 36).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
             }.padding(.horizontal, 14).padding(.vertical, 10)
             Picker("Farbpalette", selection: $tab) { Text("Voreinstellungen").tag(0); Text("Angepasst").tag(1); Text("Vorherige").tag(2) }.pickerStyle(.segmented).frame(height: 32).padding(.horizontal, 25).padding(.top, 12)
             ScrollView {
@@ -195,7 +274,7 @@ struct InkColorSlotRow: View {
                     Toggle("Farbig ausfüllen", isOn: $settings.fillShapes).frame(height: 32).tint(Theme.toggleGreen)
                     HStack { Text("Deckkraft"); Spacer(); Text("\(Int(settings.fillOpacity * 100))%").font(.system(size: 11)) }.frame(height: 14)
                     ReferenceSlider(value: $settings.fillOpacity).frame(height: 32)
-                }.font(.system(size: 14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)
+                }.font(.reference(14)).padding(.horizontal, 36).padding(.top, 17).padding(.bottom, 24)
             }
         }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).presentationBackground(popoverSurface).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
             .sheet(isPresented: $customSheet) {

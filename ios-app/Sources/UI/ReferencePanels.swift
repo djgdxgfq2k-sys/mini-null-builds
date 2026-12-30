@@ -10,7 +10,7 @@ struct ReferenceToolMenu: View {
     private let dividerColor = Theme.divider
     var body: some View {
         VStack(spacing: 14) {
-            Text(title).font(.system(size: 17, weight: .semibold)).padding(.top, 4)
+            Text(title).font(.reference(17, .semibold)).padding(.top, 4)
             VStack(spacing: 0) {
                 ForEach(entries.indices, id: \.self) { index in
                     Button { action(index) } label: {
@@ -19,7 +19,7 @@ struct ReferenceToolMenu: View {
                             Text(entries[index].0)
                             Spacer()
                         }
-                        .font(.system(size: 15))
+                        .font(.reference(15))
                         .padding(.horizontal, 16)
                         .frame(height: 48)
                         .contentShape(Rectangle())

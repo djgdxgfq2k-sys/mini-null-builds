@@ -43,7 +43,7 @@ struct LibraryFilterMenu: View {
                             .frame(width: 14, alignment: .center)
                             .opacity(value == selected ? 1 : 0)
                         Text(value)
-                            .font(.system(size: 15, weight: .regular))
+                            .font(.reference(13)).referenceTracking(13)
                             .foregroundStyle(.white)
                         Spacer(minLength: 0)
                     }
@@ -121,7 +121,7 @@ struct LibraryLayoutMenu: View {
                 .frame(width: 20, height: 20, alignment: .center)
                 .padding(.trailing, 10)
                 Text(title)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.reference(13)).referenceTracking(13)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -137,7 +137,7 @@ struct LibraryLayoutMenu: View {
 
 private extension View {
     func libraryMenuSurface() -> some View {
-        self.font(.system(size: 15, weight: .regular))
+        self.font(.reference(13))
             .foregroundStyle(.white)
             .buttonStyle(.solidPlain)
             .frame(width: 232)
@@ -183,17 +183,17 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
             // Card 1: Profile header
             HStack(spacing: 12) {
                 Text("NM")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.reference(14, .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 36, height: 36)
-                    .background(Color(hex: "#B85D3B"), in: Circle())
+                    .background(Color(hex: "display-p3:#9A5235"), in: Circle())
                 VStack(alignment: .leading, spacing: 4) {
                     Text("NullMini")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.reference(15, .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     Text("Lokal")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.reference(10, .bold))
                         .foregroundStyle(Theme.surface)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
@@ -250,7 +250,7 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
                     .foregroundStyle(.white)
                     .frame(width: 24, alignment: .center)
                 Text(title)
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.reference(16))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -285,10 +285,10 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
             menuPresented.toggle()
         } label: {
             Text("NM")
-                .font(.system(size: 13, weight: .medium))
+                .font(.reference(13.5))
                 .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
-                .background(Color(hex: "#B85D3B"), in: Circle())
+                .background(Color(hex: "display-p3:#9A5235"), in: Circle())
                 .frame(width: 54, height: 44)
         }
         .accessibilityLabel("Menü")

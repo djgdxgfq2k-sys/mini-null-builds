@@ -15,14 +15,15 @@ import SwiftUI
         XCTAssertNotEqual(EditorChromeLabels.assistant, "Goodnotes AI")
 
         XCTAssertEqual(EditorChromeLabels.drawShape, "Formen zeichnen")
-        XCTAssertEqual(EditorChromeLabels.tape, "Klebeband")
+        XCTAssertEqual(EditorChromeLabels.tape, "Tape")
         XCTAssertEqual(EditorChromeLabels.editMode, "Bearbeitungsmodus")
         XCTAssertEqual(EditorChromeLabels.readOnlyMode, "Nur lesen")
     }
 
     func testToolOptionsPanelTitlesUseGermanLabels() {
         var settings = ToolSettings()
-        XCTAssertEqual(ToolOptionsView.panelTitle(for: .shapes, settings: settings), "Formen zeichnen")
+        // The original shows this one title untranslated (IMG_0870).
+        XCTAssertEqual(ToolOptionsView.panelTitle(for: .shapes, settings: settings), "Draw Shape")
         XCTAssertEqual(ToolOptionsView.panelTitle(for: .eraser, settings: settings), "Radierertyp")
         XCTAssertEqual(ToolOptionsView.panelTitle(for: .lasso, settings: settings), "Lasso-Werkzeug")
 
@@ -30,7 +31,7 @@ import SwiftUI
         XCTAssertEqual(ToolOptionsView.panelTitle(for: .marker, settings: settings), "Textmarker")
 
         settings.tape = true
-        XCTAssertEqual(ToolOptionsView.panelTitle(for: .marker, settings: settings), "Klebeband")
+        XCTAssertEqual(ToolOptionsView.panelTitle(for: .marker, settings: settings), "Tape")
     }
 
     func testDocumentPopoversMatchGoodnotesGermanSections() {
@@ -55,7 +56,7 @@ import SwiftUI
         let initial = EditorEditModeTransition(readOnly: settings.readOnly)
         XCTAssertTrue(initial.showsDrawingTools)
         XCTAssertTrue(initial.showsFloatingControls)
-        XCTAssertEqual(initial.toolbarAssetName, "navbar/pen_selected")
+        XCTAssertEqual(initial.toolbarAssetName, "newToolbar/document_mode")
         XCTAssertEqual(initial.accessibilityLabel, "Bearbeitungsmodus")
         XCTAssertEqual(initial.accessibilityValue, "Aktiv")
 
@@ -65,7 +66,7 @@ import SwiftUI
         XCTAssertTrue(readOnly.readOnly)
         XCTAssertFalse(readOnly.showsDrawingTools)
         XCTAssertFalse(readOnly.showsFloatingControls)
-        XCTAssertEqual(readOnly.toolbarAssetName, "navbar/pen")
+        XCTAssertEqual(readOnly.toolbarAssetName, "newToolbar/document_mode")
         XCTAssertEqual(readOnly.accessibilityValue, "Nur lesen")
 
         // Toggling back restores editing mode and the drawing tool strip.
@@ -74,7 +75,7 @@ import SwiftUI
         XCTAssertFalse(restored.readOnly)
         XCTAssertTrue(restored.showsDrawingTools)
         XCTAssertTrue(restored.showsFloatingControls)
-        XCTAssertEqual(restored.toolbarAssetName, "navbar/pen_selected")
+        XCTAssertEqual(restored.toolbarAssetName, "newToolbar/document_mode")
         XCTAssertEqual(restored.accessibilityValue, "Aktiv")
     }
 

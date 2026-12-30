@@ -132,7 +132,7 @@ struct ZoomPanel: View {
                     Menu {
                         ForEach([2.0, 3.0, 4.0, 5.0], id: \.self) { m in Button("\(Int(m))×") { state.magnification = m } }
                     } label: {
-                        Text("\(Int(state.magnification))×").font(.system(size: 15, weight: .semibold))
+                        Text("\(Int(state.magnification))×").font(.reference(15, .semibold))
                     }
                     Spacer()
                     Button { move(&state.origin, dx: -source.width * 0.8, source: source) } label: { Image(systemName: "arrow.left") }.accessibilityLabel("Nach links")
@@ -141,7 +141,7 @@ struct ZoomPanel: View {
                     Button { state.origin.y = max(0, state.origin.y - source.height) } label: { Image(systemName: "arrow.up") }.accessibilityLabel("Nach oben")
                     Button { withAnimation(.easeInOut(duration: 0.2)) { state.visible = false } } label: { Image(systemName: "xmark") }.accessibilityLabel("Zoom-Ansicht schließen")
                 }
-                .font(.system(size: 17)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 44)
+                .font(.reference(17)).foregroundStyle(.white).padding(.horizontal, 18).frame(height: 44)
                 .background(Theme.toolbar).buttonStyle(.solidPlain)
 
                 ZStack(alignment: .topLeading) {

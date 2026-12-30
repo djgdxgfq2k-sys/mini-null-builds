@@ -31,7 +31,7 @@ enum EditorChromeLabels {
     static let more = "Mehr"
     static let fillBucket = "Fülleimer"
     static let drawShape = "Formen zeichnen"
-    static let tape = "Klebeband"
+    static let tape = "Tape"
     static let moreTools = "Weitere Werkzeuge"
     static let audioRecording = "Audioaufnahme"
 }
@@ -55,7 +55,8 @@ struct EditorEditModeTransition: Equatable {
     var readOnly: Bool
     var showsDrawingTools: Bool { !readOnly }
     var showsFloatingControls: Bool { !readOnly }
-    var toolbarAssetName: String { readOnly ? "navbar/pen" : "navbar/pen_selected" }
+    /// The page-with-eye button, which is also the icon of the "Nur lesen" pill.
+    var toolbarAssetName: String { "newToolbar/document_mode" }
     var accessibilityLabel: String { EditorChromeLabels.editMode }
     var accessibilityValue: String { readOnly ? EditorChromeLabels.readOnlyMode : EditorChromeLabels.editingActive }
 

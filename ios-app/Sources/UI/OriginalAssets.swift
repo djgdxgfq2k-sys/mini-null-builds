@@ -40,7 +40,7 @@ struct OriginalIcon: View {
         "newToolbar/lasso/lasso": "lasso", "newToolbar/lasso/lasso_rectangular": "rectangle.dashed", "newToolbar/element": "face.smiling",
         "newToolbar/text": "character.textbox", "newToolbar/laser_pointer": "laser.burst", "newToolbar/selection": "hand.draw",
         "newToolbar/laser_pointer_dot": "smallcircle.filled.circle", "newToolbar/laser_pointer_trail": "scribble.variable",
-        "newToolbar/image": "photo", "newToolbar/sticky_note": "note.text",
+        "newToolbar/image": "photo", "newToolbar/sticky_note": "note.text", "newToolbar/document-recording-mode": "waveform.badge.mic",
         "newToolbar/accessories/zoom": "plus.magnifyingglass", "newToolbar/accessories/ruler": "ruler", "newToolbar/accessories/timer": "timer",
         "toolbar/tool_undo": "arrow.uturn.backward", "toolbar/tool_redo": "arrow.uturn.forward", "general/search-lg": "magnifyingglass",
         "tabbar/documents": "folder", "tabbar/documents-active": "folder.fill", "tabbar/favorite": "bookmark", "tabbar/favorite-active": "bookmark.fill",
@@ -58,6 +58,11 @@ struct OriginalIcon: View {
         Group {
             if let image = OriginalAssets.image(name, in: catalog) {
                 Image(uiImage: image).renderingMode(original ? .original : .template).resizable().scaledToFit()
+            } else if let kind = EditorGlyph.kind(for: name) {
+                let side: CGFloat = min(size, 24)
+                EditorGlyph(kind: kind)
+                    .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .frame(width: side, height: side)
             } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected", with: "")] {
                 // Capped: a 36 or 44 pt art canvas holds a normal-sized glyph.
                 let glyph = min(size, 24) * 0.84
@@ -93,7 +98,7 @@ enum ReferenceLayout {
     static let floatingHeight: CGFloat = 45
     static let floatingGap: CGFloat = 8
     static let undoWidth: CGFloat = 89
-    static let penWidth: CGFloat = 620
+    static let penWidth: CGFloat = InkRowLayout.fullWidth
     static let popoverWidth: CGFloat = 320
     static let sidebar: CGFloat = 320
     static let pageSidebar: CGFloat = 375

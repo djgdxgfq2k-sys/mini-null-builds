@@ -52,7 +52,7 @@ import UniformTypeIdentifiers
         VStack(spacing: 12) {
             ZStack {
                 Text(headerTitle)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.reference(15, .semibold)).referenceTracking(15)
                     .foregroundStyle(.white)
                 HStack {
                     Menu {
@@ -94,7 +94,7 @@ import UniformTypeIdentifiers
                         .textFieldStyle(.plain)
                         .onSubmit { search() }
                 }
-                .font(.system(size: 13))
+                .font(.reference(13.5))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .background(Self.segmentedBackground, in: Capsule())
@@ -102,8 +102,8 @@ import UniformTypeIdentifiers
                 if query.isEmpty {
                     Spacer()
                     OriginalIcon(name: "files/file-search-02", catalog: OriginalAssets.icons, size: 108).foregroundStyle(Color(hex: "#A3B7DF"))
-                    Text("Finde alles, was du brauchst").font(.system(size: 14, weight: .semibold)).padding(.top, 16)
-                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.system(size: 12)).foregroundStyle(Self.secondaryLabel).multilineTextAlignment(.center).frame(width: 230)
+                    Text("Finde alles, was du brauchst").font(.reference(15, .semibold)).referenceTracking(15).padding(.top, 16)
+                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.reference(12)).foregroundStyle(Self.secondaryLabel).multilineTextAlignment(.center).frame(width: 230)
                     Spacer(); Spacer()
                 } else {
                     if searching {
@@ -115,7 +115,7 @@ import UniformTypeIdentifiers
                                 Button { flush(); pageIndex = result.0 } label: {
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text("Seite \(result.0 + 1)").font(.caption).foregroundStyle(Self.secondaryLabel)
-                                        Text(result.1).font(.system(size: 13)).foregroundStyle(.white).lineLimit(4)
+                                        Text(result.1).font(.reference(13)).foregroundStyle(.white).lineLimit(4)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(12)
@@ -141,7 +141,7 @@ import UniformTypeIdentifiers
                                         Text(entry.1).multilineTextAlignment(.leading).foregroundStyle(.white)
                                         Spacer()
                                         Text("\(entry.0 + 1)").foregroundStyle(Self.secondaryLabel)
-                                    }.font(.system(size: 15)).padding(.vertical, 14)
+                                    }.font(.reference(15)).padding(.vertical, 14)
                                 }
                                 Divider().overlay(Self.drawerBorder)
                             }
@@ -185,7 +185,7 @@ import UniformTypeIdentifiers
                                             .accessibilityLabel("Seite \(index + 1)")
                                             HStack(spacing: 4) {
                                                 Text("\(index + 1)")
-                                                    .font(.system(size: 12, weight: .regular))
+                                                    .font(.reference(12))
                                                     .foregroundStyle(.white)
                                                 Spacer()
                                                 Button { flush(); contextPage = page.id } label: {
@@ -309,7 +309,7 @@ import UniformTypeIdentifiers
         } label: {
             HStack(spacing: 6) {
                 Text(bookmarksOnly ? "Favoriten" : "Alle Seiten")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.reference(15)).referenceTracking(15)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
             }

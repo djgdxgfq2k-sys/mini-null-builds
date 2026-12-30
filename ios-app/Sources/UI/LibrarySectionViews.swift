@@ -42,29 +42,29 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Eigene Vorlagen").font(.system(size: 20, weight: .semibold))
+                            Text("Eigene Vorlagen").font(.reference(20, .semibold))
                             Text("Importiere PDF- oder Bildvorlagen (z. B. Millimeterpapier, Vokabeltabellen) und erstelle direkt neue Notizbücher daraus.")
-                                .font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                                .font(.reference(13)).foregroundStyle(Theme.secondary)
                         }
                         Spacer()
                         Button { importingPDF = true } label: {
-                            Label("PDF-Vorlage", systemImage: "doc.badge.plus").font(.system(size: 14, weight: .medium))
+                            Label("PDF-Vorlage", systemImage: "doc.badge.plus").font(.reference(14, .medium))
                                 .padding(.horizontal, 14).frame(height: 36).background(Theme.libraryAccent, in: Capsule())
                         }
                         Button { importingPhoto = true } label: {
-                            Label("Bild-Vorlage", systemImage: "photo.badge.plus").font(.system(size: 14, weight: .medium))
+                            Label("Bild-Vorlage", systemImage: "photo.badge.plus").font(.reference(14, .medium))
                                 .padding(.horizontal, 14).frame(height: 36).background(Theme.pill, in: Capsule())
                         }
                     }
                     if let localError {
-                        Text(localError).font(.system(size: 12)).foregroundStyle(.red)
+                        Text(localError).font(.reference(12)).foregroundStyle(.red)
                     }
                     if customStore.templates.isEmpty {
                         HStack(spacing: 14) {
                             Image(systemName: "doc.richtext").font(.system(size: 28)).foregroundStyle(Theme.accent)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Noch keine eigenen Vorlagen").font(.system(size: 14, weight: .semibold))
-                                Text("Importierte Vorlagen stehen hier sowie im Editor unter „Vorlage wechseln“ bereit.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                                Text("Noch keine eigenen Vorlagen").font(.reference(14, .semibold))
+                                Text("Importierte Vorlagen stehen hier sowie im Editor unter „Vorlage wechseln“ bereit.").font(.reference(12)).foregroundStyle(Theme.secondary)
                             }
                             Spacer()
                         }.padding(16).background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
@@ -79,7 +79,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                             .overlay { RoundedRectangle(cornerRadius: 6).stroke(Theme.border, lineWidth: 1) }
                                     }
                                     HStack(spacing: 6) {
-                                        Text(tpl.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                        Text(tpl.title).font(.reference(13, .medium)).lineLimit(1)
                                         Spacer(minLength: 0)
                                         Button(role: .destructive) { customStore.delete(tpl.id) } label: {
                                             Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(.red)
@@ -94,7 +94,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                 Divider().overlay(Theme.border)
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Schul- & Papiervorlagen").font(.system(size: 20, weight: .semibold))
+                    Text("Schul- & Papiervorlagen").font(.reference(20, .semibold))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 210), spacing: 18)], alignment: .leading, spacing: 20) {
                         ForEach(BuiltinPaperPreset.all) { preset in
                             Button { createNotebook(from: preset) } label: {
@@ -102,8 +102,8 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                     PaperTemplatePreview(paper: preset.paper, color: preset.paperColor, notebookCorners: true)
                                         .frame(width: preset.width > preset.height ? 128 : 96, height: preset.width > preset.height ? 92 : 132)
                                         .frame(height: 134)
-                                    Text(preset.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                    Text(preset.subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(2).multilineTextAlignment(.center)
+                                    Text(preset.title).font(.reference(14, .semibold)).lineLimit(1)
+                                    Text(preset.subtitle).font(.reference(11)).foregroundStyle(Theme.secondary).lineLimit(2).multilineTextAlignment(.center)
                                 }
                                 .padding(14).frame(maxWidth: .infinity)
                                 .background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
@@ -115,7 +115,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                 Divider().overlay(Theme.border)
 
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Lern- & Sonderformate").font(.system(size: 20, weight: .semibold))
+                    Text("Lern- & Sonderformate").font(.reference(20, .semibold))
                     HStack(spacing: 14) {
                         quickFormatCard(title: "Lernset (Karteikarten)", subtitle: "10 Vorder-/Rückseiten im A5-Querformat", symbol: "rectangle.on.rectangle.angled", color: Color(hex: "#3F8EF7")) {
                             if let item = StudyDocuments.createFlashcards(store: store, parent: nil) { store.open(item.id) }
@@ -160,8 +160,8 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
             HStack(spacing: 12) {
                 Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(color).frame(width: 40, height: 40).background(color.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                    Text(subtitle).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(2)
+                    Text(title).font(.reference(14, .semibold)).lineLimit(1)
+                    Text(subtitle).font(.reference(11)).foregroundStyle(Theme.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
@@ -251,8 +251,8 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     HStack(spacing: 12) {
                         Image(systemName: "arrow.triangle.2.circlepath.icloud").font(.system(size: 28)).foregroundStyle(Theme.accent)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Server-Synchronisation").font(.system(size: 17, weight: .semibold))
-                            Text(syncStatusText).font(.system(size: 13)).foregroundStyle(Theme.secondary)
+                            Text("Server-Synchronisation").font(.reference(17, .semibold))
+                            Text(syncStatusText).font(.reference(13)).foregroundStyle(Theme.secondary)
                         }
                         Spacer()
                         Button {
@@ -263,13 +263,13 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                 Text("Benachrichtigungen")
                                 if notificationStore.unreadCount > 0 {
                                     Text("\(notificationStore.unreadCount)")
-                                        .font(.system(size: 11, weight: .bold))
+                                        .font(.reference(11, .bold))
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 1)
                                         .background(Theme.accent, in: Capsule())
                                 }
                             }
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.reference(14, .medium))
                             .padding(.horizontal, 14)
                             .frame(height: 36)
                             .background(Color(hex: "#383A3D"), in: Capsule())
@@ -289,20 +289,20 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                             if sync.isSyncing {
                                 ProgressView().controlSize(.small).tint(.white).padding(.horizontal, 18).frame(height: 36).background(Theme.libraryAccent, in: Capsule())
                             } else {
-                                Label("Jetzt synchronisieren", systemImage: "arrow.triangle.2.circlepath").font(.system(size: 14, weight: .medium))
+                                Label("Jetzt synchronisieren", systemImage: "arrow.triangle.2.circlepath").font(.reference(14, .medium))
                                     .padding(.horizontal, 14).frame(height: 36).background(Theme.libraryAccent, in: Capsule())
                             }
                         }.disabled(sync.isSyncing)
                         Button("Verbindung …", action: openSyncSettings)
-                            .font(.system(size: 14)).padding(.horizontal, 14).frame(height: 36).background(Color(hex: "#383A3D"), in: Capsule())
+                            .font(.reference(14)).padding(.horizontal, 14).frame(height: 36).background(Color(hex: "#383A3D"), in: Capsule())
                     }
                     Text("Live-Zusammenarbeit per Link wird ohne Cloud-Kollaborationsdienst nicht unterstützt. Du kannst Notizbücher jederzeit mit deinem Dell-Server synchronisieren oder über das Optionen-Menü als PDF, Bild oder .nullmini-Datei teilen.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                        .font(.reference(12)).foregroundStyle(Theme.secondary)
                 }.padding(18).background(Theme.pill, in: RoundedRectangle(cornerRadius: 18))
 
                 if !topFolders.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Ordner").font(.system(size: 18, weight: .semibold))
+                        Text("Ordner").font(.reference(18, .semibold))
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 190), spacing: 16)], alignment: .leading, spacing: 18) {
                             ForEach(topFolders) { folderItem in
                                 VStack(spacing: 8) {
@@ -310,7 +310,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                         .frame(width: 112, height: 96)
                                     HStack(spacing: 4) {
                                         Text(folderItem.title)
-                                            .font(.system(size: 13.5, weight: .medium))
+                                            .font(.reference(13.5, .medium))
                                             .lineLimit(1)
                                         Button {
                                             folderContextID = folderItem.id
@@ -373,7 +373,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
 
                 if !recentNotebooks.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Zuletzt bearbeitete Notizbücher").font(.system(size: 18, weight: .semibold))
+                        Text("Zuletzt bearbeitete Notizbücher").font(.reference(18, .semibold))
                         VStack(spacing: 0) {
                             ForEach(recentNotebooks) { book in
                                 Button { store.open(book.id) } label: {
@@ -381,13 +381,13 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                                         Image(systemName: book.kind == .whiteboard ? "rectangle.3.group" : "book.closed.fill")
                                             .font(.system(size: 20)).foregroundStyle(Theme.accent).frame(width: 28)
                                         VStack(alignment: .leading, spacing: 3) {
-                                            Text(book.title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+                                            Text(book.title).font(.reference(15, .medium)).foregroundStyle(.white)
                                             let path = LibraryOperations.folderPathLabel(for: book.parent, lookup: { store.item($0) })
                                             Text(path.isEmpty ? "Dokumente · \(Theme.libraryDate.string(from: book.modified))" : "\(path) · \(Theme.libraryDate.string(from: book.modified))")
-                                                .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                                                .font(.reference(12)).foregroundStyle(Theme.secondary)
                                         }
                                         Spacer()
-                                        Text("\(book.pages.count) S.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                                        Text("\(book.pages.count) S.").font(.reference(12)).foregroundStyle(Theme.secondary)
                                     }.padding(.vertical, 12).padding(.horizontal, 16).contentShape(Rectangle())
                                 }
                                 if book.id != recentNotebooks.last?.id { Divider().overlay(Theme.border).padding(.leading, 58) }

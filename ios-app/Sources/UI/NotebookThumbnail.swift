@@ -119,14 +119,14 @@ enum NotebookThumbnail {
     var stacked = false
     private var outline: UnevenRoundedRectangle {
         let spine: CGFloat = stacked ? 1 : 3
-        let edge: CGFloat = stacked ? 8 : 3
+        let edge: CGFloat = stacked ? 9 : 3
         return UnevenRoundedRectangle(topLeadingRadius: spine, bottomLeadingRadius: spine, bottomTrailingRadius: edge, topTrailingRadius: edge)
     }
     private func pageEdge(_ depth: CGFloat) -> some View {
         outline.fill(Color(white: 0.91))
             .overlay { outline.stroke(Color(white: 0.76), lineWidth: 0.5) }
             .padding(.vertical, depth * 0.75)
-            .offset(x: depth * 1.5)
+            .offset(x: depth * 5 / 3)
     }
     @ViewBuilder private var pageEdges: some View {
         if stacked {
@@ -146,7 +146,7 @@ enum NotebookThumbnail {
         }.clipShape(outline)
             .overlay { outline.stroke(.gray.opacity(0.5), lineWidth: 1) }
             .background { pageEdges }
-            .padding(.trailing, stacked ? 4.5 : 0)
+            .padding(.trailing, stacked ? 5 : 0)
             .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {
                 if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { image = art }; return }
                 let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width, shared: sharedCache)

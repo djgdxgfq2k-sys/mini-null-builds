@@ -275,7 +275,7 @@ import UIKit
     private var headerBar: some View {
         ZStack {
             Text(sheetTitle)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .padding(.horizontal, 64)
@@ -329,12 +329,12 @@ import UIKit
                     ZStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(candidate.title)
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.reference(15, .medium))
                                 .foregroundStyle(tint)
                                 .lineLimit(1)
                             if candidate == .pdf {
                                 Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
-                                    .font(.system(size: 11))
+                                    .font(.reference(11))
                                     .foregroundStyle(isSelected ? Palette.selectedAccent.opacity(0.85) : Palette.subtitleGray)
                                     .lineLimit(1)
                             }
@@ -477,7 +477,7 @@ import UIKit
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Palette.selectedAccent.opacity(0.9))
             Text("Geschätzte Größe: \(sizeText) · \(pageLabel)")
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.reference(12.5, .medium))
                 .foregroundStyle(Palette.subtitleGray)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -514,7 +514,7 @@ import UIKit
                 Image(systemName: showOptions ? "chevron.up" : "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
                 Text(showOptions ? "Optionen ausblenden" : "Optionen anzeigen")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.reference(15, .medium))
             }
             .foregroundStyle(Palette.disclosureBlue)
             .padding(.vertical, 6)
@@ -532,7 +532,7 @@ import UIKit
         let displayedExt = (format == .image && zipImages && exportedPageCount(item) > 1) ? "zip" : format.fileExtension
         VStack(alignment: .leading, spacing: 8) {
             Text("Dateiname")
-                .font(.system(size: 14, weight: .medium))
+                .font(.reference(14, .medium))
                 .foregroundStyle(Palette.labelSecondary)
                 .padding(.leading, 16)
 
@@ -542,13 +542,13 @@ import UIKit
                     text: $customName,
                     prompt: Text(automatic).foregroundStyle(Palette.labelSecondary)
                 )
-                .font(.system(size: 16))
+                .font(.reference(16))
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
 
                 Text("." + displayedExt)
-                    .font(.system(size: 15))
+                    .font(.reference(15))
                     .foregroundStyle(Palette.labelSecondary)
             }
             .padding(.horizontal, 16)
@@ -574,11 +574,11 @@ import UIKit
                 Button { pickingPages = true } label: {
                     HStack {
                         Text("Seiten auswählen …")
-                            .font(.system(size: 15))
+                            .font(.reference(15))
                             .foregroundStyle(.white)
                         Spacer()
                         Text("\(selection.count) von \(item.pages.count)")
-                            .font(.system(size: 14))
+                            .font(.reference(14))
                             .foregroundStyle(Palette.labelSecondary)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
@@ -619,7 +619,7 @@ import UIKit
     private var optionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Optionen")
-                .font(.system(size: 14, weight: .medium))
+                .font(.reference(14, .medium))
                 .foregroundStyle(Palette.labelSecondary)
                 .padding(.leading, 16)
 
@@ -633,10 +633,10 @@ import UIKit
                     Toggle(isOn: pdfEditableBinding) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Bearbeitbares PDF")
-                                .font(.system(size: 16))
+                                .font(.reference(16))
                                 .foregroundStyle(.white)
                             Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
-                                .font(.system(size: 12))
+                                .font(.reference(12))
                                 .foregroundStyle(Palette.labelSecondary)
                         }
                     }
@@ -671,13 +671,13 @@ import UIKit
                 }
 
                 Text("In Fotos sichern")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.reference(16, .semibold))
                     .foregroundStyle(.white)
 
                 Spacer()
 
                 Text(subtitle)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.reference(13, .medium))
                     .foregroundStyle(Palette.selectedAccent)
             }
             .padding(.horizontal, 16)
@@ -702,7 +702,7 @@ import UIKit
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             Text(title)
-                .font(.system(size: 16))
+                .font(.reference(16))
                 .foregroundStyle(.white)
         }
         .tint(Palette.toggleGreen)
@@ -719,7 +719,7 @@ import UIKit
 
     private func statusBanner(_ message: String, color: Color) -> some View {
         Text(message)
-            .font(.system(size: 14))
+            .font(.reference(14))
             .foregroundStyle(color)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
@@ -733,7 +733,7 @@ import UIKit
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Palette.toggleGreen)
             Text(message)
-                .font(.system(size: 14, weight: .medium))
+                .font(.reference(14, .medium))
                 .foregroundStyle(.white)
             Spacer()
         }

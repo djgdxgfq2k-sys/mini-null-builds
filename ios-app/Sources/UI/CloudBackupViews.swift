@@ -155,7 +155,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
             if let statusMessage {
                 GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 14))
+                        .font(.reference(14))
                         .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
@@ -244,7 +244,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
             if let statusMessage {
                 GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
-                        .font(.system(size: 14))
+                        .font(.reference(14))
                         .foregroundStyle(GoodnotesModalTheme.secondaryText)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)

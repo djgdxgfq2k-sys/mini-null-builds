@@ -16,16 +16,8 @@ struct NewDocumentPopover: View {
     var canUseCamera = true
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                tile("Notizbuch", asset: "notebook", action: notebook)
-                tile("Whiteboard", asset: "canvas", badge: true, action: whiteboard)
-                tile("Text-Dok", asset: "nexus", badge: true, action: textDocument)
-            }
-            HStack(spacing: 8) {
-                tile("Importieren", asset: "import", action: importFile)
-                tile("Schnellaufnahme", asset: "add-recording", action: quickRecording)
-            }
+        VStack(spacing: 24.5) {
+            tiles
             VStack(spacing: 0) {
                 row("QuickNote", asset: "newDocumentPopover/quicknote", action: quickNote)
                 rowDivider
@@ -40,24 +32,57 @@ struct NewDocumentPopover: View {
                 row("Foto aufnehmen", asset: "newDocumentPopover/take-photo", action: camera)
                     .disabled(!canUseCamera)
                     .opacity(canUseCamera ? 1 : 0.45)
-            }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 14))
-            row("Ordner", asset: "newDocumentPopover/folder", action: folder).background(Theme.pill, in: RoundedRectangle(cornerRadius: 14))
-        }.padding(12).frame(width: 320).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+            }.background(Theme.pill, in: RoundedRectangle(cornerRadius: 20))
+            row("Ordner", asset: "newDocumentPopover/folder", action: folder).background(Theme.pill, in: RoundedRectangle(cornerRadius: 20))
+        }.padding(.horizontal, 16).padding(.vertical, 24).frame(width: 393).foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCompactAdaptation(.popover).buttonStyle(.solidPlain)
+    }
+    private var tiles: some View {
+        VStack(spacing: 16.5) {
+            HStack(spacing: 16.5) {
+                tile("Notizbuch", asset: "notebook", action: notebook)
+                tile("Whiteboard", asset: "canvas", badge: true, action: whiteboard)
+                tile("Txt-Dok.", asset: "nexus", badge: true, action: textDocument)
+            }
+            HStack(spacing: 16.5) {
+                tile("Importieren", asset: "import", action: importFile)
+                tile("Schnellaufnahme", asset: "add-recording", action: quickRecording)
+            }
+        }
+    }
+    /// Original artwork, or a system symbol in builds without the local catalogs.
+    private func icon(_ name: String, catalog: Bundle? = OriginalAssets.icons, size: CGFloat) -> some View {
+        CatalogIcon(name: name, catalog: catalog, size: size) {
+            Image(systemName: Self.symbol(for: name)).font(.system(size: size * 0.8, weight: .light)).frame(width: size, height: size)
+        }.accessibilityHidden(true)
+    }
+    private static func symbol(for name: String) -> String {
+        switch name.replacingOccurrences(of: "newDocumentPopover/", with: "") {
+        case "notebook": return "book.closed"
+        case "canvas": return "rectangle.grid.3x2"
+        case "nexus": return "doc.text"
+        case "import": return "square.and.arrow.down"
+        case "add-recording": return "mic"
+        case "quicknote": return "square.and.pencil"
+        case "scan-document": return "doc.viewfinder"
+        case "flashcards": return "square.on.square"
+        case "image": return "photo"
+        case "take-photo": return "camera"
+        default: return "folder"
+        }
     }
     private var rowDivider: some View {
-        Divider().overlay(Theme.border).padding(.leading, 46)
+        Divider().overlay(Theme.border).padding(.leading, 54)
     }
     private func tile(_ title: String, asset: String, badge: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                OriginalIcon(name: "newDocumentPopover/" + asset, catalog: OriginalAssets.icons, size: 24)
-                    .accessibilityHidden(true)
-                Text(title).font(.system(size: 11))
+                icon("newDocumentPopover/" + asset, size: 24)
+                Text(title).font(.reference(14)).referenceTracking(14)
             }
-            .frame(maxWidth: .infinity).frame(height: 74).background(Theme.pill, in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity).frame(height: 81.5).background(Theme.pill, in: RoundedRectangle(cornerRadius: 20))
             .overlay(alignment: .topTrailing) {
                 if badge {
-                    Text("NEU").font(.system(size: 7, weight: .semibold)).foregroundStyle(Color(hex: "#D3D987")).padding(4).background(Color(hex: "#383F13"), in: Capsule()).offset(x: 2, y: -6)
+                    Text("NEU").font(.reference(10.5, .medium)).foregroundStyle(Color(hex: "#D3D987")).padding(.horizontal, 8).padding(.vertical, 3).background(Color(hex: "#383F13"), in: Capsule()).offset(x: 6, y: -9)
                         .accessibilityHidden(true)
                 }
             }
@@ -68,11 +93,10 @@ struct NewDocumentPopover: View {
     private func row(_ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                OriginalIcon(name: asset, catalog: catalog, size: 20)
-                    .accessibilityHidden(true)
-                Text(title).font(.system(size: 15))
+                icon(asset, catalog: catalog, size: 22)
+                Text(title).font(.reference(15)).referenceTracking(15)
                 Spacer()
-            }.padding(.horizontal, 14).frame(height: 44.5).contentShape(Rectangle())
+            }.padding(.horizontal, 20).frame(height: 51.5).contentShape(Rectangle())
         }
         .accessibilityLabel(title)
     }

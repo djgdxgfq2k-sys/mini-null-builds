@@ -322,7 +322,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text(store.allActiveSelected ? "Auswahl aufheben" : "Alle auswählen")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.reference(15, .medium))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -344,7 +344,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 
             if !store.isSelecting {
                 Text("Benachrichtigungen")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.reference(17, .semibold)).referenceTracking(17)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
@@ -359,7 +359,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text("Fertig")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.reference(15, .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -374,7 +374,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text("Auswählen")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.reference(15, .medium)).referenceTracking(15)
                         .foregroundStyle(store.activeItems.isEmpty ? Color.white.opacity(0.35) : .white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -398,7 +398,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Self.secondaryText)
                 Text("Keine weiteren Benachrichtigungen")
-                    .font(.system(size: 13))
+                    .font(.reference(11.5))
                     .foregroundStyle(Self.secondaryText)
                     .multilineTextAlignment(.center)
                 Spacer()
@@ -419,7 +419,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
 
                     Text("Keine weiteren Benachrichtigungen")
-                        .font(.system(size: 13))
+                        .font(.reference(11.5))
                         .foregroundStyle(Self.secondaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 28)
@@ -473,7 +473,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 8) {
                             Text(item.title)
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.reference(16.5)).referenceTracking(16.5)
                                 .foregroundStyle(.white)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -490,20 +490,20 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 
                         if let bodyMessage {
                             Text(bodyMessage)
-                                .font(.system(size: 13.5))
+                                .font(.reference(13.5))
                                 .foregroundStyle(Self.secondaryText)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
 
                         Text(Self.timestampFormatter.string(from: item.timestamp))
-                            .font(.system(size: 12))
+                            .font(.reference(13, .medium))
                             .foregroundStyle(Self.secondaryText)
                             .padding(.top, 2)
 
                         if let actionLabel {
                             Text(actionLabel)
-                                .font(.system(size: 14, weight: .regular))
+                                .font(.reference(15))
                                 .foregroundStyle(Self.accentBlue)
                                 .padding(.top, 2)
                         }
@@ -554,7 +554,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     private func selectionActionButton(title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 15, weight: .medium))
+                .font(.reference(15, .medium))
                 .lineLimit(1)
                 .foregroundStyle(enabled ? Self.accentBlue : Self.accentBlue.opacity(0.35))
                 .frame(maxWidth: .infinity)

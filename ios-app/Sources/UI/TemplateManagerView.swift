@@ -102,7 +102,7 @@ import UniformTypeIdentifiers
 
             if let localError {
                 Text(localError)
-                    .font(.system(size: 12))
+                    .font(.reference(12))
                     .foregroundStyle(Palette.destructiveRed)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 24)
@@ -167,7 +167,7 @@ import UniformTypeIdentifiers
     private var headerBar: some View {
         ZStack {
             Text(isEditing ? "\(selectedEditIDs.count) Vorlagen ausgewählt" : "Notizbuch-Vorlagen")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
 
@@ -209,7 +209,7 @@ import UniformTypeIdentifiers
                         deleteSelectedCustomTemplates()
                     } label: {
                         Text("Löschen")
-                            .font(.system(size: 15, weight: .medium))
+                            .font(.reference(15, .medium))
                             .foregroundStyle(canDelete ? Palette.destructiveRed : Palette.disabledText)
                             .padding(.horizontal, 18)
                             .frame(height: 40)
@@ -237,7 +237,7 @@ import UniformTypeIdentifiers
         HStack(alignment: .center, spacing: 28) {
             VStack(spacing: 0) {
                 Text("PAPIER")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.reference(11, .medium))
                     .tracking(0.3)
                     .foregroundStyle(Palette.secondary)
                     .padding(.top, 12)
@@ -258,7 +258,7 @@ import UniformTypeIdentifiers
                 .padding(.top, 12)
 
                 Text(activePreviewTitle)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.reference(14, .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .padding(.horizontal, 10)
@@ -278,7 +278,7 @@ import UniformTypeIdentifiers
                 VStack(spacing: 0) {
                     Toggle(isOn: $coverOn.animation(.easeInOut(duration: 0.2))) {
                         Text("Umschlag")
-                            .font(.system(size: 15))
+                            .font(.reference(15))
                             .foregroundStyle(.white)
                     }
                     .tint(Palette.toggleGreen)
@@ -326,7 +326,7 @@ import UniformTypeIdentifiers
                 .background(Palette.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                 Text("PAPIER-VORLAGEN")
-                    .font(.system(size: 12))
+                    .font(.reference(12))
                     .tracking(0.3)
                     .foregroundStyle(Palette.secondary)
                     .padding(.leading, 16)
@@ -343,11 +343,11 @@ import UniformTypeIdentifiers
                     } label: {
                         HStack(spacing: 6) {
                             Text("Größe")
-                                .font(.system(size: 15))
+                                .font(.reference(15))
                                 .foregroundStyle(.white)
                             Spacer()
                             Text(paperSize.rawValue)
-                                .font(.system(size: 15))
+                                .font(.reference(15))
                                 .foregroundStyle(Palette.secondary)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 12, weight: .medium))
@@ -383,7 +383,7 @@ import UniformTypeIdentifiers
                     } label: {
                         HStack(spacing: 8) {
                             Text("Farbe")
-                                .font(.system(size: 15))
+                                .font(.reference(15))
                                 .foregroundStyle(.white)
                             Spacer()
                             Circle()
@@ -393,7 +393,7 @@ import UniformTypeIdentifiers
                                     Circle().stroke(.white.opacity(0.22), lineWidth: 0.5)
                                 }
                             Text(PaperColorNaming.localizedName(for: selectedColor))
-                                .font(.system(size: 15))
+                                .font(.reference(15))
                                 .foregroundStyle(Palette.secondary)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 12, weight: .medium))
@@ -419,7 +419,7 @@ import UniformTypeIdentifiers
     private var libraryHeaderRow: some View {
         HStack {
             Text("Papier-Vorlagen")
-                .font(.system(size: 20, weight: .bold))
+                .font(.reference(20, .bold))
                 .foregroundStyle(.white)
             Spacer()
             Button(isEditing ? "Fertig" : "Bearbeiten") {
@@ -432,7 +432,7 @@ import UniformTypeIdentifiers
                     }
                 }
             }
-            .font(.system(size: 15, weight: .medium))
+            .font(.reference(15, .medium))
             .foregroundStyle(Palette.accentBlue)
             .buttonStyle(.solidPlain)
         }
@@ -494,7 +494,7 @@ import UniformTypeIdentifiers
 
             HStack(spacing: 4) {
                 Text(item.title)
-                    .font(.system(size: 12))
+                    .font(.reference(12))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -564,7 +564,7 @@ import UniformTypeIdentifiers
                         Image(systemName: "plus")
                             .font(.system(size: 13, weight: .semibold))
                         Text("Importieren")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.reference(14, .medium))
                     }
                     .foregroundStyle(Palette.accentBlue)
                 }
@@ -578,10 +578,10 @@ import UniformTypeIdentifiers
                         .foregroundStyle(Palette.accentBlue)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Keine eigenen Vorlagen")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.reference(14, .semibold))
                             .foregroundStyle(.white)
                         Text("Importiere PDF- oder Bildvorlagen für deine Notizbücher.")
-                            .font(.system(size: 12))
+                            .font(.reference(12))
                             .foregroundStyle(Palette.secondary)
                     }
                     Spacer()
@@ -589,7 +589,7 @@ import UniformTypeIdentifiers
                         importingPDF = true
                     } label: {
                         Text("PDF")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.reference(13, .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .frame(height: 30)
@@ -601,7 +601,7 @@ import UniformTypeIdentifiers
                         importingPhoto = true
                     } label: {
                         Text("Bild")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.reference(13, .medium))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .frame(height: 30)
@@ -661,7 +661,7 @@ import UniformTypeIdentifiers
 
             HStack(spacing: 4) {
                 Text(template.title)
-                    .font(.system(size: 12))
+                    .font(.reference(12))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -740,7 +740,7 @@ import UniformTypeIdentifiers
             }
 
             Text(title)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.reference(16, .semibold))
                 .foregroundStyle(.white)
 
             if isEditing {

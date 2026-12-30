@@ -426,7 +426,7 @@ enum DrawingDisk {
 
 enum Theme {
     static let library = Color.black
-    static let sidebar = Color(hex: "#101010")
+    static let sidebar = Color(hex: "#0F0F0F")
     static let canvas = Color(hex: "#1B1C1C")
     static let border = Color(hex: "#515356")
     static let secondary = Color(hex: "#98989D")

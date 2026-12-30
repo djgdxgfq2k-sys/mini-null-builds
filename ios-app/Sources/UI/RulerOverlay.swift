@@ -59,10 +59,10 @@ struct RulerOverlay: View {
                         let x = CGFloat(i) * 10, long = i % 10 == 0, mid = i % 5 == 0
                         var tick = Path(); tick.move(to: CGPoint(x: x, y: 0)); tick.addLine(to: CGPoint(x: x, y: long ? 18 : (mid ? 12 : 7)))
                         context.stroke(tick, with: .color(.black.opacity(0.6)), lineWidth: 0.6)
-                        if long { context.draw(Text("\(i / 10)").font(.system(size: 9)).foregroundColor(.black.opacity(0.6)), at: CGPoint(x: x + 5, y: 26)) }
+                        if long { context.draw(Text("\(i / 10)").font(.reference(9)).foregroundColor(.black.opacity(0.6)), at: CGPoint(x: x + 5, y: 26)) }
                     }
                 }
-                Text("\(Int((state.angle * 180 / .pi).truncatingRemainder(dividingBy: 360).rounded()))°").font(.system(size: 12, weight: .semibold)).foregroundStyle(.black.opacity(0.7))
+                Text("\(Int((state.angle * 180 / .pi).truncatingRemainder(dividingBy: 360).rounded()))°").font(.reference(12, .semibold)).foregroundStyle(.black.opacity(0.7))
             }
             .frame(width: RulerState.length, height: RulerState.height)
             .rotationEffect(.radians(state.angle))

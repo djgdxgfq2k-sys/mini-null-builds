@@ -67,7 +67,7 @@ struct PageContextPopover: View {
                     HStack(spacing: 12) {
                         OriginalIcon(name: item.asset, catalog: item.catalog, size: 24)
                         Text(item.title)
-                            .font(.system(size: 15))
+                            .font(.reference(15))
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)

@@ -62,7 +62,7 @@ import PDFKit
         await capture("shape-toolbar", view: ShapeContextToolbar(settings: .constant(shapes), showsChrome: false).goodnotesPill(), size: CGSize(width: 459, height: 45))
         await capture("shape-color", view: InkColorPalette(settings: .constant(shapes)), size: CGSize(width: 410, height: 479))
         await capture("stroke-settings", view: StrokeOptionsPopover(settings: .constant(shapes)), size: CGSize(width: 320, height: 289))
-        await capture("new-document-menu", view: NewDocumentPopover(notebook: {}, whiteboard: {}, importFile: {}, quickNote: {}, scan: {}, image: {}, camera: {}, folder: {}), size: CGSize(width: 320, height: 500))
+        await capture("new-document-menu", view: NewDocumentPopover(notebook: {}, whiteboard: {}, importFile: {}, quickNote: {}, scan: {}, image: {}, camera: {}, folder: {}), size: CGSize(width: 393, height: 588))
         for tool in [EditorTool.pen, .eraser, .marker, .lasso, .shapes, .laser] {
             var state = ToolSettings(); state.tool = tool
             if tool == .marker { state.straightHighlighter = true }
@@ -148,7 +148,79 @@ import PDFKit
         XCTAssertEqual(InkPaletteStore(defaults: defaults).recent, [color, "#123456"])
     }
 
-    private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0) async {
+    /// Screens named "ref-..." are compared one to one with the reference photos.
+    func testReferenceParityLibraryAndEditor() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        let screen = CGSize(width: 1180, height: 820)
+        let savedSettings: ToolSettings = ToolSettingsStore.load()
+        defer { ToolSettingsStore.save(savedSettings) }
+        ToolSettingsStore.save(ToolSettings())
+        for item in store.items { store.trash(item.id) }
+
+        var notebook: LibraryItem = try XCTUnwrap(store.add(title: "Q3 5", color: "#FFFFFF"))
+        for _ in 0..<5 { notebook.pages.append(NotebookPage()) }
+        store.update(notebook)
+        _ = try XCTUnwrap(store.add(title: "Schule", folder: true))
+        var board: LibraryItem = try XCTUnwrap(store.add(title: "Unbenanntes Whiteboard", color: "#FFFFFF"))
+        board.kind = .whiteboard
+        board.pages[0].width = 1122
+        board.pages[0].height = 842
+        board.pages[0].paper = "blank"
+        board.pages[0].paperColor = "#FFFFFF"
+        store.update(board)
+        XCTAssertEqual(store.item(notebook.id)?.pages.count, 6)
+        XCTAssertEqual(store.item(board.id)?.kind, .whiteboard)
+        await capture("ref-library-stacked", view: LibraryView().environmentObject(store), size: screen, topInset: 32)
+
+        let first: LibraryItem = try XCTUnwrap(store.add(title: "Unbenannt", color: "#FFFFFF"))
+        let second: LibraryItem = try XCTUnwrap(store.add(title: "Q3 Allg.", color: "#FFFFFF"))
+        store.open(first.id)
+
+        ToolSettingsStore.save(ToolSettings())
+        await capture("ref-editor-read-only", view: EditorView(bookID: first.id, startReadOnly: true).environmentObject(store), size: screen, topInset: 32)
+        XCTAssertFalse(ToolSettingsStore.load().readOnly, "The read-only capture must not be saved")
+
+        let tools: [(String, EditorTool)] = [("ink", .pen), ("highlighter", .marker), ("eraser", .eraser), ("shapes", .geometry), ("lasso", .lasso), ("laser", .laser)]
+        for (name, tool) in tools {
+            var state = ToolSettings()
+            state.tool = tool
+            ToolSettingsStore.save(state)
+            await capture("ref-editor-\(name)", view: EditorView(bookID: first.id, startTool: tool).environmentObject(store), size: screen, topInset: 32)
+        }
+
+        var laser = ToolSettings()
+        laser.tool = .laser
+        ToolSettingsStore.save(laser)
+        await capture("ref-editor-laser-popover", view: EditorView(bookID: first.id, startTool: .laser, startOptionsOpen: true).environmentObject(store), size: screen, topInset: 32, wholeWindow: true, wait: 1_200_000_000)
+
+        ToolSettingsStore.save(ToolSettings())
+        store.open(second.id)
+        store.open(first.id)
+        XCTAssertEqual(store.opened.count, 2)
+        await capture("ref-editor-two-tabs", view: EditorView(bookID: first.id).environmentObject(store), size: screen, topInset: 32)
+        // Search opens beside the page and narrows the third row.
+        await capture("ref-editor-search", view: EditorView(bookID: first.id, startSidebar: .search).environmentObject(store), size: screen, topInset: 32, wholeWindow: true)
+    }
+
+    func testReferenceParityPopovers() async throws {
+        let tools: [(String, EditorTool)] = [("pen", .pen), ("highlighter", .marker), ("draw-shape", .shapes), ("eraser-type", .eraser), ("lasso", .lasso), ("laser", .laser)]
+        for (name, tool) in tools {
+            var state = ToolSettings()
+            state.tool = tool
+            let panel: CGSize = ToolOptionsView.panelSize(for: tool)
+            let size = CGSize(width: panel.width, height: min(panel.height, 580))
+            await capture("ref-popover-\(name)", view: ToolOptionsView(tool: tool, settings: .constant(state)), size: size)
+        }
+        await capture("ref-popover-eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: CGSize(width: 393, height: 588))
+        var shapes = ToolSettings()
+        shapes.tool = .geometry
+        await capture("ref-popover-shapes-stroke", view: StrokeOptionsPopover(settings: .constant(shapes)), size: CGSize(width: 320, height: 289))
+        await capture("ref-popover-shapes-colour", view: InkColorPalette(settings: .constant(shapes)), size: CGSize(width: 410, height: 479))
+    }
+
+    private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0, wholeWindow: Bool = false, wait: UInt64 = 400_000_000) async {
         let root = AnyView(view.preferredColorScheme(.dark))
         let host = UIHostingController(rootView: topInset == 0 ? AnyView(root.ignoresSafeArea()) : root)
         host.overrideUserInterfaceStyle = .dark
@@ -157,10 +229,10 @@ import PDFKit
         host.view.frame = window.bounds; host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, topInset - host.view.safeAreaInsets.top), left: 0, bottom: 0, right: 0)
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        try? await Task.sleep(nanoseconds: wait)
         host.view.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
-        let surface = host.presentedViewController?.view ?? host.view!
+        let surface: UIView = wholeWindow ? window : (host.presentedViewController?.view ?? host.view!)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in surface.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true) }
         if let cgImage = image.cgImage {
             var pixels = [UInt8](repeating: 0, count: 64 * 64 * 4)
@@ -175,7 +247,9 @@ import PDFKit
             }
             XCTAssertGreaterThan(visiblePixels, 8, "Blank reference capture: \(name)")
         }
+        XCTAssertEqual(image.size, size, name)
         let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
+        if wholeWindow { host.dismiss(animated: false) }
         window.isHidden = true
     }
 

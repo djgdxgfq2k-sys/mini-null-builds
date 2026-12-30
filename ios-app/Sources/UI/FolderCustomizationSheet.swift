@@ -308,7 +308,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             Text("Farben")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 20)
@@ -324,7 +324,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
                         }
                     } label: {
                         Text(tab.title)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.reference(13, .medium))
                             .foregroundStyle(isSelected ? .white : .white.opacity(0.76))
                             .lineLimit(1)
                             .minimumScaleFactor(0.9)
@@ -388,7 +388,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Eigene Farbe")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.reference(13, .medium))
                         .foregroundStyle(.white.opacity(0.7))
                     Text(PaperColorNaming.normalizedHex(from: selectedColor))
                         .font(.system(size: 14, weight: .semibold, design: .monospaced))
@@ -409,7 +409,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
 
             HStack(spacing: 10) {
                 Text("Hex")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.reference(13, .medium))
                     .foregroundStyle(.white.opacity(0.65))
 
                 TextField("#8EBFFA", text: $hexInput)
@@ -424,7 +424,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
                 Button("Übernehmen") {
                     applyHexInput()
                 }
-                .font(.system(size: 13, weight: .semibold))
+                .font(.reference(13, .semibold))
                 .foregroundStyle(Color(hex: "#1D9BF0"))
                 .buttonStyle(.solidPlain)
             }
@@ -442,7 +442,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
                     .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(.white.opacity(0.45))
                 Text("Noch keine vorherigen Farben")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.reference(13, .medium))
                     .foregroundStyle(.white.opacity(0.5))
             }
             .frame(maxWidth: .infinity)
@@ -496,7 +496,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
     var body: some View {
         VStack(spacing: 0) {
             Text("Symbole")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.reference(17, .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.top, 20)

@@ -91,65 +91,238 @@ struct FloatingSubBarDivider: View {
     }
 }
 
-/// Row 3 for pens, pencil, highlighter, tape and Draw Shape: three stroke widths and three colour slots.
-/// Tapping the selected one again opens its popover. The tools themselves sit in the blue toolbar.
+/// Row 3 for pens, pencil, highlighter, tape and Draw Shape: three tool slots, the writing-tool menu,
+/// the stroke widths and the scrolling colour slots. Tapping the selected item again opens its popover.
 @MainActor struct PenFloatingSubBar: View {
-    static let width: CGFloat = 290
     @Binding var settings: ToolSettings
+    var layout: InkRowLayout = InkRowLayout(narrow: false, width: InkRowLayout.fullWidth, colorsWidth: 292.5)
+    /// Set from outside to open the selected tool's options (capture hook).
+    var optionsRequest: Binding<Bool> = .constant(false)
+    var removeAllTapes: (() -> Void)? = nil
+    var openMath: (() -> Void)? = nil
+    var customize: () -> Void = {}
+    @State private var toolOptions = false
+    @State private var writingMenu = false
     @State private var widthPopover: Int?
+    @State private var strokePopover = false
     @State private var colorPopover = false
     @Environment(\.popoverEpoch) private var popoverEpoch
 
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
+    /// Pencil and tape have no slot of their own; the menu disc stands for them.
+    private var menuToolSelected: Bool { settings.tool == .pencil || tapeSelected }
 
     var body: some View {
         HStack(spacing: 0) {
-            strokeWidthGroup
-            FloatingSubBarDivider(height: 22, horizontalPadding: 4.5, width: 0.5)
-            InkColorSlotRow(settings: $settings, isTape: tapeSelected) {
-                if !tapeSelected { widthPopover = nil; colorPopover = true }
-            }
-            .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
-            .goodnotesPopover(isPresented: $colorPopover) { InkColorPalette(settings: $settings) }
+            Color.clear.frame(width: 4, height: 1)
+            toolSlot(.pen)
+            toolSlot(.marker)
+            toolSlot(.shapes)
+            menuButton
+            Rectangle().fill(EditorColors.capsuleBorder).frame(width: 0.5, height: 24).frame(width: 8.5)
+            if layout.narrow { strokeButton } else { widthGroup }
+            InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, willOpen: closeAll)
+                .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
+            Spacer(minLength: 0)
         }
-        .frame(width: Self.width, height: ReferenceLayout.floatingHeight)
+        .frame(width: layout.width, height: ReferenceLayout.floatingHeight)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
-        .onChange(of: popoverEpoch) { _, _ in widthPopover = nil; colorPopover = false }
+        .onChange(of: popoverEpoch) { _, _ in closeAll() }
     }
 
-    private var strokeWidthGroup: some View {
-        let presets = tapeSelected ? PenWidthModel.tapePresets : Array(settings.widthPresets.prefix(3))
-        let currentWidth = tapeSelected ? settings.tapeWidth : settings.width
+    private func closeAll() {
+        toolOptions = false
+        writingMenu = false
+        widthPopover = nil
+        strokePopover = false
+        colorPopover = false
+        optionsRequest.wrappedValue = false
+    }
+
+    // MARK: Tools
+
+    private func isSelected(_ tool: EditorTool) -> Bool {
+        settings.tool == tool && !(tool == .marker && settings.tape)
+    }
+
+    private func toolAsset(_ tool: EditorTool) -> String {
+        let base = "newToolbar/writing_tools/tools/"
+        if tool == .marker { return base + "highlighter" }
+        if tool == .shapes { return "newToolbar/pen_shapes" }
+        switch settings.penStyle {
+        case .fountain: return base + "fountain_pen"
+        case .brush: return base + "brush_pen"
+        case .ballpoint: return base + "ball_pen"
+        }
+    }
+
+    private func colorLayer(_ tool: EditorTool) -> String {
+        if tool == .marker { return "_selected_color_" + (settings.straightHighlighter ? "straight" : "freehand") }
+        switch settings.strokePattern {
+        case .dashed: return "_selected_color_dashed"
+        case .dotted: return "_selected_color_dotted"
+        case .solid: return "_selected_color_solid"
+        }
+    }
+
+    @ViewBuilder private func toolArt(_ tool: EditorTool, selected: Bool) -> some View {
+        if !selected {
+            OriginalIcon(name: toolAsset(tool), size: 24)
+        } else if tool == .shapes {
+            if OriginalAssets.image("newToolbar/pen_shapes_selected", in: OriginalAssets.toolbar) != nil {
+                OriginalIcon(name: "newToolbar/pen_shapes_selected", size: 24, original: true)
+            } else {
+                OriginalIcon(name: toolAsset(tool), size: 24)
+            }
+        } else {
+            WritingToolIcon(base: toolAsset(tool), selected: true, color: settings.color, colorLayer: colorLayer(tool))
+                .frame(width: 24, height: 24)
+        }
+    }
+
+    private func toolSlot(_ tool: EditorTool) -> some View {
+        let selected: Bool = isSelected(tool)
+        return Button { tapTool(tool) } label: {
+            toolLabel(tool, selected: selected)
+        }
+        .accessibilityLabel(tool == .shapes ? EditorChromeLabels.drawShape : tool.label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .goodnotesPopover(isPresented: optionsShown(selected)) {
+            ToolOptionsView(tool: tool, settings: $settings, openMath: openMath)
+        }
+    }
+
+    private func toolLabel(_ tool: EditorTool, selected: Bool) -> some View {
+        HStack(spacing: 2) {
+            toolArt(tool, selected: selected)
+            if selected {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: 46, height: 36)
+        .background(selected ? EditorColors.selectedTool : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(width: 46, height: 44)
+    }
+
+    private func optionsShown(_ selected: Bool) -> Binding<Bool> {
+        Binding(get: { selected && (toolOptions || optionsRequest.wrappedValue) },
+                set: { if !$0 && selected { toolOptions = false; optionsRequest.wrappedValue = false } })
+    }
+
+    private func tapTool(_ tool: EditorTool) {
+        if isSelected(tool) {
+            let open: Bool = toolOptions
+            closeAll()
+            toolOptions = !open
+        } else {
+            closeAll()
+            if tool == .marker { settings.tape = false }
+            settings.tool = tool
+        }
+    }
+
+    private var menuButton: some View {
+        Button {
+            let open: Bool = writingMenu
+            closeAll()
+            writingMenu = !open
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(menuToolSelected ? 1 : 0.7))
+                .frame(width: 24, height: 24)
+                .background(menuToolSelected ? EditorColors.selectedTool : EditorColors.discCapsule, in: Circle())
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Schreibwerkzeug")
+        .goodnotesPopover(isPresented: $writingMenu) {
+            WritingToolMenu(pencil: pickPencil, customize: openCustomization, tape: pickTape)
+        }
+    }
+
+    private func pickPencil() {
+        writingMenu = false
+        settings.tool = .pencil
+    }
+    private func pickTape() {
+        writingMenu = false
+        settings.tape = true
+        settings.tool = .marker
+    }
+    private func openCustomization() {
+        writingMenu = false
+        customize()
+    }
+
+    // MARK: Widths
+
+    private var widthGroup: some View {
+        let presets: [CGFloat] = tapeSelected ? PenWidthModel.tapePresets : Array(settings.widthPresets.prefix(3))
         return HStack(spacing: 0) {
             ForEach(Array(presets.enumerated()), id: \.offset) { index, width in
-                let isSelected = abs(currentWidth - width) < 0.01
-                Button {
-                    if tapeSelected {
-                        settings.tapeWidth = width
-                    } else if isSelected {
-                        widthPopover = index
-                    } else {
-                        settings.width = width
-                    }
-                } label: {
-                    widthGlyph(index: index)
-                        .frame(width: 37, height: 37)
-                        .background(isSelected ? Color(referenceHex: "#444648") : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .goodnotesPopover(isPresented: Binding(get: { !tapeSelected && widthPopover == index }, set: { if !$0 { widthPopover = nil } })) {
-                    StrokeOptionsPopover(settings: $settings, presetIndex: index)
-                }
+                widthButton(index, width: width)
             }
+        }
+    }
+
+    private func widthButton(_ index: Int, width: CGFloat) -> some View {
+        let currentWidth: CGFloat = tapeSelected ? settings.tapeWidth : settings.width
+        let selected: Bool = abs(currentWidth - width) < 0.01
+        let shown = Binding<Bool>(get: { !tapeSelected && widthPopover == index }, set: { if !$0 { widthPopover = nil } })
+        return Button { tapWidth(index, width: width, selected: selected) } label: {
+            widthGlyph(index: index)
+                .frame(width: 37, height: 37)
+                .background(selected ? EditorColors.selectedWidth : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .goodnotesPopover(isPresented: shown) {
+            StrokeOptionsPopover(settings: $settings, presetIndex: index)
+        }
+    }
+
+    private func tapWidth(_ index: Int, width: CGFloat, selected: Bool) {
+        if tapeSelected {
+            settings.tapeWidth = width
+        } else if selected {
+            closeAll()
+            widthPopover = index
+        } else {
+            settings.width = width
+        }
+    }
+
+    /// Narrow capsule: one button for the whole stroke style.
+    private var strokeButton: some View {
+        Button {
+            let open: Bool = strokePopover
+            closeAll()
+            strokePopover = !open
+        } label: {
+            StrokeStyleGlyph()
+                .frame(width: 37, height: 37)
+                .background(strokePopover ? EditorColors.selectedWidth : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("Stricheinstellungen")
+        .goodnotesPopover(isPresented: $strokePopover) { strokeContent }
+    }
+
+    @ViewBuilder private var strokeContent: some View {
+        if tapeSelected {
+            ToolOptionsView(tool: .marker, settings: $settings, removeAllTapes: removeAllTapes)
+        } else {
+            StrokeOptionsPopover(settings: $settings)
         }
     }
 
     /// Highlighter and tape widths are dots, pen widths bars.
     @ViewBuilder private func widthGlyph(index: Int) -> some View {
-        let step = min(2, max(0, index))
+        let step: Int = min(2, max(0, index))
         if tapeSelected || settings.tool == .marker {
             let diameters: [CGFloat] = [12, 21, 29]
             Circle().fill(Color.white).frame(width: diameters[step], height: diameters[step])

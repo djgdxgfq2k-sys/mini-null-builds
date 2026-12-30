@@ -26,10 +26,108 @@ import XCTest
             XCTAssertEqual(ContextRow.resolve(tool: tool, readOnly: false), expected[tool], tool.rawValue)
             XCTAssertNil(ContextRow.resolve(tool: tool, readOnly: true), tool.rawValue)
         }
-        XCTAssertEqual(ContextRow.ink.width, 290)
+        XCTAssertEqual(ContextRow.ink.width, 620)
         XCTAssertEqual(ContextRow.eraser.width, 362)
         XCTAssertEqual(ContextRow.shapes.width, 459)
         XCTAssertEqual(ContextRow.text.width, 500)
+    }
+
+    func testRowTwoOrderAndCentres() {
+        XCTAssertEqual(ToolStripItem.allCases, [.lasso, .writing, .eraser, .shapes, .laser])
+        let layout = ToolbarLayout(available: 1180)
+        XCTAssertEqual(ToolStripItem.allCases.map { layout.x($0.offset) }, [403.5, 458, 508, 558, 608])
+        let others: [CGFloat] = [ToolbarLayout.leadingDivider, ToolbarLayout.chevron, ToolbarLayout.trailingDivider, ToolbarLayout.microphone]
+        XCTAssertEqual(others.map { layout.x($0) }, [430.5, 657, 683, 710.5])
+        XCTAssertEqual(ToolStripItem.visible(ToolSettings()), ToolStripItem.allCases)
+    }
+
+    func testNarrowRowTwoNeverOverlaps() {
+        for width in [CGFloat(1180), 820, 700, 662, 500] {
+            let layout = ToolbarLayout(available: width)
+            // The widened lasso pill clears the 36 pt pill at 155; the chevron at 790 clears the new page button.
+            XCTAssertGreaterThanOrEqual(layout.x(ToolStripItem.lasso.offset) - 23, 173, "\(width)")
+            XCTAssertLessThanOrEqual(layout.x(ToolbarLayout.accessories) + 22.5, layout.width - 132, "\(width)")
+            XCTAssertGreaterThanOrEqual(layout.x(ToolStripItem.writing.offset) - layout.x(ToolStripItem.lasso.offset), 41, "\(width)")
+        }
+    }
+
+    func testWritingButtonRemembersTheLastWritingTool() {
+        var settings = ToolSettings()
+        XCTAssertEqual(ToolStripItem.writing.tool(settings), .pen)
+        settings.tool = .shapes
+        settings.tool = .eraser
+        XCTAssertFalse(ToolStripItem.writing.isSelected(settings))
+        ToolStripItem.writing.select(in: &settings)
+        XCTAssertEqual(settings.tool, .shapes)
+        XCTAssertTrue(ToolStripItem.writing.isSelected(settings))
+    }
+
+    func testStoredWritingToolSurvivesAndOldSettingsStillLoad() throws {
+        let suite = "chrome-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var old = ToolSettings()
+        old.tool = .marker
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        json.removeValue(forKey: "writingTool")
+        defaults.set(try JSONSerialization.data(withJSONObject: json), forKey: "nullmini.toolSettings.v1")
+        let loaded = ToolSettingsStore.load(defaults: defaults)
+        XCTAssertEqual(loaded.tool, .marker)
+        XCTAssertEqual(loaded.writingTool, .marker)
+    }
+
+    func testPaletteMigrationKeepsCustomColours() throws {
+        XCTAssertEqual(InkColorSlots.count, 12)
+        for tool in [EditorTool.pen, .pencil, .marker, .shapes] {
+            XCTAssertEqual(InkColorSlots.defaults(tool, tape: false).count, 12, tool.rawValue)
+        }
+        XCTAssertEqual(InkColorSlots.defaults(.marker, tape: true).count, 12)
+        let fallback = InkColorSlots.penDefaults
+        let custom = ["#123456", "#ABCDEF", "#F33E3E"]
+        let migrated = InkColorSlots.migrated(custom, fallback: fallback)
+        XCTAssertEqual(migrated.count, 12)
+        XCTAssertEqual(Array(migrated.prefix(3)), custom)
+        XCTAssertEqual(migrated.filter { InkColorSlots.same($0, "#F33E3E") }.count, 1)
+
+        let suite = "palette-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(InkColorSlots.load("row", fallback: fallback, from: defaults), fallback)
+        defaults.set(custom, forKey: "row")
+        XCTAssertEqual(InkColorSlots.load("row", fallback: fallback, from: defaults), migrated)
+        defaults.set(migrated, forKey: "row")
+        XCTAssertEqual(InkColorSlots.load("row", fallback: fallback, from: defaults), migrated)
+    }
+
+    func testDisplayP3AndSRGBSpellingsAreOneColour() {
+        XCTAssertTrue(InkColorSlots.same("display-p3:#69A7F8", "#53A9FF"))
+        XCTAssertFalse(InkColorSlots.same("#53A9FF", "#4CC64D"))
+    }
+
+    func testReplacingTheSecondOfTwoWhiteSlots() {
+        let slots = ["#FFFFFF", "#000000", "#FFFFFF"]
+        XCTAssertEqual(InkColorSlots.updated(slots, from: "#FFFFFF", to: "#53A9FF", at: 2), ["#FFFFFF", "#000000", "#53A9FF"])
+    }
+
+    func testLaserInkIsAlwaysRed() {
+        XCTAssertEqual(ToolSettings.laserInk, "#FF2D20")
+    }
+
+    func testInkCapsuleNarrowVariant() {
+        let wide = InkRowLayout.resolve(canvasWidth: 1180, sidebarOpen: false)
+        XCTAssertEqual(wide, InkRowLayout(narrow: false, width: 620, colorsWidth: 292.5))
+        let sidebar = InkRowLayout.resolve(canvasWidth: 805, sidebarOpen: true)
+        XCTAssertEqual(sidebar, InkRowLayout(narrow: true, width: 460, colorsWidth: 220))
+        XCTAssertTrue(InkRowLayout.resolve(canvasWidth: 820, sidebarOpen: false).narrow)
+        let tiny = InkRowLayout.resolve(canvasWidth: 445, sidebarOpen: true)
+        XCTAssertTrue(tiny.narrow)
+        XCTAssertLessThanOrEqual(tiny.width, 445 - 112)
+    }
+
+    func testFallbackGlyphsCoverTheToolbarArt() {
+        let names = ["newToolbar/document_mode", "nexus/agent", "mediaAndDevices/microphone-01", "newToolbar/accessories3",
+                     "newToolbar/writing_tools/writing_tools", "newToolbar/shapes", "newToolbar/laser_pointer_selected"]
+        for name in names { XCTAssertNotNil(EditorGlyph.kind(for: name), name) }
     }
 
     func testTabWidthsAndSeparators() {
