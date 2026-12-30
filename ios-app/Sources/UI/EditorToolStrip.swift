@@ -88,6 +88,8 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     var openMath: () -> Void
     var removeAllTapes: () -> Void
     var customize: () -> Void
+    /// Shows or hides the floating third row.
+    var toggleRow: () -> Void = {}
 
     private struct Slot {
         let label: String
@@ -159,7 +161,12 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
         let pill: CGFloat = info.chevron ? 46 : ReferenceLayout.selected
         let hit: CGFloat = max(pill, ReferenceLayout.button * layout.scale)
         return HStack(spacing: 2) {
-            artwork(info.asset, selected: info.selected)
+            // The old and the new artwork lie on each other while they cross-fade.
+            ZStack {
+                artwork(info.asset, selected: info.selected)
+                    .id(info.selected ? info.asset + "+" : info.asset)
+                    .transition(.opacity)
+            }
             if info.chevron {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(EditorColors.selectedInk.opacity(0.55))
@@ -177,10 +184,14 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     }
 
     private func tap(_ info: Slot, select: () -> Void) {
-        switch ToolTap.resolve(selected: info.selected, hasOptions: info.hasOptions, optionsOpen: optionsTool == info.tool) {
+        let hasRow: Bool = ContextRow.resolve(tool: info.tool, readOnly: false) != nil
+        switch ToolTap.resolve(selected: info.selected, hasRow: hasRow, hasOptions: info.hasOptions, optionsOpen: optionsTool == info.tool) {
         case .select:
             dismissPopovers()
             select()
+        case .toggleRow:
+            dismissPopovers()
+            toggleRow()
         case .openOptions:
             openPopover { optionsTool = info.tool }
         case .closeOptions, .none:
@@ -206,7 +217,7 @@ private struct ToolSlotPress<Label: View>: View {
         label
             .contentShape(Rectangle())
             .opacity(pressed ? 0.55 : 1)
-            .animation(.easeOut(duration: 0.12), value: pressed)
+            .editorAnimation(.easeOut(duration: 0.12), value: pressed)
             .onTapGesture(perform: tap)
             // Holding a tool opens the toolbar's customisation, as in the original.
             .onLongPressGesture(minimumDuration: 0.7, perform: hold, onPressingChanged: { pressed = $0 })
@@ -225,6 +236,8 @@ private struct ToolSlotPress<Label: View>: View {
             Button { commands.redo() } label: { OriginalIcon(name: "toolbar/tool_redo", size: 36).frame(width: 44, height: 45).opacity(commands.canRedo ? 1 : 0.42) }
                 .disabled(!commands.canRedo).accessibilityLabel("Wiederholen")
         }
+        .editorAnimation(EditorMotion.selection, value: commands.canUndo)
+        .editorAnimation(EditorMotion.selection, value: commands.canRedo)
         .buttonStyle(ToolbarPressStyle())
         .foregroundStyle(.white)
         .frame(width: ReferenceLayout.undoWidth, height: ReferenceLayout.floatingHeight)
@@ -273,14 +286,15 @@ struct EditorCanvas: View, Equatable {
     @ObservedObject var timer: StudyTimer
     let bottomInset: CGFloat
     var body: some View {
-        ZStack { if timer.visible { StudyTimerPill(timer: timer).padding(.bottom, bottomInset) } }
-            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: timer.visible)
+        ZStack { if timer.visible { StudyTimerPill(timer: timer).padding(.bottom, bottomInset).transition(.move(edge: .bottom).combined(with: .opacity)) } }
+            .editorAnimation(EditorMotion.bottomBar, value: timer.visible)
+            .editorAnimation(EditorMotion.bottomBar, value: bottomInset)
     }
 }
 @MainActor struct RulerHost: View {
     @ObservedObject var state: RulerState
     var body: some View {
         ZStack { if state.visible { RulerOverlay(state: state) } }
-            .animation(.easeInOut(duration: 0.2), value: state.visible)
+            .editorAnimation(.easeInOut(duration: 0.2), value: state.visible)
     }
 }

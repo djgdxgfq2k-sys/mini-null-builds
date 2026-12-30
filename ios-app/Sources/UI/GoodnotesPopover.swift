@@ -10,6 +10,29 @@ enum PopoverMetrics {
     static let arrowHeight: CGFloat = 13
 }
 
+/// The popover grows out of its arrow tip and shrinks back into it. Measured on the original's recording
+/// (60 fps): from 13 % to full size in 0.2 s, 2 % over at 0.25 s, at rest by 0.45 s; closing takes 0.2 s.
+enum PopoverMotion {
+    static let openScale: CGFloat = 0.13
+    static let closedScale: CGFloat = 0.12
+    /// Spring of the growth; bounce 0.22 is a damping fraction of 0.78, about 2 % overshoot.
+    static let openDuration: TimeInterval = 0.3
+    static let openBounce: CGFloat = 0.22
+    static let fadeIn: TimeInterval = 0.12
+    static let closeDuration: TimeInterval = 0.2
+    /// Reduce Motion: a plain fade both ways.
+    static let plainFade: TimeInterval = 0.15
+    /// Pause before the next look at a popover that is still leaving.
+    static let retryDelay: TimeInterval = 0.02
+
+    /// Scales a view with these bounds about `tip`, a point in its own coordinates.
+    static func transform(scale: CGFloat, tip: CGPoint, in bounds: CGRect) -> CGAffineTransform {
+        let dx: CGFloat = tip.x - bounds.midX
+        let dy: CGFloat = tip.y - bounds.midY
+        return CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: (1 - scale) * dx, ty: (1 - scale) * dy)
+    }
+}
+
 /// Rounded rectangle and arrow as one outline.
 enum PopoverShape {
     /// The card without its arrow.
@@ -23,6 +46,23 @@ enum PopoverShape {
         return body
     }
 
+    /// Where the arrow points, on the edge of `bounds`; the centre without an arrow.
+    static func tip(in bounds: CGRect, arrow: UIPopoverArrowDirection, offset: CGFloat) -> CGPoint {
+        let body: CGRect = PopoverShape.card(in: bounds, arrow: arrow)
+        let vertical: Bool = arrow == .up || arrow == .down
+        guard vertical || arrow == .left || arrow == .right else { return CGPoint(x: bounds.midX, y: bounds.midY) }
+        let length: CGFloat = vertical ? body.width : body.height
+        let start: CGFloat = vertical ? body.minX : body.minY
+        // Keeps the foot of the arrow off the rounded corner.
+        let margin: CGFloat = min(PopoverMetrics.radius + 4, length / 2)
+        let middle: CGFloat = (vertical ? bounds.midX : bounds.midY) + offset
+        let center: CGFloat = min(max(middle, start + margin), start + length - margin)
+        if arrow == .up { return CGPoint(x: center, y: bounds.minY) }
+        if arrow == .down { return CGPoint(x: center, y: bounds.maxY) }
+        if arrow == .left { return CGPoint(x: bounds.minX, y: center) }
+        return CGPoint(x: bounds.maxX, y: center)
+    }
+
     static func path(in bounds: CGRect, arrow: UIPopoverArrowDirection, offset: CGFloat) -> CGPath {
         let height: CGFloat = PopoverMetrics.arrowHeight
         let body: CGRect = PopoverShape.card(in: bounds, arrow: arrow)
@@ -32,22 +72,16 @@ enum PopoverShape {
         let vertical: Bool = arrow == .up || arrow == .down
         guard vertical || arrow == .left || arrow == .right else { return card }
 
-        let length: CGFloat = vertical ? body.width : body.height
-        let start: CGFloat = vertical ? body.minX : body.minY
-        // Keeps the foot of the arrow off the rounded corner.
-        let margin: CGFloat = min(PopoverMetrics.radius + 4, length / 2)
-        let middle: CGFloat = (vertical ? bounds.midX : bounds.midY) + offset
-        let center: CGFloat = min(max(middle, start + margin), start + length - margin)
-
+        let point: CGPoint = PopoverShape.tip(in: bounds, arrow: arrow, offset: offset)
         let transform: CGAffineTransform
         if arrow == .up {
-            transform = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: center, ty: bounds.minY)
+            transform = CGAffineTransform(a: 1, b: 0, c: 0, d: 1, tx: point.x, ty: point.y)
         } else if arrow == .down {
-            transform = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: center, ty: bounds.maxY)
+            transform = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: point.x, ty: point.y)
         } else if arrow == .left {
-            transform = CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: bounds.minX, ty: center)
+            transform = CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: point.x, ty: point.y)
         } else {
-            transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: bounds.maxX, ty: center)
+            transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: point.x, ty: point.y)
         }
         // Tip at the origin, pointing up; the last points reach into the card so both merge.
         let tip = CGMutablePath()
@@ -270,7 +304,157 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
     /// True until the last popover has left the screen.
     static var isAnyOnScreen: Bool { all.allObjects.contains { $0.presentingViewController != nil } }
 
+    enum Phase { case waiting, opening, open, closing, closed }
+
     weak var presenter: GoodnotesPopoverPresenter?
+    private(set) var phase: Phase = .waiting
+    /// Run once the popover has left the screen.
+    private var closed: [() -> Void] = []
+    /// The view hidden for the first frame; UIKit may hand out another one as `motionView` later.
+    private weak var hiddenView: UIView?
+
+    private func reveal() {
+        hiddenView?.alpha = 1
+        hiddenView = nil
+    }
+
+    /// Closes every popover without its animation, so that another one can take its place at once.
+    static func dismissAllImmediately() {
+        for host in all.allObjects where host.presentingViewController != nil {
+            // A closing one has reset its binding already, which may since be set again.
+            if host.phase != .closing { host.presenter?.requestClose() }
+            host.close(animated: false)
+        }
+    }
+
+    /// What is scaled and faded: card, content and shadow together.
+    private var motionView: UIView? {
+        guard let popover = popoverPresentationController else { return nil }
+        if let container = popover.containerView, container !== view.window { return container }
+        return popover.presentedView
+    }
+
+    /// The arrow tip in the coordinates of `target`, which has to be untransformed.
+    private func arrowTip(in target: UIView) -> CGPoint {
+        if let background = GoodnotesPopoverPresenter.background(in: target), !background.bounds.isEmpty {
+            let tip: CGPoint = PopoverShape.tip(in: background.bounds, arrow: background.arrowDirection, offset: background.arrowOffset)
+            return background.convert(tip, to: target)
+        }
+        if let popover = popoverPresentationController, let source = popover.sourceView {
+            return source.convert(CGPoint(x: popover.sourceRect.midX, y: popover.sourceRect.midY), to: target)
+        }
+        return CGPoint(x: target.bounds.midX, y: target.bounds.midY)
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard phase == .waiting else { return }
+        // Presented without the system's animation: unseen until ours starts on the next turn.
+        hiddenView = motionView
+        hiddenView?.alpha = 0
+        DispatchQueue.main.async { [weak self] in self?.animateIn() }
+    }
+
+    func animateIn() {
+        guard phase == .waiting else { return }
+        guard let target = motionView else {
+            reveal()
+            phase = .open
+            return
+        }
+        // The animation below takes `target` to full opacity; any other hidden view gets it back now.
+        if hiddenView !== target { reveal() }
+        hiddenView = nil
+        phase = .opening
+        target.layoutIfNeeded()
+        let settle: (Bool) -> Void = { [weak self] _ in
+            if self?.phase == .opening { self?.phase = .open }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            target.alpha = 0
+            UIView.animate(withDuration: PopoverMotion.plainFade, delay: 0, options: [.allowUserInteraction], animations: { target.alpha = 1 }, completion: settle)
+            return
+        }
+        let start: CGAffineTransform = PopoverMotion.transform(scale: PopoverMotion.openScale, tip: arrowTip(in: target), in: target.bounds)
+        UIView.performWithoutAnimation {
+            target.transform = start
+            target.alpha = 0
+        }
+        // The model value is the final one, so a touch during the growth already meets the full popover.
+        UIView.animate(springDuration: PopoverMotion.openDuration, bounce: PopoverMotion.openBounce, initialSpringVelocity: 0, delay: 0,
+                       options: [.allowUserInteraction], animations: { target.transform = .identity }, completion: settle)
+        UIView.animate(withDuration: PopoverMotion.fadeIn, delay: 0, options: [.curveLinear, .allowUserInteraction], animations: { target.alpha = 1 }, completion: nil)
+    }
+
+    /// Shrinks back into the arrow and leaves. Safe to call again; `animated: false` leaves at once.
+    func close(animated: Bool, completion: @escaping () -> Void = {}) {
+        if phase == .closed && presentingViewController == nil {
+            completion()
+            return
+        }
+        closed.append(completion)
+        if phase == .closing {
+            if !animated { leave() }
+            return
+        }
+        let unseen: Bool = phase == .waiting
+        if !unseen { reveal() }
+        phase = .closing
+        // A sheet opened from the popover covers it, so only the system can take both away.
+        guard animated, !unseen, presentedViewController == nil, presentingViewController != nil, let target = motionView else {
+            leave()
+            return
+        }
+        // Touches meant for what lies behind go there at once.
+        target.isUserInteractionEnabled = false
+        if UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: PopoverMotion.plainFade, delay: 0, options: [.beginFromCurrentState], animations: { target.alpha = 0 }) { [weak self] _ in self?.leave() }
+            return
+        }
+        let current: CGAffineTransform = target.transform
+        target.transform = .identity
+        let end: CGAffineTransform = PopoverMotion.transform(scale: PopoverMotion.closedScale, tip: arrowTip(in: target), in: target.bounds)
+        target.transform = current
+        UIView.animate(withDuration: PopoverMotion.closeDuration, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState], animations: { target.transform = end }) { [weak self] _ in self?.leave() }
+        UIView.animate(withDuration: PopoverMotion.closeDuration / 2, delay: PopoverMotion.closeDuration / 2, options: [.curveEaseIn, .beginFromCurrentState], animations: { target.alpha = 0 }, completion: nil)
+    }
+
+    private func leave() {
+        guard phase == .closing else { return }
+        guard let presenting = presentingViewController else {
+            finish()
+            return
+        }
+        if isBeingPresented {
+            DispatchQueue.main.asyncAfter(deadline: .now() + PopoverMotion.retryDelay) { [weak self] in self?.leave() }
+            return
+        }
+        if isBeingDismissed { return }
+        // Kept alive until it has gone: the anchor that owned it may be gone already.
+        presenting.dismiss(animated: presentedViewController != nil) { self.finish() }
+    }
+
+    private func finish() {
+        guard phase != .closed else { return }
+        phase = .closed
+        reveal()
+        let actions: [() -> Void] = closed
+        closed = []
+        for action in actions { action() }
+    }
+
+    /// The system repositions the popover on rotation, which needs it untransformed.
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        if phase == .opening, let target = motionView {
+            target.layer.removeAllAnimations()
+            target.transform = .identity
+            target.alpha = 1
+            phase = .open
+        } else if phase == .closing {
+            leave()
+        }
+    }
 
     override init(rootView: PopoverHostRoot) {
         super.init(rootView: rootView)
@@ -310,7 +494,7 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         if request != nil && self.request == nil { attempts = 0 }
         self.request = request
         if let request {
-            if let host, !host.isBeingDismissed { host.rootView = root(request) }
+            if let host, !host.isBeingDismissed, host.phase != .closing { host.rootView = root(request) }
             schedule()
         } else if host != nil {
             schedule()
@@ -329,7 +513,7 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         request = nil
         guard let host else { return }
         self.host = nil
-        Self.dismiss(host)
+        host.close(animated: true)
     }
 
     func anchorMoved() { if request != nil { schedule() } }
@@ -348,12 +532,19 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         guard let request else {
             guard let host else { return }
             if host.presentingViewController == nil { self.host = nil }
-            else if host.isBeingPresented || host.isBeingDismissed { schedule(after: 0.05) }
-            else { Self.dismiss(host); schedule(after: 0.05) }
+            else if host.phase == .closing { return }
+            else if host.isBeingPresented || host.isBeingDismissed { schedule(after: PopoverMotion.retryDelay) }
+            else { host.close(animated: true) { [weak self] in self?.schedule() } }
             return
         }
         guard let anchor, let window = anchor.window else { return }
         if let host {
+            if host.presentingViewController != nil && host.phase == .closing {
+                // Asked for again while still shrinking.
+                host.close(animated: false)
+                retry()
+                return
+            }
             if host.isBeingDismissed { retry(); return }
             if host.presentingViewController != nil { return }
             self.host = nil
@@ -363,8 +554,10 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         guard var top = (responder as? UIViewController) ?? window.rootViewController else { retry(); return }
         while let parent = top.parent { top = parent }
         if let other = top.presentedViewController {
+            // The old one goes at once and the new one grows, as in the original.
             if !other.isBeingDismissed, let old = other as? GoodnotesPopoverHost {
-                if let owner = old.presenter { owner.requestClose() } else { Self.dismiss(old) }
+                if old.phase != .closing { old.presenter?.requestClose() }
+                old.close(animated: false)
             }
             retry()
             return
@@ -375,13 +568,13 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
 
     private func retry() {
         attempts += 1
-        if attempts > 40 {
+        if attempts > 100 {
             // Something else keeps the screen: give the flag back rather than leaving it set.
             request = nil
             dismissed()
             return
         }
-        schedule(after: 0.05)
+        schedule(after: PopoverMotion.retryDelay)
     }
 
     private func root(_ request: Request) -> PopoverHostRoot {
@@ -433,7 +626,9 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         popover.delegate = self
         self.host = host
         GoodnotesPopoverBackground.nextSurface = UIColor(surface)
-        presenting.present(host, animated: true) { [weak self] in
+        // Our own animation replaces the system's; see `GoodnotesPopoverHost.animateIn`.
+        presenting.present(host, animated: false) { [weak self, weak host] in
+            host?.animateIn()
             guard let self else { return }
             self.apply(surface: self.surface)
             self.schedule()
@@ -445,16 +640,14 @@ final class GoodnotesPopoverHost: UIHostingController<PopoverHostRoot> {
         return CGRect(x: view.bounds.width * point.x, y: view.bounds.height * point.y, width: 1, height: 1)
     }
 
-    /// Dismisses through the presenter, which also takes down a sheet opened from the popover.
-    private static func dismiss(_ host: GoodnotesPopoverHost) {
-        if host.isBeingPresented, let coordinator = host.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in host.presentingViewController?.dismiss(animated: true) }
-        } else {
-            host.presentingViewController?.dismiss(animated: true)
-        }
-    }
-
     func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
+
+    /// A tap outside and the escape key: closed by us, with our animation, instead of the system's.
+    func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
+        guard presentationController.presentedViewController === host else { return true }
+        requestClose()
+        return false
+    }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         guard presentationController.presentedViewController === host else { return }

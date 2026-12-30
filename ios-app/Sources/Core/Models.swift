@@ -123,8 +123,6 @@ extension Notification.Name {
     @Published var active: String?
     /// Requested 0-based page index when opening a notebook from a search result.
     @Published var pendingOpenPageIndex: Int?
-    /// Where on screen the notebook being opened was tapped; the editor zooms out of that point.
-    var openAnchor: UnitPoint = .center
     /// A quick recording opens its new notebook with the recorder showing.
     var openRecorder = false
     @Published var error: String?

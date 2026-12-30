@@ -523,11 +523,13 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
 
     func select(_ id: String?) {
         dragMode = .none
+        let appearing = id != nil && id != selectedID
         selectedID = id
         if let id, let found = itemsProvider?().first(where: { $0.id == id }) {
             activeShape = found
             refreshVisuals()
             showMenu()
+            if appearing { ChromeMotion.appear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground]) }
         } else {
             activeShape = nil
             hideChrome()
@@ -649,6 +651,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func hideChrome() {
+        ChromeMotion.disappear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground], in: self)
         borderLayer.path = nil
         for h in cornerHandles { h.isHidden = true }
         for v in vertexHandles { v.removeFromSuperlayer() }
@@ -827,6 +830,8 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
 
 /// Passive gesture recognizer observing active PencilKit strokes to provide live draw-and-hold shape preview
 /// after holding still for >= 0.45s without intercepting or delaying PencilKit's touch delivery.
+/// With `liveSettings` set (straight highlighter, dashed pens, tape) it takes the stroke over after the first
+/// points and builds the finished strokes while the Pencil is still down.
 final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
     var isHoldEnabled = false
     var snapShape: ((RecognizedShape) -> RecognizedShape)?
@@ -835,7 +840,23 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     var onSnap: (() -> Bool)?
     var onCommit: ((RecognizedShape) -> Void)?
     var onCancel: (() -> Void)?
+    /// Set for tools whose finished stroke differs from PencilKit's wet ink.
+    var liveSettings: ToolSettings?
+    /// Return true after cancelling PencilKit's wet stroke.
+    var onLiveTakeover: (() -> Bool)?
+    var onLiveChanged: (([PKStroke]) -> Void)?
+    var onLiveCommit: (([PKStroke]) -> Void)?
+    var finishLive: (([PKStroke]) -> [PKStroke])?
+    /// A shape snapped: the wet stroke's points, and whether the live preview was showing them.
+    var onSnapMotion: (([CGPoint], Bool) -> Void)?
     private var ownsStroke = false
+    private var ownsLive = false
+    private var strokeSettings: ToolSettings?
+    private var inkSamples: [InkSample] = []
+    private var strokeDate = Date()
+    private var strokeSeed: UInt32 = 0
+    private var travelled: CGFloat = 0
+    private(set) var liveStrokes: [PKStroke] = []
     private(set) var liveSnappedShape: RecognizedShape?
     private weak var coordinateView: UIView?
     private var samples: [CGPoint] = []
@@ -871,6 +892,9 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         baseShape = nil
         liveSnappedShape = nil
         onPreviewChanged?(nil)
+        inkSamples.removeAll(keepingCapacity: true)
+        liveStrokes = []
+        if ownsLive { ownsLive = false; onLiveChanged?([]); onCancel?() }
         if ownsStroke { ownsStroke = false; onCancel?() }
     }
 
@@ -878,52 +902,116 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         touch.preciseLocation(in: coordinateView ?? view)
     }
 
+    private func inkSample(of touch: UITouch) -> InkSample {
+        let mode = strokeSettings?.pressureMode ?? .automatic
+        let force = StylusInputPolicy.force(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: mode)
+        var roll: CGFloat = 0
+        if #available(iOS 17.5, macCatalyst 17.5, *), touch.type == .pencil { roll = touch.rollAngle }
+        let altitude: CGFloat = touch.type == .pencil && touch.altitudeAngle > 0 ? touch.altitudeAngle : .pi / 2
+        let azimuth: CGFloat = touch.type == .pencil ? touch.azimuthAngle(in: coordinateView ?? view) : 0
+        return InkSample(point: location(of: touch), time: touch.timestamp, force: force, altitude: altitude, azimuth: azimuth, roll: roll)
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard isHoldEnabled, let touch = touches.first else { state = .failed; return }
+        guard isHoldEnabled || liveSettings != nil, let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { state = .failed; return }
         // A palm or second finger must not steal the stroke being followed; the Pencil always may.
         if let current = activeTouch, current !== touch, current.phase != .ended, current.phase != .cancelled,
-           current.type == .pencil || touch.type != .pencil { return }
-        if ownsStroke { resetPreview() }
+           current.type == .pencil || touch.type != .pencil {
+            // Two fingers right at the start mean scrolling: PencilKit drops its stroke, so does the preview.
+            if ownsLive, current.type == .direct, touch.type == .direct, touch.timestamp - (inkSamples.first?.time ?? 0) < 0.35 { resetPreview() }
+            return
+        }
+        activeTouch = touch
+        strokeSettings = liveSettings
+        begin(inkSample(of: touch))
+        if state == .possible { state = .began }
+    }
+
+    /// The first contact of a stroke.
+    func begin(_ sample: InkSample) {
+        if ownsStroke || ownsLive {
+            let touch = activeTouch, settings = strokeSettings
+            resetPreview()
+            activeTouch = touch; strokeSettings = settings
+        }
+        if strokeSettings == nil { strokeSettings = liveSettings }
         generation += 1
         holdTask?.cancel(); holdTask = nil
-        activeTouch = touch
-        samples = [location(of: touch)]
+        samples = [sample.point]
+        inkSamples = [sample]
+        liveStrokes = []
+        travelled = 0
+        strokeDate = Date(); strokeSeed = UInt32.random(in: 0...UInt32.max)
         holdAnchor = nil
         baseShape = nil
         liveSnappedShape = nil
         onPreviewChanged?(nil)
         scheduleHoldCheck()
-        if state == .possible { state = .began }
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = activeTouch, touches.contains(touch) else { return }
-        let coalesced = (event.coalescedTouches(for: touch) ?? [touch]).map(location(of:))
-        samples.append(contentsOf: coalesced)
+    /// Coalesced samples of a move; `predicted` only shapes the tip of the preview.
+    func move(_ added: [InkSample], predicted: [InkSample] = []) {
+        for sample in added {
+            if let last = samples.last { travelled += hypot(sample.point.x - last.x, sample.point.y - last.y) }
+            samples.append(sample.point)
+            if sample.time > (inkSamples.last?.time ?? -.infinity) { inkSamples.append(sample) }
+        }
         guard let latest = samples.last else { return }
         if let base = baseShape {
             let adjusted = snapShape?(base.adjusted(from: holdHandle, to: latest)) ?? base.adjusted(from: holdHandle, to: latest)
             liveSnappedShape = adjusted
             onPreviewChanged?(adjusted)
-        } else {
-            scheduleHoldCheck()
+            return
         }
-        if state == .began || state == .changed { state = .changed }
+        // A tap stays PencilKit's; a tape tap must reach the strip below.
+        if let settings = strokeSettings, !ownsLive, travelled >= (settings.tool == .marker && settings.tape ? 6 : 3) { ownsLive = onLiveTakeover?() ?? false }
+        if ownsLive { refreshLive(predicted: predicted) }
+        scheduleHoldCheck()
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let touch = activeTouch, touches.contains(touch) else { return }
+    private func refreshLive(predicted: [InkSample]) {
+        guard let settings = strokeSettings else { return }
+        let ahead = predicted.filter { $0.time > (inkSamples.last?.time ?? -.infinity) }
+        let made = InkBuilder.liveStrokes(inkSamples + ahead, settings: settings, creationDate: strokeDate, seed: strokeSeed)
+        liveStrokes = finishLive?(made) ?? made
+        onLiveChanged?(liveStrokes)
+    }
+
+    /// The lift: what the preview shows is what gets committed.
+    func end(_ last: [InkSample] = []) {
         holdTask?.cancel(); holdTask = nil
         activeTouch = nil
-        samples.removeAll(keepingCapacity: true)
         baseShape = nil
         holdAnchor = nil
+        if ownsLive {
+            for sample in last where sample.time > (inkSamples.last?.time ?? -.infinity) { inkSamples.append(sample) }
+            refreshLive(predicted: [])
+            ownsLive = false
+            onLiveCommit?(liveStrokes)
+        }
+        samples.removeAll(keepingCapacity: true)
+        inkSamples.removeAll(keepingCapacity: true)
+        liveStrokes = []
+        strokeSettings = nil
         if ownsStroke, let shape = liveSnappedShape {
             ownsStroke = false; liveSnappedShape = nil
             // The committed shape appears before the preview goes, so nothing blinks.
             onCommit?(shape)
         }
         onPreviewChanged?(nil)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        let coalesced = (event.coalescedTouches(for: touch) ?? [touch]).map(inkSample(of:))
+        let predicted = strokeSettings?.reduceLatency == true ? (event.predictedTouches(for: touch) ?? []).map(inkSample(of:)) : []
+        move(coalesced, predicted: predicted)
+        if state == .began || state == .changed { state = .changed }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        end((event.coalescedTouches(for: touch) ?? [touch]).map(inkSample(of:)))
         state = state == .possible ? .failed : .ended
     }
 
@@ -938,8 +1026,22 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         baseShape = shape
         liveSnappedShape = shape
         holdHandle = handle
-        ownsStroke = onSnap?() ?? false
+        let wet = samples
+        let wasLive = ownsLive
+        // A stroke already taken over for its live look only changes what it shows.
+        if wasLive { ownsLive = false; liveStrokes = []; ownsStroke = true }
+        else { ownsStroke = onSnap?() ?? false }
         onPreviewChanged?(shape)
+        if ownsStroke { onSnapMotion?(wet, wasLive) }
+    }
+
+    /// Stops following a live stroke without waiting for the lift and hands over what the preview shows.
+    func releaseLive() -> [PKStroke]? {
+        guard ownsLive else { return nil }
+        let strokes = liveStrokes
+        ownsLive = false
+        resetPreview()
+        return strokes
     }
 
     /// Stops following a held stroke without waiting for the lift and hands over its snapped shape.
@@ -954,7 +1056,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     /// UIKit is done with this gesture; a hold that never saw its touch end must not stay open.
     override func reset() {
         super.reset()
-        if ownsStroke { resetPreview() }
+        if ownsStroke || ownsLive { resetPreview() }
     }
 
     private func scheduleHoldCheck() {
@@ -964,7 +1066,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         holdTask?.cancel()
         let expected = generation
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.generation == expected, self.activeTouch != nil, self.baseShape == nil else { return }
+            guard let self, self.generation == expected, !self.samples.isEmpty, self.baseShape == nil else { return }
             guard let recognized = ShapeRecognition.recognize(self.samples) else { return }
             self.adoptSnappedShape(self.snapShape?(recognized) ?? recognized, handle: self.samples.last ?? latest)
         }

@@ -18,8 +18,12 @@ import SwiftUI
                 if typeShown.wrappedValue { closeAll() } else { present { typePopover = true } }
             } label: {
                 HStack(spacing: 5) {
-                    OriginalIcon(name: typeAsset, size: 24).foregroundStyle(.white)
-                    Text(typeName).font(.reference(14))
+                    ZStack {
+                        OriginalIcon(name: typeAsset, size: 24).foregroundStyle(.white)
+                            .id(typeAsset)
+                            .transition(.opacity)
+                    }
+                    Text(typeName).contentTransition(.opacity).font(.reference(14))
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
                 }
                 .frame(width: 118, height: 36).background(Theme.divider, in: RoundedRectangle(cornerRadius: 13.5))
@@ -38,6 +42,8 @@ import SwiftUI
             sizeButton(2, label: "Großer Radierer", art: 72, slot: 72).padding(.leading, 10.5)
             Spacer(minLength: 0)
         }
+        .editorAnimation(EditorMotion.options, value: settings.eraserStyle)
+        .editorAnimation(EditorMotion.selection, value: settings.eraserSize)
         .frame(width: 362, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
         .onChange(of: popoverEpoch) { _, _ in closeAll() }
     }
@@ -62,7 +68,12 @@ import SwiftUI
     private func sizeButton(_ index: Int, label: String, art: CGFloat, slot: CGFloat) -> some View {
         let selected = settings.eraserSize == index
         return Button { settings.eraserSize = index } label: {
-            sizeArt(index, selected: selected, size: art).frame(width: slot, height: 45)
+            ZStack {
+                sizeArt(index, selected: selected, size: art)
+                    .id(selected)
+                    .transition(.opacity)
+            }
+            .frame(width: slot, height: 45)
         }
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -135,6 +146,7 @@ struct EraserAdvancedOptions: View {
             Button { settings.eraserFilters = EraserFilters() } label: {
                 row("Alle auswählen")
                     .foregroundStyle(settings.eraserFilters.allEnabled ? Color(hex: "#5F6062") : Color.white)
+                    .editorAnimation(EditorMotion.options, value: settings.eraserFilters.allEnabled)
             }.allowsHitTesting(!settings.eraserFilters.allEnabled)
         }
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -166,6 +178,8 @@ struct EraserAdvancedOptions: View {
             divider(16)
             Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: {
                 row(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden")
+                    .contentTransition(.opacity)
+                    .editorAnimation(EditorMotion.options, value: settings.pencilConnected)
             }
         }
         .background(cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))

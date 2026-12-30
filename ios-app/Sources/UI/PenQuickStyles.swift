@@ -103,6 +103,8 @@ struct FloatingSubBarDivider: View {
     var customize: () -> Void = {}
     @State private var toolOptions = false
     @State private var writingMenu = false
+    /// Options of pencil or tape, opened from the writing menu.
+    @State private var menuOptions = false
     @State private var widthPopover: Int?
     @State private var strokePopover = false
     @State private var colorPopover = false
@@ -123,8 +125,12 @@ struct FloatingSubBarDivider: View {
             menuButton
             Rectangle().fill(EditorColors.capsuleBorder).frame(width: 0.5, height: 24).frame(width: 8.5)
             if layout.narrow { strokeButton } else { widthGroup }
-            InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, present: present)
-                .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
+            // Each tool's colours cross-fade on the same place.
+            ZStack {
+                InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, present: present)
+                    .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
+                    .transition(.opacity)
+            }
             Spacer(minLength: 0)
         }
         .frame(width: layout.width, height: ReferenceLayout.floatingHeight)
@@ -143,6 +149,7 @@ struct FloatingSubBarDivider: View {
         pending?.cancel()
         toolOptions = false
         writingMenu = false
+        menuOptions = false
         widthPopover = nil
         strokePopover = false
         colorPopover = false
@@ -204,7 +211,11 @@ struct FloatingSubBarDivider: View {
 
     private func toolLabel(_ tool: EditorTool, selected: Bool) -> some View {
         HStack(spacing: 2) {
-            toolArt(tool, selected: selected)
+            ZStack {
+                toolArt(tool, selected: selected)
+                    .id(toolAsset(tool) + (selected ? "+" : ""))
+                    .transition(.opacity)
+            }
             if selected {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.7))
@@ -213,6 +224,8 @@ struct FloatingSubBarDivider: View {
         }
         .frame(width: 46, height: 36)
         .background(selected ? EditorColors.selectedTool : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .editorAnimation(EditorMotion.selection, value: selected)
+        .editorAnimation(EditorMotion.selection, value: toolAsset(tool))
         .frame(width: 46, height: 44)
     }
 
@@ -244,7 +257,21 @@ struct FloatingSubBarDivider: View {
         }
         .accessibilityLabel("Schreibwerkzeug")
         .goodnotesPopover(isPresented: $writingMenu) {
-            WritingToolMenu(pencil: pickPencil, customize: openCustomization, tape: pickTape)
+            WritingToolMenu(pencil: pickPencil, customize: openCustomization, tape: pickTape,
+                            optionsTitle: menuToolSelected ? (tapeSelected ? "Tape-Optionen" : "Bleistift-Optionen") : nil,
+                            options: { present { menuOptions = true } })
+        }
+        .goodnotesPopover(isPresented: $menuOptions) {
+            ToolOptionsView(tool: tapeSelected ? .marker : .pencil, settings: $settings, openMath: openMath,
+                            removeAllTapes: tapeSelected ? closingRemoveAllTapes : nil)
+        }
+    }
+
+    private var closingRemoveAllTapes: (() -> Void)? {
+        guard let removeAllTapes else { return nil }
+        return {
+            closeAll()
+            removeAllTapes()
         }
     }
 
@@ -281,6 +308,7 @@ struct FloatingSubBarDivider: View {
             widthGlyph(index: index)
                 .frame(width: 37, height: 37)
                 .background(selected ? EditorColors.selectedWidth : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .editorAnimation(EditorMotion.selection, value: selected)
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
@@ -308,6 +336,7 @@ struct FloatingSubBarDivider: View {
             StrokeStyleGlyph()
                 .frame(width: 37, height: 37)
                 .background(strokePopover ? EditorColors.selectedWidth : Color.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .editorAnimation(EditorMotion.selection, value: strokePopover)
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel("Stricheinstellungen")
@@ -316,7 +345,7 @@ struct FloatingSubBarDivider: View {
 
     @ViewBuilder private var strokeContent: some View {
         if tapeSelected {
-            ToolOptionsView(tool: .marker, settings: $settings, removeAllTapes: removeAllTapes)
+            ToolOptionsView(tool: .marker, settings: $settings, removeAllTapes: closingRemoveAllTapes)
         } else {
             StrokeOptionsPopover(settings: $settings)
         }

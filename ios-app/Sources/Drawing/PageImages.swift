@@ -376,11 +376,13 @@ final class PageImageOverlayView: UIView, UIGestureRecognizerDelegate {
     func select(_ id: String?) {
         cropping = false
         dragMode = .none
+        let appearing = id != nil && id != selectedID
         selectedID = id
         if let id, let found = itemsProvider?().first(where: { $0.id == id }) {
             activeImage = found
             refreshVisuals()
             showMenu()
+            if appearing { ChromeMotion.appear([borderLayer, rotateStemLayer, rotateHandleLayer] + handleLayers, views: [menuBackground]) }
         } else {
             activeImage = nil
             hideChrome()
@@ -496,6 +498,7 @@ final class PageImageOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func hideChrome() {
+        ChromeMotion.disappear([borderLayer, rotateStemLayer, rotateHandleLayer] + handleLayers, views: [menuBackground, cropBarBackground], in: self)
         previewView.isHidden = true
         borderLayer.path = nil
         rotateStemLayer.path = nil

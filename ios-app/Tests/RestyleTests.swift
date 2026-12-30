@@ -85,13 +85,16 @@ import PencilKit
         XCTAssertFalse(manager.canUndo)
     }
 
+    /// The live pen is never thinner than PencilKit can draw, and what it drew is not rewritten.
     func testThinnestPenStaysVisibleAfterLifting() async throws {
         var settings = ToolSettings(); settings.tool = .pen; settings.penStyle = .ballpoint; settings.width = 0.1417322856119756
         let (coordinator, view, root) = try setUp(settings); defer { try? FileManager.default.removeItem(at: root) }
-        let line = (0 ... 30).map { CGPoint(x: 50 + CGFloat($0) * 4, y: 120) }
-        try await write(native(line, created: Date(), duration: 0.3), coordinator: coordinator, view: view)
+        let tool = try XCTUnwrap(view.canvas.tool as? PKInkingTool)
+        XCTAssertGreaterThanOrEqual(tool.width, InkBuilder.minimumWidth(tool.inkType) - 0.001)
+        let controls = (0 ... 30).map { i in PKStrokePoint(location: CGPoint(x: 50 + CGFloat(i) * 4, y: 120), timeOffset: Double(i) / 100, size: CGSize(width: 0.3, height: 0.3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2) }
+        try await write(PKStroke(ink: PKInk(.pen, color: .black), path: PKStrokePath(controlPoints: controls, creationDate: Date())), coordinator: coordinator, view: view)
         let stroke = try XCTUnwrap(coordinator.drawing.strokes.last)
-        let thinnest = stroke.path.map(\.size.width).min() ?? 0
-        XCTAssertGreaterThanOrEqual(thinnest, InkBuilder.minimumWidth(.pen) - 0.001, "a 0.05 mm stroke must not shrink below what PencilKit showed while writing")
+        XCTAssertEqual(stroke.path.count, controls.count)
+        XCTAssertEqual(stroke.path.map(\.size.width).min() ?? 0, 0.3, accuracy: 0.01, "a visible stroke is never clamped after the lift")
     }
 }

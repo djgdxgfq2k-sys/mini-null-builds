@@ -129,6 +129,8 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     }
                 }
             }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 40)
+                .animation(LibraryMotion.animation(LibraryMotion.reflow), value: customStore.templates.map(\.id))
+                .animation(LibraryMotion.animation(LibraryMotion.expand), value: localError)
         }
         .scrollIndicators(.hidden)
         .fileImporter(isPresented: $importingPDF, allowedContentTypes: [.pdf]) { result in
@@ -391,6 +393,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     }
                 }
             }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 40)
+                .animation(LibraryMotion.animation(LibraryMotion.reflow), value: topFolders.map(\.id) + recentNotebooks.map(\.id))
         }
         .scrollIndicators(.hidden)
         .folderCustomizationSheets(target: $folderCustomization, store: store, appearanceStore: appearanceStore)

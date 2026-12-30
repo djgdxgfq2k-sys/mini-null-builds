@@ -25,7 +25,7 @@ struct TextFormatBar: View {
             divider
             Button { center.send(.sizeStep(-TextFormatting.sizeStep)) } label: { Image(systemName: "minus").frame(width: 32, height: 36) }
                 .disabled(state.fontSize <= TextFormatting.minSize).accessibilityLabel("Schrift kleiner")
-            Text("\(Int(state.fontSize.rounded()))").font(.reference(15, .medium).monospacedDigit()).frame(width: 30).accessibilityLabel("Schriftgröße")
+            Text("\(Int(state.fontSize.rounded()))").contentTransition(.numericText()).editorAnimation(EditorMotion.selection, value: state.fontSize).font(.reference(15, .medium).monospacedDigit()).frame(width: 30).accessibilityLabel("Schriftgröße")
             Button { center.send(.sizeStep(TextFormatting.sizeStep)) } label: { Image(systemName: "plus").frame(width: 32, height: 36) }
                 .disabled(state.fontSize >= TextFormatting.maxSize).accessibilityLabel("Schrift größer")
             divider
@@ -55,12 +55,14 @@ struct TextFormatBar: View {
         }
         .padding(.horizontal, 6).foregroundStyle(.white).buttonStyle(.solidPlain)
         .opacity(center.hasActiveBox ? 1 : 0.85)
+        .editorAnimation(EditorMotion.selection, value: center.hasActiveBox)
     }
     private var divider: some View { Rectangle().fill(.white.opacity(0.18)).frame(width: 0.5, height: 22).padding(.horizontal, 4) }
     private func toggle(_ symbol: String, _ label: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).frame(width: 36, height: 36)
                 .background(on ? Theme.selectedRow : .clear, in: RoundedRectangle(cornerRadius: 10))
+                .editorAnimation(EditorMotion.selection, value: on)
         }.accessibilityLabel(label).accessibilityAddTraits(on ? .isSelected : [])
     }
 }

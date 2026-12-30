@@ -66,7 +66,10 @@ struct PageMediaRequest: Identifiable, Equatable {
                 )
             }
             .overlay {
-                if busy { ZStack { Color.black.opacity(0.2).ignoresSafeArea(); ProgressView("Seiten werden hinzugefügt …").padding(24).background(Theme.pill, in: RoundedRectangle(cornerRadius: 18)) } }
+                ZStack {
+                    if busy { ZStack { Color.black.opacity(0.2).ignoresSafeArea(); ProgressView("Seiten werden hinzugefügt …").padding(24).background(Theme.pill, in: RoundedRectangle(cornerRadius: 18)) }.transition(.opacity) }
+                }
+                .editorAnimation(EditorMotion.subbar, value: busy)
             }
     }
     private func presented(_ kind: PageMediaKind) -> Binding<Bool> { Binding(get: { request?.kind == kind }, set: { if !$0 { request = nil } }) }

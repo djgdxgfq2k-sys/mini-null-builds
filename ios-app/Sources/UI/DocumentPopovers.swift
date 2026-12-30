@@ -342,8 +342,10 @@ struct ExportPopover: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(PopoverPalette.checkmark)
+                    .transition(.opacity)
             }
         }
+        .editorAnimation(EditorMotion.selection, value: checked)
         .padding(.leading, 13.5)
         .padding(.trailing, 19.5)
         .frame(height: height)
@@ -424,6 +426,8 @@ struct DocumentMorePopover: View {
                             title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
                             asset: bookmarked ? nil : "general/bookmark"
                         )
+                        .contentTransition(.opacity)
+                        .editorAnimation(EditorMotion.selection, value: bookmarked)
                     }
                     divider()
 

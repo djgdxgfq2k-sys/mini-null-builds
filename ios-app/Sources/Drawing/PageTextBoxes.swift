@@ -258,6 +258,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
 
     func refresh() {
         guard let box = activeBox else {
+            ChromeMotion.disappear([borderLayer], views: [moveHandleView, resizeHandleView, menuBackground], in: self)
             borderLayer.path = nil
             moveHandleView.isHidden = true
             resizeHandleView.isHidden = true
@@ -266,6 +267,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
             return
         }
         TextFormatCenter.shared.activate(owner: self, state: TextFormatState(box: box.snapshot()), perform: { [weak self] action in self?.applyFormat(action) }, resign: { [weak self] in self?.activeBox = nil })
+        let appearing = borderLayer.path == nil
         let scale = screenScale
         let rect = box.frame.insetBy(dx: -2 / scale, dy: -2 / scale)
         CATransaction.begin()
@@ -289,6 +291,7 @@ final class PageTextChromeView: UIView, UIGestureRecognizerDelegate {
 
         updateButtonStates(for: box)
         placeMenu(above: rect)
+        if appearing { ChromeMotion.appear([borderLayer], views: [moveHandleView, resizeHandleView, menuBackground]) }
     }
 
     private func buildMenu() {

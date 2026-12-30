@@ -276,6 +276,8 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
     let onNavigateDocuments: () -> Void
     let onNavigateTrash: () -> Void
     var onSynced: () -> Void = {}
+    /// Lets the library dim its other controls while this menu is open.
+    var onPresentedChange: (Bool) -> Void = { _ in }
 
     @State private var menuPresented = false
     @State private var activeSheet: LibraryProfileSheet?
@@ -292,6 +294,7 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
                 .frame(width: 54, height: 44)
         }
         .accessibilityLabel("Menü")
+        .onChange(of: menuPresented) { _, shown in onPresentedChange(shown) }
         .goodnotesPopover(isPresented: $menuPresented, arrowEdge: .top) {
             LibraryProfileMenuPopover(
                 onNavigateDocuments: {

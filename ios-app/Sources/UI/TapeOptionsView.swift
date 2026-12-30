@@ -12,6 +12,8 @@ struct TapeOptionsPanel: View {
                 RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(hex: settings.tapeColor).opacity(0.97))
                     .frame(width: 220, height: min(44, max(8, settings.tapeWidth * 1.35)))
             }
+            .editorAnimation(EditorMotion.options, value: settings.tapeWidth)
+            .editorAnimation(EditorMotion.options, value: settings.tapeColor)
             .frame(maxWidth: .infinity)
             .frame(height: 68)
             .background(cardSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
@@ -30,6 +32,7 @@ struct TapeOptionsPanel: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 70)
                         .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+                        .editorAnimation(EditorMotion.options, value: selected)
                     }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }.padding(.horizontal, 16).padding(.top, 8)

@@ -3,10 +3,12 @@ import UIKit
 
 /// What a tap on a tool in the blue toolbar does.
 enum ToolTap: Equatable {
-    case select, openOptions, closeOptions, none
+    case select, toggleRow, openOptions, closeOptions, none
 
-    static func resolve(selected: Bool, hasOptions: Bool, optionsOpen: Bool) -> ToolTap {
+    /// A selected tool with a floating third row shows or hides that row; only the others have a popover of their own.
+    static func resolve(selected: Bool, hasRow: Bool = false, hasOptions: Bool, optionsOpen: Bool) -> ToolTap {
         guard selected else { return .select }
+        guard !hasRow else { return .toggleRow }
         guard hasOptions else { return .none }
         return optionsOpen ? .closeOptions : .openOptions
     }
@@ -16,8 +18,9 @@ enum ToolTap: Equatable {
 enum ContextRow: Hashable {
     case ink, eraser, shapes, text
 
-    static func resolve(tool: EditorTool, readOnly: Bool) -> ContextRow? {
-        guard !readOnly else { return nil }
+    /// `hidden`: the row was put away by tapping its tool again.
+    static func resolve(tool: EditorTool, readOnly: Bool, hidden: Bool = false) -> ContextRow? {
+        guard !readOnly, !hidden else { return nil }
         switch tool {
         case .pen, .pencil, .marker, .shapes: return .ink
         case .eraser: return .eraser
@@ -67,6 +70,20 @@ struct ActiveTabShape: Shape {
     }
 }
 
+/// What the tab bar showed last. The editor is rebuilt for every notebook, so the new tab bar starts from
+/// this and glides to the present state.
+struct EditorTabSnapshot: Equatable {
+    let active: String
+    let open: [String]
+    @MainActor static var shown: EditorTabSnapshot?
+
+    /// Where the tab bar of a new editor starts; nil shows the present state at once.
+    static func start(_ shown: EditorTabSnapshot?, for bookID: String) -> EditorTabSnapshot? {
+        guard let shown, shown.active != bookID else { return nil }
+        return shown
+    }
+}
+
 /// Visibility of the page counter: shown on `poke()`, hidden again after `linger` without one.
 @MainActor final class PageIndicatorState: ObservableObject {
     @Published private(set) var visible = false
@@ -103,7 +120,7 @@ struct ActiveTabShape: Shape {
         content
             .opacity(state.visible ? 1 : 0)
             .allowsHitTesting(state.visible)
-            .animation(.easeOut(duration: state.visible ? 0.15 : 0.25), value: state.visible)
+            .editorAnimation(.easeOut(duration: state.visible ? 0.15 : 0.25), value: state.visible)
     }
 }
 

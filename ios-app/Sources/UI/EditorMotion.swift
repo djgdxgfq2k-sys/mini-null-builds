@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Timings measured frame by frame from the original toolbar.mp4 (25 fps).
 enum EditorMotion {
@@ -14,6 +15,36 @@ enum EditorMotion {
     static let sidebar = Animation.spring(response: 0.32, dampingFraction: 1)
     /// A detail page replacing the content of a popover.
     static let popoverPage = Animation.easeInOut(duration: 0.25)
+    /// Choosing inside a popover (pen type, eraser type, pattern, segment): preview cross-fades, rows glide.
+    static let options = Animation.easeInOut(duration: 0.3)
+    /// Panels entering from the bottom edge.
+    static let bottomBar = Animation.spring(response: 0.38, dampingFraction: 0.9)
+
+    /// The one Reduce Motion rule: with it on, state changes are applied at once.
+    static func allowed(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
+    /// For `withAnimation`, where no environment is at hand.
+    @MainActor static func allowed(_ animation: Animation) -> Animation? {
+        allowed(animation, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+    }
+}
+
+private struct EditorAnimationModifier<Value: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let animation: Animation
+    let value: Value
+
+    func body(content: Content) -> some View {
+        content.animation(EditorMotion.allowed(animation, reduceMotion: reduceMotion), value: value)
+    }
+}
+
+extension View {
+    /// `animation(_:value:)` that respects Reduce Motion. Like it, nothing moves on first appearance.
+    func editorAnimation<Value: Equatable>(_ animation: Animation, value: Value) -> some View {
+        modifier(EditorAnimationModifier(animation: animation, value: value))
+    }
 }
 
 /// Canonical German labels for the Goodnotes-parity editor chrome, sidebars, and popovers.

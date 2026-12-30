@@ -549,9 +549,11 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     private func rotateHandleCenter(for rect: CGRect) -> CGPoint {
         CGPoint(x: rect.midX, y: rect.minY - 22 / screenScale)
     }
-    private func updateHandles(visible: Bool) {
+    private func updateHandles(visible: Bool, animated: Bool = true) {
         let rect = selectionBounds()
+        let chrome: [CALayer] = [selectionBox, rotateStem, rotateHandle] + cornerHandles
         guard visible, hasSelection, !rect.isNull, rect.width > 0, rect.height > 0 else {
+            if animated && selectionBox.path != nil { ChromeMotion.disappear(chrome, views: [], in: self) }
             CATransaction.begin(); CATransaction.setDisableActions(true)
             selectionBox.path = nil; rotateStem.path = nil
             for h in cornerHandles { h.isHidden = true }
@@ -559,6 +561,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
             CATransaction.commit()
             return
         }
+        let appearing = selectionBox.path == nil
         let scale = screenScale
         let dotSize = 13 / scale
         let rotSize = 15 / scale
@@ -583,6 +586,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         rotateHandle.cornerRadius = rotSize / 2
         rotateHandle.borderWidth = 2 / scale
         CATransaction.commit()
+        if appearing { ChromeMotion.appear(chrome) }
     }
     private func placeMenu() {
         let rect = rawSelectionBounds().union(selectionPath?.boundingBoxOfPath ?? .null)
@@ -617,7 +621,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     func clearSelection(animated: Bool = true) {
         selection = []; selectedTexts = []; selectedImages = []; selectedShapes = []
         selectionPath = nil; mode = .none; ghost.isHidden = true; ghost.transform = .identity
-        updateHandles(visible: false)
+        updateHandles(visible: false, animated: animated)
         hideMenu(animated: animated)
         hidePastePill(animated: animated)
         fadeLoop(animated: animated)

@@ -163,6 +163,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: statusMessage)
     }
 
     private func saveServerAndSync() {
@@ -252,6 +253,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: statusMessage)
     }
 
     private func runManualBackup() {
@@ -488,6 +490,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                 )
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: settings.state.autoBackupEnabled)
         .onAppear {
             AutoBackupCoordinator.shared.start()
         }
@@ -593,6 +596,7 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: settings.state.googleCalendarConnected)
     }
 }
 
@@ -628,5 +632,6 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: settings.state.outlookConnected)
     }
 }

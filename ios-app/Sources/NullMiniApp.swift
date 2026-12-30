@@ -49,22 +49,35 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
 
 @MainActor struct RootView: View {
     @EnvironmentObject private var store: LibraryStore
+    @ObservedObject private var opening = LibraryOpening.shared
     var body: some View {
+        let closed: Bool = store.active == nil
         ZStack {
             // The library stays alive under an open notebook, so closing it returns to the same folder and scroll position.
             LibraryView()
-                .opacity(store.active == nil ? 1 : 0.85)
-                .allowsHitTesting(store.active == nil).accessibilityHidden(store.active != nil)
+                .allowsHitTesting(closed).accessibilityHidden(!closed)
+            // Opening covers the library with the editor's background at once; closing lets go of it at once,
+            // so the fading editor cross-fades straight into the library.
+            Theme.canvas.ignoresSafeArea()
+                .opacity(closed ? 0 : 1)
+                .animation(nil, value: closed)
+                .allowsHitTesting(false)
+                .zIndex(1)
             if let item = store.item(store.active) {
-                // Opening zooms the notebook out of the card that was tapped, closing zooms it back.
+                // The editor is only faded, never scaled: the tapped cover grows above it instead.
                 EditorView(bookID:item.id).id(item.id)
-                    .transition(.scale(scale: 0.2, anchor: store.openAnchor).combined(with: .opacity))
-                    .zIndex(1)
+                    .transition(.opacity)
+                    .zIndex(2)
+            }
+            if let cover = opening.cover, cover.itemID == store.active, !LibraryMotion.reducesMotion {
+                LibraryOpeningCoverView(cover: cover).id(cover.id)
+                    .transition(.identity)
+                    .zIndex(3)
             }
         }
-        // Only opening and closing zoom; switching tabs inside the editor is instant.
-        .animation(.spring(response: 0.45, dampingFraction: 1.0), value: store.active == nil)
-        .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages" }
+        // Only opening and closing animate; switching tabs inside the editor is instant.
+        .animation(LibraryMotion.animation(closed ? LibraryMotion.close : LibraryMotion.open), value: closed)
+        .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages"; if id == nil { LibraryOpening.shared.end(); EditorTabSnapshot.shown = nil } }
         .alert("Hinweis",isPresented:Binding(get:{ store.error != nil },set:{ if !$0 {store.error = nil} })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }
 }

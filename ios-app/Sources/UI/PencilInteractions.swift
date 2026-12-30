@@ -119,7 +119,12 @@ enum PencilPalette: String, Identifiable {
                 }
                 Button(action: showColors) { Image(systemName: "plus").frame(width: 40, height: 40) }.accessibilityLabel("Weitere Farben")
             }
-        }.padding(10).foregroundStyle(.white).background(Theme.popover).buttonStyle(.solidPlain)
+        }.editorAnimation(EditorMotion.selection, value: settings.tool)
+            .editorAnimation(EditorMotion.selection, value: settings.color)
+            .editorAnimation(EditorMotion.selection, value: settings.width)
+            .editorAnimation(EditorMotion.selection, value: commands.canUndo)
+            .editorAnimation(EditorMotion.selection, value: commands.canRedo)
+            .padding(10).foregroundStyle(.white).background(Theme.popover).buttonStyle(.solidPlain)
             .paintsPopover(Theme.popover)
     }
     private func tool(_ tool: EditorTool, asset: String, catalog: Bundle? = OriginalAssets.icons) -> some View {

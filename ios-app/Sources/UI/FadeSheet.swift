@@ -1,0 +1,158 @@
+import SwiftUI
+import UIKit
+
+/// The export window as the original shows it: a form sheet that fades in while growing from 96 % over the
+/// dimmed screen, instead of sliding up, and leaves the same way. Size, dimming, keyboard handling, tap
+/// outside and the sheets inside it stay the system's.
+final class FadeSheetHost: UIHostingController<AnyView> {
+    static let startScale: CGFloat = 0.96
+    /// Matches `ReferenceFormSizing`.
+    static let size = CGSize(width: 712, height: 726)
+    /// The window left the screen, however that happened.
+    var gone: () -> Void = {}
+
+    override init(rootView: AnyView) {
+        super.init(rootView: rootView)
+        modalPresentationStyle = .formSheet
+        modalTransitionStyle = .crossDissolve
+        preferredContentSize = Self.size
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = UIColor(Theme.surface)
+        sheetPresentationController?.preferredCornerRadius = PopoverMetrics.radius
+    }
+    @available(*, unavailable) required dynamic init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        if animated && isBeingPresented { scale(from: Self.startScale, to: 1) }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if animated && isBeingDismissed { scale(from: 1, to: Self.startScale) }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A sheet of its own may cover it, which is no reason to give up.
+        if isBeingDismissed || presentingViewController == nil { gone() }
+    }
+
+    private func scale(from start: CGFloat, to end: CGFloat) {
+        guard !UIAccessibility.isReduceMotionEnabled, let coordinator = transitionCoordinator,
+              let card = presentationController?.presentedView else { return }
+        UIView.performWithoutAnimation { card.transform = CGAffineTransform(scaleX: start, y: start) }
+        coordinator.animate(alongsideTransition: { _ in card.transform = CGAffineTransform(scaleX: end, y: end) },
+                            completion: { _ in card.transform = .identity })
+    }
+}
+
+/// Presents and dismisses the `FadeSheetHost` of one item binding.
+@MainActor final class FadeSheetPresenter {
+    private(set) var host: FadeSheetHost?
+    private var wanted: AnyHashable?
+    private weak var anchor: UIViewController?
+    private var content: @MainActor () -> AnyView = { AnyView(EmptyView()) }
+    private var reset: @MainActor () -> Void = {}
+
+    func update(anchor: UIViewController, id: AnyHashable?, content: @escaping @MainActor () -> AnyView, reset: @escaping @MainActor () -> Void) {
+        self.anchor = anchor
+        self.content = content
+        self.reset = reset
+        guard id != wanted else { return }
+        wanted = id
+        close()
+        if id != nil { present(id: id, attempt: 0) }
+    }
+
+    /// Takes the window away, after a sheet inside it that is just leaving.
+    func close() {
+        guard let old = host else { return }
+        host = nil
+        dismiss(old, attempt: 0)
+    }
+
+    private func dismiss(_ old: FadeSheetHost, attempt: Int) {
+        DispatchQueue.main.async {
+            guard let presenting = old.presentingViewController, !old.isBeingDismissed else { return }
+            if attempt < 40 && (old.isBeingPresented || old.presentedViewController?.isBeingDismissed == true) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.dismiss(old, attempt: attempt + 1) }
+                return
+            }
+            presenting.dismiss(animated: true)
+        }
+    }
+
+    private func present(id: AnyHashable?, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.05)) { [weak self] in
+            guard let self, self.wanted == id, self.host == nil else { return }
+            var top: UIViewController? = self.anchor?.view.window?.rootViewController
+            while let next = top?.presentedViewController { top = next }
+            // UIKit refuses a presentation while a menu, popover or alert is still leaving.
+            let busy: Bool = top == nil || top?.isBeingDismissed == true || top?.isBeingPresented == true
+                || top is UIAlertController || top is FadeSheetHost || GoodnotesPopoverHost.isAnyOnScreen
+            guard let top, !busy else {
+                if attempt < 40 { self.present(id: id, attempt: attempt + 1) }
+                else { self.wanted = nil; self.reset() }
+                return
+            }
+            let host = FadeSheetHost(rootView: self.content())
+            host.gone = { [weak self, weak host] in
+                // Dismissed by the system (tap outside, swipe): give the binding back.
+                guard let self, let host, self.host === host else { return }
+                self.host = nil
+                self.wanted = nil
+                self.reset()
+            }
+            self.host = host
+            top.present(host, animated: true)
+        }
+    }
+}
+
+private struct FadeSheetAnchor: UIViewControllerRepresentable {
+    let id: AnyHashable?
+    let content: @MainActor () -> AnyView
+    let reset: @MainActor () -> Void
+
+    func makeCoordinator() -> FadeSheetPresenter { FadeSheetPresenter() }
+    func makeUIViewController(context: Context) -> UIViewController {
+        let controller = UIViewController()
+        controller.view.isUserInteractionEnabled = false
+        controller.view.backgroundColor = .clear
+        return controller
+    }
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        context.coordinator.update(anchor: controller, id: id, content: content, reset: reset)
+    }
+    static func dismantleUIViewController(_ controller: UIViewController, coordinator: FadeSheetPresenter) {
+        coordinator.close()
+    }
+}
+
+@MainActor private struct ExportWindowModifier: ViewModifier {
+    @Binding var request: ExportRequest?
+    let store: LibraryStore
+
+    func body(content: Content) -> some View {
+        content.background {
+            FadeSheetAnchor(id: request.map { AnyHashable($0.id) }, content: window, reset: { request = nil })
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func window() -> AnyView {
+        guard let request else { return AnyView(EmptyView()) }
+        return AnyView(ExportFlowView(store: store, request: request, close: { self.request = nil })
+            .environmentObject(store)
+            .tint(Theme.accent))
+    }
+}
+
+extension View {
+    /// The export window of the editor and the library.
+    func exportWindow(_ request: Binding<ExportRequest?>, store: LibraryStore) -> some View {
+        modifier(ExportWindowModifier(request: request, store: store))
+    }
+}

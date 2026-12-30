@@ -38,6 +38,21 @@ enum NotebookThumbnail {
 
     static func cached(_ key: String) -> UIImage? { memory.object(forKey: key as NSString) }
 
+    /// The picture a library preview showed last, found without reading the disk. A preview that is
+    /// rebuilt (folder push, list to grid) starts with it instead of flashing white, and the opening
+    /// cover grows from it.
+    private static let shown: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; c.totalCostLimit = 48 * 1024 * 1024; return c }()
+    private static func slot(_ page: NotebookPage, _ directory: URL, _ cover: Bool) -> NSString {
+        "\(directory.standardizedFileURL.path)/\(page.id)/\(cover)" as NSString
+    }
+    static func lastShown(page: NotebookPage, directory: URL, cover: Bool) -> UIImage? {
+        shown.object(forKey: slot(page, directory, cover))
+    }
+    static func remember(_ image: UIImage, page: NotebookPage, directory: URL, cover: Bool) {
+        let cost: Int = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        shown.setObject(image, forKey: slot(page, directory, cover), cost: cost)
+    }
+
     static func image(page: NotebookPage, directory: URL, width: CGFloat = 160, shared: Bool = true) async -> UIImage? {
         let cancellation = Cancellation()
         return await withTaskCancellationHandler(operation: {
@@ -146,26 +161,35 @@ enum NotebookThumbnail {
     @ViewBuilder private var surface: some View {
         if fill {
             placeholder.overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
+                if let current { Image(uiImage: current).resizable().scaledToFill().transition(.opacity) }
             }.clipped()
-        } else if let image {
-            Image(uiImage: image).resizable().scaledToFit().transition(.opacity)
+        } else if let current {
+            Image(uiImage: current).resizable().scaledToFit().transition(.opacity)
         } else {
             Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit)
         }
     }
     private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
+    private var current: UIImage? {
+        image ?? (sharedCache ? NotebookThumbnail.lastShown(page: page, directory: directory, cover: cover) : nil)
+    }
     var body: some View {
         surface.clipShape(outline)
             .overlay { outline.stroke(.gray.opacity(bare ? 0 : 0.5), lineWidth: 1) }
             .background { pageEdges }
             .padding(.trailing, stacked ? 5 : 0)
             .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {
-                if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { image = art }; return }
+                if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { show(art) }; return }
                 let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width, shared: sharedCache)
-                if !Task.isCancelled { withAnimation(.easeOut(duration: 0.15)) { image = rendered } }
+                if !Task.isCancelled, let rendered { show(rendered) }
             }
+    }
+    /// Only the first picture fades in; a refresh swaps without flicker.
+    private func show(_ picture: UIImage) {
+        let first: Bool = current == nil
+        if sharedCache { NotebookThumbnail.remember(picture, page: page, directory: directory, cover: cover) }
+        withAnimation(first ? LibraryMotion.animation(.easeOut(duration: 0.15)) : nil) { image = picture }
     }
 }
 

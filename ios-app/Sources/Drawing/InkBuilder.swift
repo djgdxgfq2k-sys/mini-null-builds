@@ -139,6 +139,104 @@ enum InkBuilder {
             return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: creationDate), randomSeed: seed &+ UInt32(index))
         }
     }
+    /// Tools whose finished stroke differs from PencilKit's wet ink, so it is shown while writing instead.
+    /// Pencil patterns are left out: a vector preview cannot show graphite.
+    static func showsFinalLookLive(_ settings: ToolSettings) -> Bool {
+        if settings.readOnly || (settings.appleInk && !settings.tape) { return false }
+        switch settings.tool {
+        case .marker: return settings.tape || settings.straightHighlighter || settings.strokePattern != .solid
+        case .pen: return settings.strokePattern != .solid
+        case .shapes: return settings.strokePattern != .solid && settings.holdForShapes
+        default: return false
+        }
+    }
+    static func finalLookSettings(_ settings: ToolSettings) -> ToolSettings {
+        var result = settings
+        // Never shift what was already seen sideways by stabilizing it afterwards.
+        result.stabilization = 0
+        if !settings.straightHighlighter { result.highlighterStabilization = 0 }
+        return result
+    }
+    /// The strokes of a live preview; the same call produces what is committed on lift.
+    static func liveStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date, seed: UInt32) -> [PKStroke] {
+        return strokes(samples, settings: finalLookSettings(settings), creationDate: creationDate, seed: seed).map { $0.densified() }
+    }
+    /// A stroke PencilKit wrote. It comes back untouched at the default tip settings; moved fountain or brush
+    /// sliders scale each point's width relative to the default, keeping points, ink and timing.
+    static func adjustedNative(_ stroke: PKStroke, settings: ToolSettings) -> PKStroke {
+        let points = Array(stroke.path)
+        let broken = points.contains { !($0.location.x.isFinite && $0.location.y.isFinite && $0.size.width.isFinite && $0.size.height.isFinite) }
+        let factors = widthFactors(points, settings: settings)
+        guard broken || factors != nil else { return stroke }
+        let fallback = points.map(\.size.width).first { $0.isFinite && $0 > 0 } ?? max(minimumWidth(stroke.ink.inkType), settings.width)
+        let defaults = ToolSettings()
+        let aspect: CGFloat = settings.penStyle == .fountain ? (0.2 + CGFloat(settings.tipRoundness) * 0.8) / (0.2 + CGFloat(defaults.tipRoundness) * 0.8) : 1
+        var controls: [PKStrokePoint] = []
+        for (i, p) in points.enumerated() where p.location.x.isFinite && p.location.y.isFinite {
+            let factor: CGFloat = factors?[i] ?? 1
+            let width = (p.size.width.isFinite ? p.size.width : fallback) * factor
+            let height = (p.size.height.isFinite ? p.size.height : fallback) * factor * (factors == nil ? 1 : aspect)
+            controls.append(PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: width, height: height), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude))
+        }
+        guard !controls.isEmpty else { return stroke }
+        return PKStroke(ink: stroke.ink, path: PKStrokePath(controlPoints: controls, creationDate: stroke.path.creationDate), transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+    }
+    /// Nil when nothing differs from the defaults (the sliders only exist for fountain and brush pens).
+    private static func widthFactors(_ points: [PKStrokePoint], settings: ToolSettings) -> [CGFloat]? {
+        guard [.pen, .shapes].contains(settings.tool), settings.penStyle != .ballpoint, !points.isEmpty else { return nil }
+        let defaults = ToolSettings()
+        let pressureMoved = abs(settings.pressure - defaults.pressure) > 0.001
+        let sharpnessMoved = abs(settings.sharpness - defaults.sharpness) > 0.001
+        let roundnessMoved = settings.penStyle == .fountain && abs(settings.tipRoundness - defaults.tipRoundness) > 0.001
+        guard pressureMoved || sharpnessMoved || roundnessMoved || settings.reactToSpeed else { return nil }
+        let forces: [CGFloat] = points.map { $0.force.isFinite ? $0.force : 0 }
+        let maximum: CGFloat = forces.max() ?? 0
+        let flat = forces.allSatisfy { abs($0 - forces[0]) < 0.0001 }
+        let pressureUsable = settings.pressureMode != .unavailable && maximum > 0.0001 && !(flat && settings.pressureMode == .automatic)
+        var distances = [CGFloat](repeating: 0, count: points.count)
+        for i in points.indices.dropFirst() {
+            let step = hypot(points[i].location.x - points[i - 1].location.x, points[i].location.y - points[i - 1].location.y)
+            distances[i] = distances[i - 1] + (step.isFinite ? step : 0)
+        }
+        let total: CGFloat = distances.last ?? 0
+        let base: CGFloat = max(minimumWidth(.pen), min(100, settings.width))
+        let lowest: CGFloat = settings.penStyle == .brush ? 0.3 : 0.15
+        func bounded(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(high, max(low, value)) }
+        func taper(_ sharpness: CGFloat, _ end: CGFloat) -> CGFloat {
+            guard sharpness > 0, total > 0.1 else { return 1 }
+            let radius: CGFloat = min(total / 2, max(1, base * 2) * sharpness)
+            let thin: CGFloat = 1 - sharpness * 0.88
+            return thin + (1 - thin) * min(1, end / max(0.01, radius))
+        }
+        var speed: CGFloat = 0
+        return points.indices.map { i -> CGFloat in
+            var factor: CGFloat = 1
+            if pressureMoved && pressureUsable {
+                let force: CGFloat = bounded(maximum > 1 ? forces[i] / 4.1667 : forces[i], 0, 1) * 2 - 1
+                let chosen: CGFloat = lowest + (1 - lowest) * CGFloat(settings.pressure)
+                let usual: CGFloat = lowest + (1 - lowest) * CGFloat(defaults.pressure)
+                factor *= bounded(max(0.08, 1 + chosen * force) / max(0.08, 1 + usual * force), 0.5, 1.6)
+            }
+            if sharpnessMoved {
+                let end: CGFloat = max(0, min(distances[i], total - distances[i]))
+                factor *= bounded(taper(CGFloat(settings.sharpness), end) / taper(CGFloat(defaults.sharpness), end), 0.3, 1.8)
+            }
+            if roundnessMoved {
+                let a = points[max(0, i - 1)].location, b = points[min(points.count - 1, i + 1)].location
+                let angle: CGFloat = atan2(b.y - a.y, b.x - a.x) - (points[i].azimuth.isFinite ? points[i].azimuth : 0)
+                let chosen: CGFloat = hypot(cos(angle), (0.2 + CGFloat(settings.tipRoundness) * 0.8) * sin(angle))
+                let usual: CGFloat = hypot(cos(angle), (0.2 + CGFloat(defaults.tipRoundness) * 0.8) * sin(angle))
+                if chosen.isFinite && usual > 0.01 { factor *= chosen / usual }
+            }
+            if settings.reactToSpeed && i > 0 {
+                let elapsed: CGFloat = CGFloat(max(0.001, points[i].timeOffset - points[i - 1].timeOffset))
+                let current: CGFloat = (distances[i] - distances[i - 1]) / elapsed
+                speed = i == 1 ? current : speed + (current - speed) * 0.25
+                factor *= bounded(1.15 - speed / 2400, 0.6, 1.15)
+            }
+            return factor.isFinite ? bounded(factor, 0.35, 2.2) : 1
+        }
+    }
     /// The thinnest line PencilKit draws for this ink.
     static func minimumWidth(_ type: PKInk.InkType) -> CGFloat { max(0.1, type.validWidthRange.lowerBound) }
     /// `StylusInputPolicy.force` reports exactly 0.5 for input without a pressure sensor; real pressure always varies.

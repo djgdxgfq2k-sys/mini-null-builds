@@ -70,6 +70,8 @@ struct InkColorSwatch: View {
             }
         }
         .frame(width: diameter + 10, height: diameter + 10)
+        // The selection ring and its mark fade to the chosen swatch.
+        .editorAnimation(EditorMotion.selection, value: selected)
     }
 }
 
@@ -257,7 +259,7 @@ enum InkColorSlots {
                     OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 44, height: 44).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
                 }.accessibilityLabel("Eigene Farbe auswählen")
                 Spacer(minLength: 0); Text(title).font(.reference(17, .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.reference(17)).frame(width: 117, height: 44).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
+                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").contentTransition(.opacity).editorAnimation(EditorMotion.selection, value: editing).font(.reference(17)).frame(width: 117, height: 44).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
             }.padding(.horizontal, 10).padding(.vertical, 10)
             ReferenceSegmentedControl(titles: ["Voreinstellungen", "Angepasst", "Vorherige"], selection: $tab).padding(.horizontal, 25).padding(.top, 12)
             ScrollView {
@@ -276,6 +278,8 @@ enum InkColorSlots {
                         Button { custom = Color(hex: settings.color); customSheet = true } label: { Circle().strokeBorder(Theme.secondary, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])).frame(width: 24, height: 24).overlay { Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Theme.secondary) } }.accessibilityLabel("Farbe hinzufügen")
                     }
                 }.padding(.horizontal, 25).padding(.vertical, 6)
+                    .editorAnimation(EditorMotion.options, value: colors)
+                    .editorAnimation(EditorMotion.options, value: editing)
             }.frame(height: max(168, min(312, CGFloat((colors.count + (tab == 2 ? 0 : 1) + 7) / 8) * 48 - 24 + 12))).padding(.top, 23).padding(.bottom, 24)
             if settings.tool == .geometry {
                 VStack(spacing: 12) {
@@ -284,7 +288,9 @@ enum InkColorSlots {
                     ReferenceSlider(value: $settings.fillOpacity, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, ticks: 11).frame(height: 32)
                 }.font(.reference(14)).padding(.horizontal, 34).padding(.top, 18).padding(.bottom, 22)
             }
-        }.frame(width: 410).foregroundStyle(.white).background(popoverSurface).paintsPopover(popoverSurface).buttonStyle(.solidPlain)
+        }.editorAnimation(EditorMotion.options, value: tab)
+            .editorAnimation(EditorMotion.options, value: colors.count)
+            .frame(width: 410).foregroundStyle(.white).background(popoverSurface).paintsPopover(popoverSurface).buttonStyle(.solidPlain)
             .sheet(isPresented: $customSheet) {
                 NavigationStack {
                     Form { ColorPicker("Farbe", selection: $custom, supportsOpacity: false) }.goodnotesSheet().navigationTitle("Eigene Farbe")

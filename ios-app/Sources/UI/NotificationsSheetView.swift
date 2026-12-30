@@ -302,12 +302,18 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
             headerBar
             contentBody
             if store.isSelecting {
-                Rectangle()
-                    .fill(Self.dividerColor)
-                    .frame(height: 0.5)
-                selectionActionBar
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Self.dividerColor)
+                        .frame(height: 0.5)
+                    selectionActionBar
+                }
+                .transition(LibraryMotion.transition(AnyTransition.move(edge: .bottom).combined(with: .opacity)))
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: store.isSelecting)
+        .animation(LibraryMotion.animation(LibraryMotion.reflow), value: store.activeItems.map(\.id))
+        .animation(LibraryMotion.animation(LibraryMotion.cross), value: store.unreadCount)
         .frame(width: 375, height: 667)
         .foregroundStyle(.white)
         .background(Self.surfaceBackground)
@@ -466,6 +472,9 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .font(.system(size: 21, weight: .regular))
                         .foregroundStyle(isSelected ? Self.accentBlue : Color(hex: "#636366"))
                         .frame(width: 24, height: 24)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(LibraryMotion.animation(LibraryMotion.cross), value: isSelected)
+                        .transition(.opacity)
                 }
 
                 HStack(alignment: .top, spacing: 16) {
@@ -490,6 +499,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                                     .frame(width: 7, height: 7)
                                     .padding(.top, 6)
                                     .accessibilityLabel("Ungelesen")
+                                    .transition(.opacity)
                             }
                         }
 

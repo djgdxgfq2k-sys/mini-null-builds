@@ -28,6 +28,7 @@ import UniformTypeIdentifiers
     @State private var pdfFallbackOutline: [(Int, String)] = []
     @State private var searchTask: Task<Void, Never>?
     @State private var confirmingPurge = false
+    @Namespace private var tabPillSpace
     static let moreMenuLabel = EditorChromeLabels.more
     static let closeSidebarLabel = "Seitenleiste schließen"
 
@@ -92,6 +93,7 @@ import UniformTypeIdentifiers
         VStack(spacing: 12) {
             ZStack {
                 Text(headerTitle)
+                    .contentTransition(.opacity)
                     .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                     .foregroundStyle(.white)
                     .offset(y: mode == .search ? 0 : -0.5)
@@ -304,6 +306,10 @@ import UniformTypeIdentifiers
             }
         }
         .padding(.horizontal, 16)
+        .modifier(SidebarMotion(mode: mode, selectedTab: selectedTab, noQuery: query.isEmpty, searching: searching,
+                                resultCount: results.count, bookmarksOnly: bookmarksOnly, outlineCount: pdfFallbackOutline.count,
+                                pageIDs: item.pages.map { $0.id }, bookmarks: item.pages.map { $0.bookmarked },
+                                pageIndex: pageIndex, dragged: draggedPageID))
         .foregroundStyle(.white)
         .frame(maxHeight: .infinity)
         .background(mode == .search ? Self.searchBackground : Self.drawerBackground)
@@ -345,6 +351,7 @@ import UniformTypeIdentifiers
                     if isSelected {
                         Capsule()
                             .fill(Self.segmentedActivePill)
+                            .matchedGeometryEffect(id: "tab", in: tabPillSpace)
                     }
                 }
                 .padding(2)
@@ -361,6 +368,7 @@ import UniformTypeIdentifiers
         } label: {
             HStack(spacing: 6) {
                 Text(bookmarksOnly ? "Favoriten" : "Alle Seiten")
+                    .contentTransition(.opacity)
                     .font(.reference(15)).referenceTracking(15)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 11, weight: .semibold))
@@ -435,6 +443,37 @@ import UniformTypeIdentifiers
                 searching = false
             }
         }
+    }
+}
+
+/// Search field, results, tabs, filter, selection and page changes of the drawer. A type of its own, so the
+/// long body stays quick to type-check.
+private struct SidebarMotion: ViewModifier {
+    let mode: EditorPanel
+    let selectedTab: Int
+    let noQuery: Bool
+    let searching: Bool
+    let resultCount: Int
+    let bookmarksOnly: Bool
+    let outlineCount: Int
+    let pageIDs: [String]
+    let bookmarks: [Bool]
+    let pageIndex: Int
+    let dragged: String?
+
+    func body(content: Content) -> some View {
+        content
+            .editorAnimation(EditorMotion.subbar, value: mode)
+            .editorAnimation(EditorMotion.options, value: selectedTab)
+            .editorAnimation(EditorMotion.subbar, value: noQuery)
+            .editorAnimation(EditorMotion.subbar, value: searching)
+            .editorAnimation(EditorMotion.subbar, value: resultCount)
+            .editorAnimation(EditorMotion.options, value: bookmarksOnly)
+            .editorAnimation(EditorMotion.subbar, value: outlineCount)
+            .editorAnimation(EditorMotion.options, value: pageIDs)
+            .editorAnimation(EditorMotion.options, value: bookmarks)
+            .editorAnimation(EditorMotion.selection, value: pageIndex)
+            .editorAnimation(EditorMotion.selection, value: dragged)
     }
 }
 

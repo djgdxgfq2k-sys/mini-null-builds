@@ -5,13 +5,20 @@ struct WritingToolMenu: View {
     let pencil: () -> Void
     let customize: () -> Void
     var tape: () -> Void = {}
+    /// Set while pencil or tape is the active tool: they have no slot whose second tap would open their options.
+    var optionsTitle: String? = nil
+    var options: () -> Void = {}
 
     var body: some View {
         EditorMenuPopover(title: "Schreibwerkzeug", rows: rows, customize: customize)
     }
     private var rows: [EditorMenuRow] {
-        [EditorMenuRow(title: "Bleistift", asset: "newToolbar/writing_tools/tools/pencil", action: pencil),
-         EditorMenuRow(title: EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape", action: tape)]
+        var rows: [EditorMenuRow] = [
+            EditorMenuRow(title: "Bleistift", asset: "newToolbar/writing_tools/tools/pencil", action: pencil),
+            EditorMenuRow(title: EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape", action: tape)
+        ]
+        if let optionsTitle { rows.append(EditorMenuRow(title: optionsTitle, asset: "newToolbar/tool_settings", action: options)) }
+        return rows
     }
 }
 

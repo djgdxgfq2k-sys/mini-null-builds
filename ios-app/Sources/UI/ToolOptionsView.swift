@@ -57,7 +57,9 @@ import SwiftUI
         ZStack(alignment: .top) {
             ScrollView { panelContent.padding(.top, 64) }
                 .defaultScrollAnchor(initiallyScrolled ? .bottom : .top)
-            Text(title).font(.reference(17, .semibold)).frame(maxWidth: .infinity).frame(height: 64)
+            Text(title).font(.reference(17, .semibold))
+                .contentTransition(.opacity).editorAnimation(EditorMotion.options, value: title)
+                .frame(maxWidth: .infinity).frame(height: 64)
                 .background(LinearGradient(stops: [.init(color: popoverSurface, location: 0), .init(color: popoverSurface, location: 0.72), .init(color: popoverSurface.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom))
         }
         .frame(width: bodySize.width)
@@ -82,7 +84,15 @@ import SwiftUI
             let sampleUIColor = UIColor(hex: settings.color)
             let sampleColor = sampleUIColor.isVeryDark ? Color.white : Color(hex: settings.color)
             let previewWidth: CGFloat = min(12.0, max(6.0, settings.width * 1.45))
-            StrokeSample(color: sampleColor, lineWidth: previewWidth, pattern: settings.strokePattern)
+            // The old and the new stroke cross-fade on each other; the drawing itself cannot interpolate.
+            ZStack {
+                StrokeSample(color: sampleColor, lineWidth: previewWidth, pattern: settings.strokePattern)
+                    .id(settings.penStyle.rawValue + settings.strokePattern.rawValue)
+                    .transition(.opacity)
+            }
+                .editorAnimation(EditorMotion.options, value: settings.penStyle)
+                .editorAnimation(EditorMotion.options, value: settings.strokePattern)
+                .editorAnimation(EditorMotion.options, value: settings.color)
                 .frame(width: 200, height: 63)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 30)
@@ -112,6 +122,7 @@ import SwiftUI
                     }
                     Button { quickStyles.add(settings) } label: { Image(systemName: "plus.circle.dashed").font(.system(size: 30, weight: .light)).foregroundStyle(.white.opacity(0.8)).frame(width: 36, height: 36) }.accessibilityLabel("Aktuellen Stil speichern")
                 }.padding(.horizontal, 27)
+                    .editorAnimation(EditorMotion.options, value: quickStyles.styles.count)
             }.frame(height: 42)
             Button { managingStyles = true } label: {
                 HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52)
@@ -128,7 +139,7 @@ import SwiftUI
                     option(style.rawValue, asset: asset, selectedAsset: asset + "_selected_alternate", catalog: OriginalAssets.icons, size: smallArt ? 24 : 36, original: true, height: 90, selected: settings.eraserStyle == style) { settings.eraserStyle = style }
                 }
             }.padding(.horizontal, 20).padding(.top, 17)
-            Text(settings.eraserStyle == .stroke ? "Ganze Striche durch einmaliges Berühren löschen" : "Lösche nur die berührten Bereiche").font(.reference(12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 31).padding(.top, 12)
+            Text(settings.eraserStyle == .stroke ? "Ganze Striche durch einmaliges Berühren löschen" : "Lösche nur die berührten Bereiche").contentTransition(.opacity).editorAnimation(EditorMotion.options, value: settings.eraserStyle).font(.reference(12)).foregroundStyle(Theme.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 31).padding(.top, 12)
         }
     }
     private var markerPanel: some View {
@@ -207,6 +218,7 @@ import SwiftUI
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+            .editorAnimation(EditorMotion.options, value: selected)
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var stabilization: some View {
@@ -217,7 +229,7 @@ import SwiftUI
         }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
     }
     private var pencilConnection: some View {
-        Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { settingsRow(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden") }
+        Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { settingsRow(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden").contentTransition(.opacity).editorAnimation(EditorMotion.options, value: settings.pencilConnected) }
     }
     private var penDetailContent: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -269,6 +281,8 @@ import SwiftUI
                 .foregroundStyle(Theme.secondary)
                 .padding(.horizontal, 8)
         }
+        // Rows of another pen fade in and out while those below glide to their place.
+        .editorAnimation(EditorMotion.options, value: settings.penStyle)
     }
     private var penDetail: some View {
         VStack(spacing: 0) {
@@ -328,6 +342,7 @@ struct LaserOptionsPanel: View {
             }
             .frame(width: 140, height: 89)
             .background(selected ? EditorColors.capsule : Color.clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+            .editorAnimation(EditorMotion.options, value: selected)
         }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])

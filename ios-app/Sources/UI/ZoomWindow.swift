@@ -132,7 +132,7 @@ struct ZoomPanel: View {
                     Menu {
                         ForEach([2.0, 3.0, 4.0, 5.0], id: \.self) { m in Button("\(Int(m))×") { state.magnification = m } }
                     } label: {
-                        Text("\(Int(state.magnification))×").font(.reference(15, .semibold))
+                        Text("\(Int(state.magnification))×").contentTransition(.numericText()).editorAnimation(EditorMotion.selection, value: state.magnification).font(.reference(15, .semibold))
                     }
                     Spacer()
                     Button { move(&state.origin, dx: -source.width * 0.8, source: source) } label: { Image(systemName: "arrow.left") }.accessibilityLabel("Nach links")

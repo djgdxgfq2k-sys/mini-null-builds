@@ -20,6 +20,37 @@ import XCTest
         }
     }
 
+    func testARebuiltTabBarStartsFromWhatWasShown() {
+        let shown = EditorTabSnapshot(active: "a", open: ["a", "b"])
+        XCTAssertNil(EditorTabSnapshot.start(nil, for: "b"), "opened from the library")
+        XCTAssertNil(EditorTabSnapshot.start(shown, for: "a"), "the same notebook again")
+        XCTAssertEqual(EditorTabSnapshot.start(shown, for: "b"), shown)
+    }
+
+    func testSecondTapOnEveryToolTogglesItsRowOrItsOptions() {
+        let withRow: Set<EditorTool> = [.pen, .pencil, .marker, .shapes, .eraser, .geometry, .text]
+        let withPopover: Set<EditorTool> = [.lasso, .laser]
+        for tool in EditorTool.allCases {
+            let hasRow = ContextRow.resolve(tool: tool, readOnly: false) != nil
+            XCTAssertEqual(hasRow, withRow.contains(tool), tool.rawValue)
+            let hasOptions = hasRow || withPopover.contains(tool)
+            let closed = ToolTap.resolve(selected: true, hasRow: hasRow, hasOptions: hasOptions, optionsOpen: false)
+            let open = ToolTap.resolve(selected: true, hasRow: hasRow, hasOptions: hasOptions, optionsOpen: true)
+            if withRow.contains(tool) {
+                // Also with a popover open: it closes and the row goes, none is opened.
+                XCTAssertEqual(closed, .toggleRow, tool.rawValue)
+                XCTAssertEqual(open, .toggleRow, tool.rawValue)
+                XCTAssertNil(ContextRow.resolve(tool: tool, readOnly: false, hidden: true), tool.rawValue)
+                XCTAssertNotNil(ContextRow.resolve(tool: tool, readOnly: false, hidden: false), tool.rawValue)
+            } else if withPopover.contains(tool) {
+                XCTAssertEqual(closed, .openOptions, tool.rawValue)
+                XCTAssertEqual(open, .closeOptions, tool.rawValue)
+            } else {
+                XCTAssertEqual(closed, ToolTap.none, tool.rawValue)
+            }
+        }
+    }
+
     func testContextRowForEveryTool() {
         let expected: [EditorTool: ContextRow] = [.pen: .ink, .pencil: .ink, .marker: .ink, .shapes: .ink, .eraser: .eraser, .geometry: .shapes, .text: .text]
         for tool in EditorTool.allCases {

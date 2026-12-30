@@ -57,6 +57,12 @@ import Combine
     @State private var pencilAnchor: CGPoint?
     /// Tells the third row to close the popovers it owns.
     @State private var popoverEpoch = 0
+    /// The third row, put away by tapping its tool again. View state only; another tool brings it back.
+    @State private var rowHidden = false
+    /// The tab bar as the previous notebook's editor left it, for the first frame only.
+    @State private var tabStart: EditorTabSnapshot?
+    /// The canvas fades in after a tab switch.
+    @State private var canvasVeil = false
     /// A popover waiting for the previous one to leave the screen.
     @State private var pendingPopover: Task<Void, Never>?
     @State private var accessories = false
@@ -72,6 +78,9 @@ import Combine
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
         isCapture = startReadOnly || startTool != nil || startOptionsOpen
         self.startOptionsOpen = startOptionsOpen
+        let previousTabs = separateWindow ? nil : EditorTabSnapshot.start(EditorTabSnapshot.shown, for: bookID)
+        _tabStart = State(initialValue: previousTabs)
+        _canvasVeil = State(initialValue: previousTabs != nil)
         // Capture hook: the sidebar is there from the first frame. It is view state only and never saved.
         _sidebar = State(initialValue: startSidebar)
         _sidebarSlide = State(initialValue: SidebarSlide(startSidebar))
@@ -120,9 +129,11 @@ import Combine
         let wait = popoverOpen || PopoverPassthrough.isPresenting
         dismissAllPopovers()
         guard wait else { open(); return }
+        // The old popover goes at once, as in the original; only the new one grows.
+        GoodnotesPopoverHost.dismissAllImmediately()
         pendingPopover = Task {
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(320))
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(10))
                 if Task.isCancelled { return }
                 if !PopoverPassthrough.isPresenting { open(); return }
             }
@@ -204,7 +215,7 @@ import Combine
                 }
             }
         }
-        .sheet(item: $exportRequest) { request in ExportFlowView(store: store, request: request) }
+        .exportWindow($exportRequest, store: store)
         .alert("Notizbuch umbenennen", isPresented: $renaming) { TextField("Name", text: $newTitle); Button("Abbrechen", role: .cancel) {}; Button("Sichern") { if var item, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty { item.title = newTitle; store.update(item, deferred: true) } } }
         .alert("Zur Gliederung hinzufügen", isPresented: $outlineEditing) {
             TextField("Name", text: $outlineName)
@@ -285,6 +296,7 @@ import Combine
                             addPage: { addPage(page.paper, position: 2) }
                         )
                         .equatable()
+                        .overlay { Theme.canvas.opacity(canvasVeil ? 1 : 0).allowsHitTesting(false) }
                         // While the drawer slides, the laid-out canvas is shown as it was and moves into place.
                         .scaleEffect(sidebarSlide.scale, anchor: sidebarSlide.anchor)
                         .offset(x: sidebarSlide.shift)
@@ -296,8 +308,8 @@ import Combine
                         }
                     }
                 }
-                .animation(EditorMotion.editMode, value: settings.readOnly)
-                .animation(EditorMotion.subbar, value: showPageNumber)
+                .editorAnimation(EditorMotion.editMode, value: settings.readOnly)
+                .editorAnimation(EditorMotion.subbar, value: showPageNumber)
                 .overlay(alignment: AnswerHUD.alignment) {
                     AnswerHUD(hud: companion.hud, quick: companion.quick)
                 }
@@ -307,7 +319,7 @@ import Combine
                         page: page,
                         directory: store.directory(bookID),
                         pageText: "",
-                        onClose: { withAnimation(EditorMotion.subbar) { assistantDrawerOpen = false } }
+                        onClose: { withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen = false } }
                     )
                     .frame(width: 340)
                     .background(Theme.surface)
@@ -317,7 +329,7 @@ import Combine
                     .transition(.move(edge: .trailing))
                 }
             }
-            .animation(EditorMotion.subbar, value: assistantDrawerOpen)
+            .editorAnimation(EditorMotion.subbar, value: assistantDrawerOpen)
             .background(Theme.canvas)
             .overlay(alignment: .leading) { sidebarDrawer }
             .onChange(of: sidebar) { _, next in moveSidebar(to: next) }
@@ -328,7 +340,7 @@ import Combine
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(EditorMotion.editMode, value: toolbarAtBottom)
+        .editorAnimation(EditorMotion.editMode, value: toolbarAtBottom)
         .ignoresSafeArea(edges: toolbarAtBottom ? [] : .bottom)
         .background(EditorColors.row1.ignoresSafeArea(edges: .top))
         .buttonStyle(.solidPlain)
@@ -345,7 +357,7 @@ import Combine
                     .frame(height: 300).transition(.move(edge: .bottom))
             }
         }
-        .animation(.spring(response: 0.38, dampingFraction: 0.9), value: zoom.visible)
+        .editorAnimation(EditorMotion.bottomBar, value: zoom.visible)
         .overlay(alignment: .bottom) { StudyTimerOverlay(timer: studyTimer, bottomInset: zoom.visible ? 316 : 28) }
         .overlay { QuickControlsLayer(controller: companion, quick: companion.quick) }
         .fullScreenCover(isPresented: $presenting) { if let item { PresentationView(pages: item.pages, directory: store.directory(bookID), index: pageIndex, close: { presenting = false }) } }
@@ -371,8 +383,8 @@ import Combine
             }
         }
         .onChange(of: settings.color) { _, color in InkPaletteStore.remember(color) }
-        .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new); dismissToolbarPopovers() }
-        .onChange(of: settings.readOnly) { _, _ in dismissAllPopovers() }
+        .onChange(of: settings.tool) { old, new in rowHidden = false; pencilHistory.record(from: old, to: new); dismissToolbarPopovers() }
+        .onChange(of: settings.readOnly) { _, _ in rowHidden = false; dismissAllPopovers() }
         .onChange(of: settings) { _, value in if !isCapture { ToolSettingsStore.save(value) } }
         .task { await openStartOptions() }
     }
@@ -517,7 +529,7 @@ import Combine
             Button("Nächste Seite") { go(1) }.disabled(pageIndex + 1 >= (item?.pages.count ?? 0))
             Button("Alle Seiten") { sidebar = .pages }
         } label: {
-            Text("\(pageIndex + 1) von \(item?.pages.count ?? 0)").font(.system(size: 14)).foregroundStyle(Color(hex: "#9A9A9A")).padding(.horizontal, 9).frame(height: 21).background(Color(hex: "#29292A"), in: Capsule())
+            Text("\(pageIndex + 1) von \(item?.pages.count ?? 0)").font(.system(size: 14)).foregroundStyle(Color(hex: "#9A9A9A")).contentTransition(.numericText()).editorAnimation(EditorMotion.selection, value: pageIndex).padding(.horizontal, 9).frame(height: 21).background(Color(hex: "#29292A"), in: Capsule())
         }
     }
     private var tabs: some View {
@@ -525,10 +537,15 @@ import Combine
             Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).offset(x: 4.25).frame(width: ReferenceLayout.home - EditorTabLayout.flare, height: ReferenceLayout.tabs) }.accessibilityLabel(EditorChromeLabels.home)
             GeometryReader { geometry in tabStrip(available: geometry.size.width) }
         }.foregroundStyle(EditorColors.inactiveTitle).frame(height: ReferenceLayout.tabs).padding(.top, ReferenceLayout.tabsTop).background(EditorColors.row1)
-            .animation(EditorMotion.editMode, value: settings.readOnly)
+            .editorAnimation(EditorMotion.editMode, value: settings.readOnly)
     }
     private func tabStrip(available: CGFloat) -> some View {
-        let open = store.opened
+        // A snapshot of another library's notebooks is of no use.
+        let start: EditorTabSnapshot? = tabStart.flatMap { old in
+            store.opened.contains(bookID) && old.open.allSatisfy { store.item($0) != nil } ? old : nil
+        }
+        let open: [String] = start?.open ?? store.opened
+        let current: String = start?.active ?? bookID
         let flare = EditorTabLayout.flare
         let width = EditorTabLayout.width(available: available - 2 * flare, count: open.count)
         let fits = width * CGFloat(open.count) + 2 * flare <= available
@@ -536,19 +553,39 @@ import Combine
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     ForEach(open, id: \.self) { id in
-                        tab(id, in: open, width: width)
+                        tab(id, in: open, current: current, width: width)
                     }
                 }
+                // One highlight behind all tabs, so it glides to the chosen one.
+                .background(alignment: .topLeading) { tabHighlight(at: open.firstIndex(of: current), width: width) }
                 .padding(.horizontal, flare)
-                .animation(.easeInOut(duration: 0.2), value: open)
+                .editorAnimation(.easeInOut(duration: 0.2), value: open)
+                .editorAnimation(.easeInOut(duration: 0.2), value: current)
             }
             .scrollDisabled(fits)
-            .onAppear { DispatchQueue.main.async { proxy.scrollTo(bookID) } }
+            .onAppear {
+                DispatchQueue.main.async {
+                    tabStart = nil
+                    withAnimation(EditorMotion.allowed(EditorMotion.selection)) { canvasVeil = false }
+                    proxy.scrollTo(bookID)
+                }
+            }
+        }
+        .onChange(of: EditorTabSnapshot(active: bookID, open: store.opened), initial: true) { _, now in
+            // The editor being replaced must not overwrite what the new one starts from.
+            if !separateWindow && store.active == bookID { EditorTabSnapshot.shown = now }
         }
     }
-    private func tab(_ id: String, in open: [String], width: CGFloat) -> some View {
-        let active = id == bookID
-        let separator = EditorTabLayout.showsSeparator(at: open.firstIndex(of: id) ?? 0, tabs: open, active: bookID)
+    @ViewBuilder private func tabHighlight(at index: Int?, width: CGFloat) -> some View {
+        if let index {
+            ActiveTabShape().fill(barColor)
+                .frame(width: width, height: ReferenceLayout.tabs)
+                .offset(x: width * CGFloat(index))
+        }
+    }
+    private func tab(_ id: String, in open: [String], current: String, width: CGFloat) -> some View {
+        let active = id == current
+        let separator = EditorTabLayout.showsSeparator(at: open.firstIndex(of: id) ?? 0, tabs: open, active: current)
         return HStack(spacing: 0) {
             if active {
                 Menu {
@@ -564,14 +601,14 @@ import Combine
         .font(.reference(14, .medium))
         .foregroundStyle(active ? Color.white : EditorColors.inactiveTitle)
         .frame(width: width, height: ReferenceLayout.tabs)
-        .background { if active { ActiveTabShape().fill(barColor) } }
         // The first divider sits between the home button and the tab, left of the flare.
         .overlay(alignment: .leading) { if separator { Rectangle().fill(EditorColors.tabDivider).frame(width: 0.5, height: 32).offset(x: open.first == id ? -8 : 0, y: 1) } }
         .zIndex(active ? 1 : 0)
-        .transition(.opacity)
+        // A closed tab folds away while its neighbours move up.
+        .transition(.asymmetric(insertion: .opacity, removal: AnyTransition.scale(scale: 0.01, anchor: .leading).combined(with: .opacity)))
     }
     private func tabTitle(_ id: String, active: Bool) -> some View {
-        HStack(spacing: 8) { Text(store.item(id)?.title ?? "Unbenannt").lineLimit(1); if active { Image(systemName: "chevron.down").font(.system(size: 9)) }; Spacer(minLength: 5) }.padding(.leading, 13).frame(maxWidth: .infinity).frame(height: ReferenceLayout.tabs).contentShape(Rectangle())
+        HStack(spacing: 8) { Text(store.item(id)?.title ?? "Unbenannt").lineLimit(1).contentTransition(.opacity).editorAnimation(EditorMotion.subbar, value: store.item(id)?.title ?? ""); if active { Image(systemName: "chevron.down").font(.system(size: 9)) }; Spacer(minLength: 5) }.padding(.leading, 13).frame(maxWidth: .infinity).frame(height: ReferenceLayout.tabs).contentShape(Rectangle())
     }
     private var toolbar: some View {
         GeometryReader { geometry in
@@ -585,10 +622,13 @@ import Combine
             .overlay(alignment: .bottom) { Rectangle().fill(EditorColors.barLine).frame(height: 0.5).offset(y: toolbarAtBottom ? 0 : 0.5).allowsHitTesting(false) }
             .foregroundStyle(.white)
             .environment(\.popoverPassthrough, true)
-            .animation(EditorMotion.editMode, value: settings.readOnly)
-            .animation(EditorMotion.subbar, value: settings.hiddenToolbarItems)
-            .animation(EditorMotion.subbar, value: settings.toolbarTools)
-            .animation(EditorMotion.selection, value: settings.tool)
+            .editorAnimation(EditorMotion.editMode, value: settings.readOnly)
+            .editorAnimation(EditorMotion.subbar, value: settings.hiddenToolbarItems)
+            .editorAnimation(EditorMotion.subbar, value: settings.toolbarTools)
+            .editorAnimation(EditorMotion.selection, value: settings.tool)
+            // The buttons' own highlight of an open drawer or assistant.
+            .editorAnimation(EditorMotion.selection, value: sidebar)
+            .editorAnimation(EditorMotion.selection, value: assistantDrawerOpen)
     }
     private func toolbarRow(_ layout: ToolbarLayout) -> some View {
         ZStack(alignment: .topLeading) {
@@ -610,10 +650,11 @@ import Combine
         iconButton("nexus/agent", EditorChromeLabels.assistant, selected: assistantDrawerOpen) { toggleAssistant() }
             .position(x: ToolbarLayout.assistantX, y: 22)
         if settings.readOnly {
-            readOnlyPill.position(x: 187.2, y: 22)
+            readOnlyPill.position(x: 187.2, y: 22).transition(.opacity)
         } else {
             iconButton("newToolbar/document_mode", EditorChromeLabels.readOnlyMode) { toggleEditMode() }
                 .position(x: ToolbarLayout.documentModeX, y: 22)
+                .transition(.opacity)
         }
     }
     private var readOnlyPill: some View {
@@ -634,12 +675,13 @@ import Combine
     private func toggleAssistant() {
         commands.flush()
         dismissAllPopovers()
-        withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() }
+        withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen.toggle() }
     }
     @ViewBuilder private func trailingButtons(width: CGFloat) -> some View {
         if !settings.readOnly && !isInfiniteWhiteboard {
             addPageButton
                 .position(x: width - ToolbarLayout.newPageInset, y: 22)
+                .transition(.opacity)
         }
         shareButton.position(x: width - ToolbarLayout.shareInset, y: 22)
         moreButton.position(x: width - ToolbarLayout.moreInset, y: 22)
@@ -668,7 +710,8 @@ import Combine
                         openPopover: openPopover,
                         openMath: openMath,
                         removeAllTapes: removeAllTapes,
-                        customize: { customizingToolbar = true })
+                        customize: { customizingToolbar = true },
+                        toggleRow: { rowHidden.toggle() })
         moreToolsButton.position(x: layout.x(ToolbarLayout.chevron), y: 22)
         barDivider.position(x: layout.x(ToolbarLayout.trailingDivider), y: 22)
         if !settings.hiddenToolbarItems.contains("audio") {
@@ -721,6 +764,7 @@ import Combine
     private func pick(_ tool: EditorTool) {
         moreTools = false
         toolPopover = nil
+        rowHidden = false
         settings.tool = tool
     }
     private func addImage() {
@@ -766,7 +810,7 @@ import Combine
     private func toggleEditMode() {
         commands.flush()
         dismissAllPopovers()
-        withAnimation(EditorMotion.editMode) {
+        withAnimation(EditorMotion.allowed(EditorMotion.editMode)) {
             EditorEditModeTransition.applyToggle(to: &settings)
         }
     }
@@ -775,7 +819,7 @@ import Combine
         func closing(_ action: @escaping @MainActor () -> Void) -> () -> Void { { moreDocument = false; PopoverSwitch.afterDismissal(action) } }
         return DocumentMoreTools(
             training: closing { commands.flush(); training = true },
-            assistant: closing { commands.flush(); withAnimation(EditorMotion.subbar) { assistantDrawerOpen.toggle() } },
+            assistant: closing { commands.flush(); withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen.toggle() } },
             zoomWindow: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { commands.flush(); zoom.visible.toggle() },
             ruler: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { RulerState.shared.visible.toggle() },
             timer: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { if studyTimer.visible { studyTimer.close() } else { studyTimer.start() } }
@@ -799,14 +843,14 @@ import Combine
             }
             .frame(maxWidth: .infinity, alignment: undoTrailing ? .topTrailing : .topLeading)
             .padding(.top, ReferenceLayout.floatingGap)
-            .animation(EditorMotion.subbar, value: undoTrailing)
+            .editorAnimation(EditorMotion.subbar, value: undoTrailing)
         }.frame(height: 58)
             .environment(\.popoverEpoch, popoverEpoch)
             .environment(\.popoverPassthrough, true)
     }
     /// One pill per tool group. A new group slides out from under the toolbar while the old one slides back.
     private func contextLayer(available: CGFloat, undoTrailing: Bool) -> some View {
-        let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly)
+        let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly, hidden: rowHidden)
         let hidden = -(ReferenceLayout.floatingHeight + ReferenceLayout.floatingGap + 24)
         return ZStack(alignment: .top) {
             // Keeps the layer's size while no pill is shown; it takes no touches.
@@ -814,10 +858,10 @@ import Combine
             if let row {
                 contextPill(row, available: available, undoTrailing: undoTrailing)
                     .id(row)
-                    .transition(.offset(y: hidden))
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.offset(y: hidden))
             }
         }
-        .animation(EditorMotion.row, value: row)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : EditorMotion.row, value: row)
     }
     private func contextPill(_ row: ContextRow, available: CGFloat, undoTrailing: Bool) -> some View {
         let ink: InkRowLayout = InkRowLayout.resolve(canvasWidth: available, sidebarOpen: sidebar != nil)
@@ -828,13 +872,18 @@ import Combine
             ? min(available / 2, available - 104 - width / 2)
             : max(available / 2, 104 + width / 2)
         return rowContent(row, ink: ink)
-            .animation(EditorMotion.subbar, value: settings.tool)
-            .animation(EditorMotion.selection, value: settings.color)
-            .animation(EditorMotion.selection, value: settings.width)
+            .editorAnimation(EditorMotion.subbar, value: settings.tool)
+            .editorAnimation(EditorMotion.subbar, value: settings.tape)
+            .editorAnimation(EditorMotion.selection, value: settings.color)
+            .editorAnimation(EditorMotion.selection, value: settings.width)
+            .editorAnimation(EditorMotion.selection, value: settings.tapeColor)
+            .editorAnimation(EditorMotion.selection, value: settings.tapeWidth)
             .frame(width: width, height: ReferenceLayout.floatingHeight)
             .foregroundStyle(.white)
             .floatingPill()
             .position(x: centerX, y: 22.5)
+            // Narrows and moves with the drawer.
+            .editorAnimation(EditorMotion.subbar, value: sidebar != nil)
     }
     @ViewBuilder private func rowContent(_ row: ContextRow, ink: InkRowLayout) -> some View {
         switch row {

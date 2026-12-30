@@ -175,7 +175,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var userZoomed = false
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
-    private let pullIndicator = UIButton(type: .system)
+    private let pullIndicator = PullAddPageIndicator()
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
     private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private var pullReady = false
@@ -209,20 +209,6 @@ private final class InfiniteWhiteboardPatternView: UIView {
         scroll.canCancelContentTouches = true
         scroll.showsHorizontalScrollIndicator = false
 
-        var pullConfig = UIButton.Configuration.plain()
-        pullConfig.baseForegroundColor = .white
-        pullConfig.imagePadding = 6
-        pullConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-        pullIndicator.configuration = pullConfig
-        pullIndicator.backgroundColor = UIColor(hex: "#1C1C1E").withAlphaComponent(0.92)
-        pullIndicator.layer.cornerRadius = 17
-        pullIndicator.layer.cornerCurve = .continuous
-        pullIndicator.layer.borderWidth = 0.75
-        pullIndicator.layer.borderColor = UIColor.white.withAlphaComponent(0.16).cgColor
-        pullIndicator.layer.shadowColor = UIColor.black.cgColor
-        pullIndicator.layer.shadowOpacity = 0.28
-        pullIndicator.layer.shadowRadius = 10
-        pullIndicator.layer.shadowOffset = CGSize(width: 0, height: 4)
         pullIndicator.alpha = 0
         pullIndicator.isUserInteractionEnabled = false
         addSubview(pullIndicator)
@@ -326,6 +312,10 @@ private final class InfiniteWhiteboardPatternView: UIView {
         guard activePages != self.pages || settings != currentSettings || visiblePageIndex != selected || modeChanged else { return }
         changingLayout = true
         defer { changingLayout = false }
+        let previousIDs = Set(self.pages.map(\.id))
+        // Pages just added to the open notebook slide in; opening a notebook does not.
+        let addedIDs: [String] = !modeChanged && !isInfiniteWhiteboard && activePages.contains(where: { previousIDs.contains($0.id) })
+            ? activePages.map(\.id).filter { !previousIDs.contains($0) } : []
         let flowChanged = modeChanged || settings.horizontalPaging != currentSettings.horizontalPaging
         self.isInfiniteWhiteboard = isInfiniteWhiteboard
         currentSettings = settings
@@ -406,7 +396,12 @@ private final class InfiniteWhiteboardPatternView: UIView {
         if let requestedID {
             select(requestedID, notify: false)
             if (jump || layoutChanged) && fitted {
-                let shouldAnimate = animateNextPageJump
+                let shouldAnimate = animateNextPageJump && ChromeMotion.enabled
+                // A jump from the page overview dissolves; scrolling there would turn pages on the way.
+                if jump && !animateNextPageJump && !layoutChanged && window != nil && ChromeMotion.enabled {
+                    let dissolve = CATransition(); dissolve.type = .fade; dissolve.duration = 0.18
+                    scroll.layer.add(dissolve, forKey: "page-jump")
+                }
                 animateNextPageJump = false
                 scrollToPage(requestedID, animated: shouldAnimate)
             }
@@ -415,6 +410,11 @@ private final class InfiniteWhiteboardPatternView: UIView {
         if let selectedID { commands.target = entries[selectedID]?.coordinator }
         attachZoomTargetOverlay()
         updateWhiteboardPill()
+        if window != nil && ChromeMotion.enabled && addedIDs.count <= 3 {
+            for id in addedIDs {
+                for layer in [placeholders[id]?.layer, entries[id]?.viewport.content.layer] { if let layer { ChromeMotion.slideIn(layer) } }
+            }
+        }
     }
 
     private func effectivePage(_ page: NotebookPage) -> NotebookPage {
@@ -733,19 +733,21 @@ private final class InfiniteWhiteboardPatternView: UIView {
             let w = bounds.width / targetScale
             let h = bounds.height / targetScale
             let zoomRect = CGRect(x: tapInStack.x - w / 2, y: tapInStack.y - h / 2, width: w, height: h)
-            scroll.zoom(to: zoomRect, animated: true)
+            scroll.zoom(to: zoomRect, animated: ChromeMotion.enabled)
+            if !ChromeMotion.enabled { scrollViewDidEndZooming(scroll, with: stack, atScale: scroll.zoomScale) }
             return
         }
         if scroll.zoomScale > fittedZoomScale * 1.15 || scroll.zoomScale < fittedZoomScale * 0.87 {
-            scroll.setZoomScale(fittedZoomScale, animated: true)
+            scroll.setZoomScale(fittedZoomScale, animated: ChromeMotion.enabled)
         } else {
             let targetScale = min(scroll.maximumZoomScale, max(fittedZoomScale * 2.2, 2.0))
             let tapInStack = recognizer.location(in: stack)
             let w = bounds.width / targetScale
             let h = bounds.height / targetScale
             let zoomRect = CGRect(x: tapInStack.x - w / 2, y: tapInStack.y - h / 2, width: w, height: h)
-            scroll.zoom(to: zoomRect, animated: true)
+            scroll.zoom(to: zoomRect, animated: ChromeMotion.enabled)
         }
+        if !ChromeMotion.enabled { scrollViewDidEndZooming(scroll, with: stack, atScale: scroll.zoomScale) }
     }
 
     @objc private func handleTwoFingerUndo(_ recognizer: UITapGestureRecognizer) {
@@ -789,23 +791,14 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 if ready { mediumHaptic.impactOccurred() }
             }
             let progress = min(1, max(0, (overscroll - 12) / (threshold - 12)))
-            var config = pullIndicator.configuration ?? UIButton.Configuration.plain()
-            let symbolName = ready ? "plus.circle.fill" : (currentSettings.horizontalPaging ? "arrow.left.circle" : "arrow.up.circle")
-            config.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
-            var titleAttr = AttributedString(ready ? "Loslassen für neue Seite" : "Ziehen für neue Seite")
-            titleAttr.uiKit.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-            config.attributedTitle = titleAttr
-            config.baseForegroundColor = .white
-            pullIndicator.configuration = config
-            pullIndicator.backgroundColor = ready
-                ? UIColor(hex: "#0A84FF").withAlphaComponent(0.95)
-                : UIColor(hex: "#1C1C1E").withAlphaComponent(0.92)
-            let fitting = pullIndicator.sizeThatFits(CGSize(width: 260, height: 34))
-            let pillW = ceil(fitting.width), pillH: CGFloat = 34
+            pullIndicator.update(progress: progress, armed: ready, horizontal: currentSettings.horizontalPaging)
+            let side: CGFloat = PullAddPageIndicator.side
+            // Position by bounds and centre: the frame is undefined while the view is scaled.
+            pullIndicator.bounds = CGRect(x: 0, y: 0, width: side, height: side)
             if currentSettings.horizontalPaging {
-                pullIndicator.frame = CGRect(x: bounds.width - pillW - 18, y: (bounds.height - pillH) / 2, width: pillW, height: pillH)
+                pullIndicator.center = CGPoint(x: bounds.width - side / 2 - 18, y: bounds.height / 2)
             } else {
-                pullIndicator.frame = CGRect(x: (bounds.width - pillW) / 2, y: bounds.height - pillH - safeAreaInsets.bottom - 24, width: pillW, height: pillH)
+                pullIndicator.center = CGPoint(x: bounds.width / 2, y: bounds.height - side / 2 - safeAreaInsets.bottom - 24)
             }
             pullIndicator.alpha = min(1, progress * 1.2)
             let scale = 0.92 + 0.08 * progress
@@ -1078,6 +1071,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         dragStartOffset = scrollView.contentOffset
+        for entry in entries.values { entry.viewport.removeInkCover() }
     }
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         guard !isInfiniteWhiteboard, currentSettings.horizontalPaging, !orderedFrames.isEmpty, !pullReady else { return }

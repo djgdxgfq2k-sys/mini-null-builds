@@ -76,6 +76,12 @@ import UniformTypeIdentifiers
         return orderedCustomTemplates.first(where: { $0.id == selectedCustomTemplateID })
     }
 
+    /// Changes whenever the preview shows something else, so it cross-fades.
+    private var previewKey: String {
+        if let custom = selectedCustomTemplate { return "custom/" + custom.id }
+        return selectedPaper + selectedColor
+    }
+
     private var activePreviewTitle: String {
         if let custom = selectedCustomTemplate {
             return custom.title
@@ -120,6 +126,10 @@ import UniformTypeIdentifiers
                 .padding(.bottom, 28)
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.cross), value: previewKey)
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: coverOn)
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: localError)
+        .animation(LibraryMotion.animation(LibraryMotion.reflow), value: orderedCustomTemplates.map(\.id))
         .foregroundStyle(.white)
         .background(Palette.sheetBackground)
         .presentationBackground(Palette.sheetBackground)
@@ -249,6 +259,8 @@ import UniformTypeIdentifiers
                         PaperTemplatePreview(paper: selectedPaper, color: selectedColor, notebookCorners: false)
                     }
                 }
+                .id(previewKey)
+                .transition(.opacity)
                 .frame(width: 118, height: 162)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay {
@@ -258,6 +270,7 @@ import UniformTypeIdentifiers
                 .padding(.top, 12)
 
                 Text(activePreviewTitle)
+                    .contentTransition(.opacity)
                     .font(.reference(14, .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)

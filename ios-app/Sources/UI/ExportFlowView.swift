@@ -137,12 +137,20 @@ import UIKit
     @State private var sharing = false
     @State private var diskMetrics: [String: NotebookDiskMetrics] = [:]
 
-    init(store: LibraryStore, request: ExportRequest) {
+    /// Set by the presenter of `exportWindow`, which `dismiss` does not reach.
+    private let close: (() -> Void)?
+
+    init(store: LibraryStore, request: ExportRequest, close: (() -> Void)? = nil) {
+        self.close = close
         self.store = store
         self.request = request
         _format = State(initialValue: request.format)
         _scope = State(initialValue: request.scope)
         _selection = State(initialValue: request.selectedPages)
+    }
+
+    private func leave() {
+        if let close { close() } else { dismiss() }
     }
 
     private var notebooks: [LibraryItem] { ExportTargets.notebooks(ids: request.bookIDs, items: store.items) }
@@ -194,38 +202,45 @@ import UIKit
                 headerBar
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 20) {
-                        formatCards
+                        // The chosen card recolours at once; only what is below it glides.
+                        formatCards.animation(nil, value: format)
                         if !notebooks.isEmpty {
                             sizeEstimatePill
                         }
                         optionsDisclosure
                         if showOptions {
                             if let item = single {
-                                fileNameSection(item)
+                                fileNameSection(item).transition(.opacity)
                                 if format != .native {
-                                    pageRangeSection(item)
+                                    pageRangeSection(item).transition(.opacity)
                                 }
                             }
                             if format != .native {
-                                optionsSection
+                                optionsSection.transition(.opacity)
                             }
                         }
                         if format == .image {
-                            saveToPhotosButton
+                            saveToPhotosButton.transition(.opacity)
                         }
                         if notebooks.isEmpty {
                             statusBanner("Keine exportierbaren Seiten.", color: Palette.labelSecondary)
                         }
                         if let successText {
                             confirmationBanner(successText)
+                                .transition(LibraryMotion.transition(AnyTransition.opacity.combined(with: .move(edge: .bottom))))
                         }
                         if let errorText {
-                            statusBanner(errorText, color: .red)
+                            statusBanner(errorText, color: .red).transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
+                    .animation(LibraryMotion.animation(LibraryMotion.expand), value: format)
+                    .animation(LibraryMotion.animation(LibraryMotion.expand), value: scope)
+                    .animation(LibraryMotion.animation(LibraryMotion.expand), value: showOptions)
+                    .animation(LibraryMotion.animation(LibraryMotion.expand), value: includeAnnotations)
+                    .animation(LibraryMotion.animation(LibraryMotion.expand), value: errorText)
                 }
             }
         }
@@ -265,7 +280,7 @@ import UIKit
             ShareItemsView(items: shareItems) {
                 sharing = false
                 cleanup()
-                dismiss()
+                leave()
             }
         }
     }
@@ -281,7 +296,7 @@ import UIKit
                 .padding(.horizontal, 64)
 
             HStack {
-                Button { dismiss() } label: {
+                Button { leave() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(.white)
@@ -289,7 +304,7 @@ import UIKit
                         .background(Palette.closeFill, in: Circle())
                         .overlay { Circle().stroke(Color.white.opacity(0.12), lineWidth: 1) }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.solidPlain)
                 .accessibilityLabel("Abbrechen")
 
                 Spacer()
@@ -308,7 +323,7 @@ import UIKit
                     .frame(width: 44, height: 44)
                     .background(Palette.confirmFill.opacity(canRun || busy ? 1 : 0.4), in: Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.solidPlain)
                 .disabled(!canRun)
                 .accessibilityLabel("Fertig")
             }
@@ -361,7 +376,7 @@ import UIKit
                     }
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.solidPlain)
                 .accessibilityLabel(candidate.title)
             }
         }
@@ -520,7 +535,7 @@ import UIKit
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.solidPlain)
         .frame(maxWidth: .infinity)
     }
 
@@ -590,7 +605,8 @@ import UIKit
                     .background(Palette.fieldFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.solidPlain)
+                .transition(.opacity)
             }
         }
     }
@@ -611,7 +627,7 @@ import UIKit
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.solidPlain)
     }
 
     // MARK: - Options Card
@@ -643,14 +659,16 @@ import UIKit
                     .toggleStyle(.reference)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
+                    .transition(.opacity)
                 }
 
                 if format == .image, notebooks.contains(where: { exportedPageCount($0) > 1 }) {
                     insetDivider
-                    toggleRow("Bild als Zip-Datei exportieren", isOn: $zipImages)
+                    toggleRow("Bild als Zip-Datei exportieren", isOn: $zipImages).transition(.opacity)
                 }
             }
             .background(Palette.fieldFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
     }
 
@@ -693,7 +711,7 @@ import UIKit
             }
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.solidPlain)
         .disabled(!canRun)
         .opacity(canRun || savingToPhotos ? 1 : 0.45)
         .accessibilityLabel("In Fotos sichern")

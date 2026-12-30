@@ -437,7 +437,8 @@ import PDFKit
         var lastBounds = CGRect.zero
         for _ in 0..<200 {
             try await Task.sleep(for: .milliseconds(50))
-            guard let popover = host.presentedViewController as? GoodnotesPopoverHost, !popover.isBeingPresented,
+            // Settled: our own growth out of the arrow has finished too.
+            guard let popover = host.presentedViewController as? GoodnotesPopoverHost, !popover.isBeingPresented, popover.phase == .open,
                   let container = popover.popoverPresentationController?.containerView,
                   let background = GoodnotesPopoverPresenter.background(in: container), !background.bounds.isEmpty else { continue }
             if background.bounds == lastBounds { presented = (popover, container, background); break }

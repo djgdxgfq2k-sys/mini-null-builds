@@ -104,10 +104,15 @@ struct WhiteboardCreationView: View {
                         .font(.reference(12)).referenceTracking(12)
                         .foregroundStyle(Theme.secondary)
                         .padding(.top, 3)
-                    Group {
-                        if let image = template?.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit() }
-                        else { WhiteboardBackgroundPreview(paper: paper, color: color) }
+                    ZStack {
+                        Group {
+                            if let image = template?.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit() }
+                            else { WhiteboardBackgroundPreview(paper: paper, color: color) }
+                        }
+                        .id((template?.name ?? paper) + color)
+                        .transition(.opacity)
                     }
+                    .animation(LibraryMotion.animation(LibraryMotion.cross), value: (template?.name ?? paper) + color)
                     .frame(width: 203, height: 152)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay {
@@ -116,8 +121,9 @@ struct WhiteboardCreationView: View {
                     }
                     .padding(.top, 12)
                     Text(template?.name ?? patternName).font(.reference(12.4)).referenceTracking(12.4).lineLimit(1)
+                        .contentTransition(.opacity)
                         .padding(.top, 16)
-                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8) }
+                    if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8).transition(.opacity) }
                 }.frame(width: 244)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(spacing: 0) {

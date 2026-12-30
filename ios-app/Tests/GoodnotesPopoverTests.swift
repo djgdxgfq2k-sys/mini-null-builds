@@ -146,6 +146,89 @@ private struct PopoverHarness: View {
         try await wait { window.rootViewController?.presentedViewController == nil }
     }
 
+    func testOutsideTapAndEscapeCloseWithOurAnimationAndResetTheBinding() async throws {
+        let model = PopoverModel(), log = PopoverLog()
+        let window = try makeWindow(CloseHarness(model: model, log: log))
+        defer { window.isHidden = true }
+
+        model.first = true
+        try await wait { popover(in: window)?.phase == .open }
+        let first = try XCTUnwrap(popover(in: window))
+        let controller = try XCTUnwrap(first.presentationController)
+        let presenter = try XCTUnwrap(first.presenter)
+        XCTAssertFalse(presenter.presentationControllerShouldDismiss(controller), "the system's own dismissal is refused")
+        XCTAssertFalse(model.first)
+        try await wait { window.rootViewController?.presentedViewController == nil }
+        XCTAssertEqual(first.phase, .closed)
+
+        model.first = true
+        try await wait { popover(in: window)?.phase == .open }
+        let second = try XCTUnwrap(popover(in: window))
+        XCTAssertTrue(second.accessibilityPerformEscape())
+        XCTAssertFalse(model.first)
+        try await wait { window.rootViewController?.presentedViewController == nil }
+        XCTAssertEqual(second.phase, .closed)
+    }
+
+    func testNothingStaysHiddenOrScaledAfterOpening() async throws {
+        let model = PopoverModel(), log = PopoverLog()
+        let window = try makeWindow(CloseHarness(model: model, log: log))
+        defer { window.isHidden = true }
+        // Twice: the second presentation must be as visible as the first.
+        for round in 1...2 {
+            model.first = true
+            try await wait { popover(in: window)?.phase == .open }
+            try await Task.sleep(for: .milliseconds(600))
+            let host = try XCTUnwrap(popover(in: window))
+            let container = try XCTUnwrap(host.popoverPresentationController?.containerView)
+            var view: UIView? = host.view
+            while let current = view {
+                XCTAssertEqual(current.alpha, 1, "round \(round): \(type(of: current))")
+                XCTAssertEqual(current.transform, .identity, "round \(round): \(type(of: current))")
+                if current === container { break }
+                view = current.superview
+            }
+            XCTAssertNotNil(view, "the walk ends at the container")
+            model.first = false
+            try await wait { window.rootViewController?.presentedViewController == nil }
+        }
+    }
+
+    func testTheNextPopoverDoesNotWaitForTheClosingAnimation() async throws {
+        let model = PopoverModel(), environment = PopoverEnvironment(), log = PopoverLog()
+        let window = try makeWindow(PopoverHarness(model: model, log: log).environmentObject(environment))
+        defer { window.isHidden = true }
+        model.first = true
+        try await wait { popover(in: window)?.phase == .open }
+        let old = try XCTUnwrap(popover(in: window))
+        model.first = false
+        model.second = true
+        try await wait { log.seen.contains("second:eins") && popover(in: window)?.phase == .open }
+        XCTAssertFalse(popover(in: window) === old)
+        XCTAssertEqual(old.phase, .closed)
+        // Two looks at the leaving popover are far below the 0.4 s the eye would notice.
+        XCTAssertLessThan(2 * PopoverMotion.retryDelay + PopoverMotion.openDuration, 0.4)
+        model.second = false
+        try await wait { window.rootViewController?.presentedViewController == nil }
+    }
+
+    func testPopoverScalesAboutItsArrowTipInEveryDirection() {
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 240)
+        let expected: [(UIPopoverArrowDirection, CGPoint)] = [
+            (.up, CGPoint(x: 200, y: 0)), (.down, CGPoint(x: 200, y: 240)),
+            (.left, CGPoint(x: 0, y: 160)), (.right, CGPoint(x: 320, y: 160))
+        ]
+        for (arrow, point) in expected {
+            let tip: CGPoint = PopoverShape.tip(in: bounds, arrow: arrow, offset: 40)
+            XCTAssertEqual(tip, point, "\(arrow.rawValue)")
+            let transform = PopoverMotion.transform(scale: PopoverMotion.openScale, tip: tip, in: bounds)
+            // A view's transform acts about its centre.
+            let moved = CGPoint(x: tip.x - bounds.midX, y: tip.y - bounds.midY).applying(transform)
+            XCTAssertEqual(moved.x + bounds.midX, tip.x, accuracy: 0.001, "\(arrow.rawValue)")
+            XCTAssertEqual(moved.y + bounds.midY, tip.y, accuracy: 0.001, "\(arrow.rawValue)")
+        }
+    }
+
     func testReopeningStartsAtTheRootPage() async throws {
         let model = PopoverModel(), log = PopoverLog()
         let window = try makeWindow(PopoverHarness(model: model, log: log, navigation: true))

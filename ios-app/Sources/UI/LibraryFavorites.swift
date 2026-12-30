@@ -38,6 +38,7 @@ struct FavoritePageCard: View {
         VStack(spacing: 0) {
             Button(action: open) {
                 artwork
+                    .libraryFrame("fav/" + entry.id)
                     .frame(width: 146, height: 160, alignment: .bottom)
                     .offset(y: -3.5)
                     .contentShape(Rectangle())

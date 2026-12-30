@@ -8,7 +8,7 @@ struct ReferenceToggleStyle: ToggleStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.18)) { configuration.isOn.toggle() }
+            withAnimation(EditorMotion.allowed(.easeInOut(duration: 0.18))) { configuration.isOn.toggle() }
         } label: {
             HStack(spacing: 8) {
                 if showsLabel {
@@ -56,6 +56,7 @@ struct ReferenceSegmentedControl: View {
     var pill: Color = Color(hex: "#68696F")
     var font: Font = .reference(13, .medium)
     var tracking: CGFloat = ReferenceFont.tracking(for: 13, available: ReferenceFont.isAvailable, weight: .medium)
+    @Namespace private var pillSpace
 
     var body: some View {
         // The 4 pt between pills and the 2 pt rim belong to the segments, so no tap falls between them.
@@ -66,12 +67,14 @@ struct ReferenceSegmentedControl: View {
         }
         .frame(height: height)
         .background(track, in: Capsule())
+        // Also when the selection is set from outside.
+        .editorAnimation(EditorMotion.options, value: selection)
     }
 
     private func segment(_ index: Int, title: String) -> some View {
         let selected: Bool = selection == index
         return Button {
-            withAnimation(.easeInOut(duration: 0.18)) { selection = index }
+            withAnimation(EditorMotion.allowed(EditorMotion.options)) { selection = index }
         } label: {
             Text(title)
                 .font(font)
@@ -79,7 +82,10 @@ struct ReferenceSegmentedControl: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: height - 4)
-                .background(selected ? pill : Color.clear, in: Capsule())
+                // One capsule that glides to the chosen segment.
+                .background {
+                    if selected { Capsule().fill(pill).matchedGeometryEffect(id: "pill", in: pillSpace) }
+                }
                 .padding(2)
                 .contentShape(Rectangle())
         }
@@ -125,9 +131,10 @@ struct ReferenceButtonRing: View {
             show()
             return nil
         }
+        GoodnotesPopoverHost.dismissAllImmediately()
         return Task { @MainActor in
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(320))
+            for _ in 0..<100 {
+                try? await Task.sleep(for: .milliseconds(10))
                 if Task.isCancelled { return }
                 if !PopoverPassthrough.isPresenting {
                     show()

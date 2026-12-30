@@ -527,8 +527,10 @@ struct GoodnotesCheckmarkRow: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(GoodnotesModalTheme.doneBlue)
+                        .transition(.opacity)
                 }
             }
+            .animation(LibraryMotion.animation(LibraryMotion.cross), value: selected)
             .padding(.horizontal, 18)
             .frame(minHeight: GoodnotesModalTheme.rowHeight)
             .contentShape(Rectangle())
@@ -1161,10 +1163,12 @@ struct GoodnotesActionRow: View {
                         }
                         .padding(.horizontal, 18)
                         .frame(minHeight: GoodnotesModalTheme.rowHeight)
+                        .transition(.opacity)
                     }
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.reflow), value: settings.state.customWords)
     }
 }
 
@@ -1297,6 +1301,7 @@ struct GoodnotesActionRow: View {
                 }
             }
         }
+        .animation(LibraryMotion.animation(LibraryMotion.expand), value: statusMessage)
         .confirmationDialog("Einstellungen zurücksetzen?", isPresented: $confirmingReset, titleVisibility: .visible) {
             Button("Zurücksetzen", role: .destructive) {
                 settings.resetToDefaults()

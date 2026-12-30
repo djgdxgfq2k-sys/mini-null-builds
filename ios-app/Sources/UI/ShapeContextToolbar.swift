@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor struct ShapeContextToolbar: View {
     @Binding var settings: ToolSettings
     var showsChrome: Bool = true
+    @State private var shapeOptions: GeometricShape?
     @State private var strokeOptions = false
     @State private var colorOptions = false
     @State private var pending: Task<Void, Never>?
@@ -28,6 +29,7 @@ import SwiftUI
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
         .onChange(of: popoverEpoch) { _, _ in closeAll() }
+        .editorAnimation(EditorMotion.selection, value: settings.color)
 
         if showsChrome {
             content.floatingSubBarCapsule(height: 48)
@@ -38,6 +40,7 @@ import SwiftUI
 
     private func closeAll() {
         pending?.cancel()
+        shapeOptions = nil
         strokeOptions = false
         colorOptions = false
     }
@@ -79,12 +82,25 @@ import SwiftUI
 
     private func shapeButton(_ shape: GeometricShape) -> some View {
         let isSelected = settings.geometricShape == shape
-        return Button { settings.geometricShape = shape } label: {
+        let shown = Binding<Bool>(get: { shapeOptions == shape }, set: { if !$0 && shapeOptions == shape { shapeOptions = nil } })
+        return Button { tapShape(shape, selected: isSelected) } label: {
             shapeGlyph(shape)
                 .modifier(ShapeSlot(selected: isSelected, fill: Self.selectedFill))
         }
         .accessibilityLabel(shape.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .goodnotesPopover(isPresented: shown) { ToolOptionsView(tool: .shapes, settings: $settings) }
+    }
+
+    private func tapShape(_ shape: GeometricShape, selected: Bool) {
+        if !selected {
+            closeAll()
+            settings.geometricShape = shape
+        } else if shapeOptions == shape {
+            closeAll()
+        } else {
+            present { shapeOptions = shape }
+        }
     }
 
     @ViewBuilder
@@ -131,6 +147,7 @@ private struct ShapeSlot: ViewModifier {
         content
             .frame(width: 36, height: 36)
             .background(selected ? fill : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .editorAnimation(EditorMotion.selection, value: selected)
             .frame(width: 44, height: 44)
     }
 }
@@ -246,6 +263,7 @@ struct StrokeOptionsPopover: View {
             .frame(maxWidth: .infinity)
             .frame(height: 92.5)
             .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+            .editorAnimation(EditorMotion.options, value: selected)
         }
         .accessibilityLabel(pattern.rawValue)
         .accessibilityAddTraits(selected ? .isSelected : [])

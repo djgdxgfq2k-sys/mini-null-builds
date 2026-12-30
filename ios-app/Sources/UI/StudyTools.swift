@@ -86,7 +86,7 @@ import FoundationModels
             Text(assistant.status).font(.caption).foregroundStyle(Theme.secondary)
             if !assistant.pageText.isEmpty {
                 ScrollView { Text(assistant.pageText).font(.reference(13)).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                    .frame(maxHeight: 160).padding(10).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 10))
+                    .frame(maxHeight: 160).padding(10).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 10)).transition(.opacity)
             }
             if !math {
                 HStack {
@@ -99,6 +99,8 @@ import FoundationModels
             ScrollView { Text(assistant.answer).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
             Spacer(minLength: 0)
         }.padding(20)
+            .animation(LibraryMotion.animation(LibraryMotion.expand), value: assistant.pageText.isEmpty)
+            .animation(LibraryMotion.animation(LibraryMotion.cross), value: assistant.busy)
             .task { if let page { await assistant.read(page: page, directory: directory) } }
     }
 }
@@ -168,7 +170,7 @@ struct StudyTimerPill: View {
             Image(systemName: "timer").foregroundStyle(timer.remaining == 0 ? .red : Theme.accent)
             Text(timer.label).font(.system(size: 17, weight: .semibold).monospacedDigit())
             Menu { ForEach([5.0, 10, 15, 25, 45, 60, 90], id: \.self) { m in Button("\(Int(m)) Minuten") { timer.start(minutes: m) } } } label: { Image(systemName: "clock.arrow.circlepath") }
-            Button { timer.running ? timer.pause() : timer.start() } label: { Image(systemName: timer.running ? "pause.fill" : "play.fill") }
+            Button { timer.running ? timer.pause() : timer.start() } label: { Image(systemName: timer.running ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace)) }
             Button { timer.close() } label: { Image(systemName: "xmark") }
         }.foregroundStyle(.white).padding(.horizontal, 16).frame(height: 44).background(Theme.pill, in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.1)) }
             .buttonStyle(.solidPlain).transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -199,16 +201,17 @@ struct StudyTimerPill: View {
                 let card = cards[index]
                 ZStack {
                     NotebookPreview(page: card.0, directory: directory).opacity(flipped ? 0 : 1)
-                    if let back = card.1 { NotebookPreview(page: back, directory: directory).opacity(flipped ? 1 : 0).rotation3DEffect(.degrees(180), axis: (0, 1, 0)) }
+                    if let back = card.1 { NotebookPreview(page: back, directory: directory).opacity(flipped ? 1 : 0).rotation3DEffect(.degrees(LibraryMotion.reducesMotion ? 0 : 180), axis: (0, 1, 0)) }
                 }
-                .rotation3DEffect(.degrees(flipped ? 180 : 0), axis: (0, 1, 0), perspective: 0.4)
+                // Reduce Motion keeps the card still and only cross-fades the two sides.
+                .rotation3DEffect(.degrees(flipped && !LibraryMotion.reducesMotion ? 180 : 0), axis: (0, 1, 0), perspective: 0.4)
                 .padding(.horizontal, 40).frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { flipped.toggle() } }
+                .onTapGesture { withAnimation(LibraryMotion.animation(.spring(response: 0.45, dampingFraction: 0.8))) { flipped.toggle() } }
                 .gesture(DragGesture(minimumDistance: 40).onEnded { value in
                     let next = value.translation.width < 0 ? index + 1 : index - 1
                     guard cards.indices.contains(next) else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) { flipped = false; index = next }
+                    withAnimation(LibraryMotion.animation(.easeInOut(duration: 0.25))) { flipped = false; index = next }
                 })
                 Text(flipped ? "Rückseite – wischen für die nächste Karte" : "Vorderseite – tippen zum Umdrehen").font(.footnote).foregroundStyle(Theme.secondary).padding(.bottom, 24)
             } else { Spacer() }
