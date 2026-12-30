@@ -121,8 +121,10 @@ enum NotebookThumbnail {
     var fill = false
     /// What a `fill` surface shows until the preview exists.
     var placeholder = Color.white
+    /// No rim and a square spine, for the small notebook badge on a favourite page.
+    var bare = false
     private var outline: UnevenRoundedRectangle {
-        let spine: CGFloat = stacked ? 1 : 3
+        let spine: CGFloat = bare ? 0 : (stacked ? 1 : 3)
         let edge: CGFloat = stacked ? 9 : 3
         return UnevenRoundedRectangle(topLeadingRadius: spine, bottomLeadingRadius: spine, bottomTrailingRadius: edge, topTrailingRadius: edge)
     }
@@ -156,7 +158,7 @@ enum NotebookThumbnail {
     @State private var image: UIImage?
     var body: some View {
         surface.clipShape(outline)
-            .overlay { outline.stroke(.gray.opacity(0.5), lineWidth: 1) }
+            .overlay { outline.stroke(.gray.opacity(bare ? 0 : 0.5), lineWidth: 1) }
             .background { pageEdges }
             .padding(.trailing, stacked ? 5 : 0)
             .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {

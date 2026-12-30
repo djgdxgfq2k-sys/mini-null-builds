@@ -59,6 +59,12 @@ struct OriginalIcon: View {
         "toolbar/tool_eraser": "eraser", "toolbar/tool_segment_eraser": "eraser", "toolbar/tool_object_eraser": "eraser",
         "newToolbar/lasso/lasso_mode_rectangular": "rectangle.dashed", "newToolbar/lasso/lasso_mode_freehand": "lasso",
     ]
+    /// Stand-ins that are closer to the references drawn light; all others are drawn medium.
+    private static let lightSymbols: Set<String> = [
+        "thumbnails/add-page-before", "thumbnails/add-page-after", "thumbnails/copy", "thumbnails/move",
+        "thumbnails/document-outline", "thumbnails/export", "thumbnails/trash",
+        "documentActionPopover/open-in-new-window", "files/file-x-03",
+    ]
     var body: some View {
         Group {
             if let image = OriginalAssets.image(name, in: catalog) {
@@ -71,7 +77,7 @@ struct OriginalIcon: View {
             } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected_alternate", with: "").replacingOccurrences(of: "_selected", with: "")] {
                 // Capped: a 36 or 44 pt art canvas holds a normal-sized glyph.
                 let glyph = min(size, 24) * 0.84
-                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.medium).frame(width: glyph, height: glyph)
+                Image(systemName: symbol).resizable().scaledToFit().fontWeight(Self.lightSymbols.contains(name) ? .light : .medium).frame(width: glyph, height: glyph)
             }
         }.frame(width: size, height: size).accessibilityHidden(true)
     }

@@ -98,24 +98,24 @@ struct WhiteboardCreationView: View {
             .padding(.horizontal, 10)
             .padding(.top, 10)
             .padding(.bottom, 7.5)
-            HStack(alignment: .top, spacing: 13) {
+            HStack(alignment: .top, spacing: 13.5) {
                 VStack(spacing: 0) {
                     Text("HINTERGRUND")
-                        .font(.reference(12))
+                        .font(.reference(12)).referenceTracking(12)
                         .foregroundStyle(Theme.secondary)
-                        .padding(.top, 4)
+                        .padding(.top, 3)
                     Group {
                         if let image = template?.image(dark: color == "#1B1C1C") { Image(uiImage: image).resizable().scaledToFit() }
                         else { WhiteboardBackgroundPreview(paper: paper, color: color) }
                     }
-                    .frame(width: 204, height: 152)
+                    .frame(width: 203, height: 152)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(.white.opacity(color == "#1B1C1C" ? 0.08 : 0), lineWidth: 0.75)
                     }
                     .padding(.top, 12)
-                    Text(template?.name ?? patternName).font(.reference(12.4)).lineLimit(1)
+                    Text(template?.name ?? patternName).font(.reference(12.4)).referenceTracking(12.4).lineLimit(1)
                         .padding(.top, 16)
                     if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8) }
                 }.frame(width: 244)
@@ -148,9 +148,9 @@ struct WhiteboardCreationView: View {
                     }
                     .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.top, 0.5)
-                    VStack(alignment: .leading, spacing: 9) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("HINTERGRUND")
-                            .font(.reference(12))
+                            .font(.reference(12)).referenceTracking(12)
                             .foregroundStyle(Theme.secondary)
                             .padding(.leading, 16)
                         VStack(spacing: 0) {

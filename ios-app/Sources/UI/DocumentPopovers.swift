@@ -25,7 +25,7 @@ struct PageAddPopover: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.top, 15.5)
-                HStack(alignment: .top, spacing: 33) {
+                HStack(alignment: .top, spacing: 32.5) {
                     ForEach(papers, id: \.1) { paper, title in
                         templateCard(paper: paper, title: title)
                     }
@@ -47,7 +47,7 @@ struct PageAddPopover: View {
                 .padding(.top, 26.5)
             }
             .padding(.leading, 16)
-            .padding(.trailing, 15.5)
+            .padding(.trailing, 16)
             .padding(.top, 0.5)
             .padding(.bottom, 10)
         }
@@ -64,14 +64,15 @@ struct PageAddPopover: View {
         return Button { insert(paper, position) } label: {
             VStack(spacing: 16) {
                 PaperTemplatePreview(paper: paper, color: paperColor)
-                    .frame(width: 90, height: 128)
+                    .frame(width: 90.5, height: 128)
                     .clipShape(shape)
-                    .overlay { shape.stroke(Color.white.opacity(0.14), lineWidth: 0.75) }
+                    // The references show no rim, only a faint glow around the sheet.
+                    .shadow(color: Color.white.opacity(0.06), radius: 4)
                 Text(title)
                     .font(.reference(12)).referenceTracking(12)
                     .lineLimit(1)
                     .fixedSize()
-                    .frame(width: 90, height: 16)
+                    .frame(width: 90.5, height: 16)
             }
         }
     }

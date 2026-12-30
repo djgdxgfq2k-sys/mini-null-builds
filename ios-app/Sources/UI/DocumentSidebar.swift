@@ -58,7 +58,7 @@ import UniformTypeIdentifiers
     }
 
     private var searchScopeControl: some View {
-        ReferenceSegmentedControl(titles: ["Notizen", "Gliederungen"], selection: $searchScope, height: 28.5, track: Self.searchSegmentTrack, pill: Self.searchSegmentPill)
+        ReferenceSegmentedControl(titles: ["Notizen", "Gliederungen"], selection: $searchScope, height: 29, track: Self.searchSegmentTrack, pill: Self.searchSegmentPill)
             .padding(.top, 6)
             .onChange(of: searchScope) { _, _ in search() }
     }
@@ -68,7 +68,7 @@ import UniformTypeIdentifiers
         ScrollView {
             VStack(spacing: 0) {
                 SearchEmptyArtwork()
-                    .padding(.top, 89)
+                    .padding(.top, 88.5)
                 Text("Finde alles, was du brauchst")
                     .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                     .foregroundStyle(.white)
@@ -94,6 +94,7 @@ import UniformTypeIdentifiers
                 Text(headerTitle)
                     .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                     .foregroundStyle(.white)
+                    .offset(y: mode == .search ? 0 : -0.5)
                 HStack {
                     Menu {
                         Toggle("Nur Favoriten", isOn: $bookmarksOnly)
@@ -128,6 +129,8 @@ import UniformTypeIdentifiers
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, 16.5)
+                // The page panel's header buttons sit 1 pt higher than the search panel's.
+                .offset(y: mode == .search ? 0 : -1)
             }
             .frame(height: 44)
             .padding(.top, 10.5)
@@ -218,7 +221,7 @@ import UniformTypeIdentifiers
                         ScrollView {
                             LazyVGrid(
                                 columns: [
-                                    GridItem(.flexible(), spacing: 20, alignment: .top),
+                                    GridItem(.flexible(), spacing: 20.5, alignment: .top),
                                     GridItem(.flexible(), alignment: .top)
                                 ],
                                 spacing: 67
@@ -285,8 +288,9 @@ import UniformTypeIdentifiers
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Seite hinzufügen")
-                                .padding(.top, 2)
+                                .padding(.top, 2.5)
                             }
+                            .padding(.leading, -0.5)
                             .padding(.top, 63)
                             .padding(.bottom, 30)
                         }
@@ -334,7 +338,7 @@ import UniformTypeIdentifiers
         Button(action: action) {
             // Segmented-control art is natively 16 pt.
             OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 16)
-                .foregroundStyle(isSelected ? .white : Color.white.opacity(0.75))
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .background {

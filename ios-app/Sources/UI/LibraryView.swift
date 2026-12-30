@@ -275,7 +275,7 @@ import PhotosUI
             HStack(spacing: 0) {
                 if docked {
                     sidebar.frame(width: ReferenceLayout.sidebar).background(sidebarBackground)
-                        .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.1), lineWidth: 0.75) }
+                        .overlay { RoundedRectangle(cornerRadius: 26).strokeBorder(.white.opacity(0.2), lineWidth: 0.75) }
                         .padding(.leading, 10).padding(.bottom, 10)
                 }
                 VStack(alignment: .leading, spacing: 0) {
@@ -366,7 +366,7 @@ import PhotosUI
                     onNavigateTrash: { navigate(trash: true) },
                     onSynced: { thumbnailRevision += 1 }
                 )
-            }.background(Color(hex: "#181818"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.1), lineWidth: 0.75) }
+            }.background(Color(hex: "#181818"), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
         }.padding(.horizontal, 10).frame(height: 44)
         // Centred on the whole bar, not between the unequal button groups.
         .overlay { headerTitle }

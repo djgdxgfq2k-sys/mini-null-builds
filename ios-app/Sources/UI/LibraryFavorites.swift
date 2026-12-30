@@ -78,14 +78,15 @@ struct FavoritePageCard: View {
                     .frame(width: 15, height: 18)
                     .padding(.trailing, 9.5)
             }
-            .overlay(alignment: .bottomTrailing) { badge.offset(x: 5, y: 4) }
+            .overlay(alignment: .bottomTrailing) { badge.offset(x: 5, y: 4.5) }
     }
 
     /// The notebook's own cover, or its first page; cyan only until a preview exists.
     private var badge: some View {
-        NotebookPreview(page: entry.firstPage, directory: directory, cover: true, revision: revision, fill: true, placeholder: Color(hex: "#57D9F5"))
+        NotebookPreview(page: entry.firstPage, directory: directory, cover: true, revision: revision, fill: true, placeholder: Color(hex: "#57D9F5"), bare: true)
             .frame(width: 39, height: 50)
-            .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            // Square at the spine, rounded at the fore edge.
+            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: 3, topTrailingRadius: 3, style: .continuous))
             .overlay(alignment: .trailing) {
                 Rectangle().fill(.black.opacity(0.18)).frame(width: 2).padding(.trailing, 3)
             }

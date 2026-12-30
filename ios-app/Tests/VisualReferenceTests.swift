@@ -268,7 +268,8 @@ import PDFKit
         subject.modified = try localDate(month: 2, day: 14, hour: 19, minute: 40)
         store.update(subject)
         XCTAssertEqual(FavoritePage.list(in: store.items).map(\.title), ["Q2 - P.21", "Q2 - P.20", "Q2 - P.19", "Q2 - P.18", "Q2 - P.17", "Q2 - P.16", "Q2 - P.15"])
-        await capture("ref-library-favourites", view: LibraryView(showFavorites: true).environmentObject(store), size: screen, topInset: 32)
+        // Longer settle: the page previews fade in after they are rendered.
+        await capture("ref-library-favourites", view: LibraryView(showFavorites: true).environmentObject(store), size: screen, topInset: 32, wait: 1_200_000_000)
 
         let suite: String = "nullmini-notification-capture-" + UUID().uuidString
         let defaults: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -308,7 +309,7 @@ import PDFKit
         sheets.pages.append(scan)
         sheets.pages.append(squared)
         blurStore.update(sheets)
-        await capture("ref-page-sidebar", view: DocumentSidebar(item: sheets, directory: sheetsDirectory, mode: .pages, pageIndex: .constant(2), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
+        await capture("ref-page-sidebar", view: DocumentSidebar(item: sheets, directory: sheetsDirectory, mode: .pages, pageIndex: .constant(2), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706), wait: 1_200_000_000)
         await capture("ref-popover-export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
         await capture("ref-popover-export-bottom", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}, startsAtBottom: true), size: CGSize(width: 338.5, height: 666))
         await capture("ref-popover-add-page", view: PageAddPopover(canScan: true, canUseCamera: true) { _, _ in }, size: CGSize(width: 390, height: 650))
