@@ -94,8 +94,9 @@ struct WhiteboardCreationView: View {
                 }
                 .accessibilityLabel(CreationAccessibility.createWhiteboardLabel)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
+            .padding(.leading, 9)
+            .padding(.trailing, 10.5)
+            .padding(.top, 9.5)
             .padding(.bottom, 8)
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 14) {
@@ -199,7 +200,7 @@ struct WhiteboardCreationView: View {
                         }
                     }
                 }.font(.reference(15)).frame(width: 340)
-            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 32).padding(.bottom, 34)
+            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 38).padding(.bottom, 37)
             Rectangle().fill(Color(hex: "#323235")).frame(height: 0.75)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {

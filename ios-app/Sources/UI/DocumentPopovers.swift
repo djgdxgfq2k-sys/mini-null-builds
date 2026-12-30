@@ -14,41 +14,27 @@ struct PageAddPopover: View {
                 .font(.reference(17, .semibold)).referenceTracking(17)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(height: 63)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Picker("Position", selection: $position) { Text("Vor dieser").tag(0); Text("Nach dieser").tag(1); Text("Letzte Seite").tag(2) }
-                        .pickerStyle(.segmented)
-                        .frame(height: 32)
-                    VStack(alignment: .leading, spacing: 5) {
+                    ReferenceSegmentedControl(titles: ["Vor dieser", "Nach dieser", "Letzte Seite"], selection: $position, height: 32, font: .reference(12))
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15)
+                            .frame(height: 18)
                         Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
                             .font(.reference(12))
                             .foregroundStyle(PopoverPalette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.top, 16)
-                    HStack(spacing: 14) {
+                    .padding(.horizontal, 8)
+                    .padding(.top, 15.5)
+                    HStack(alignment: .top, spacing: 33) {
                         ForEach(papers, id: \.1) { paper, title in
-                            Button { insert(paper, position) } label: {
-                                VStack(spacing: 10) {
-                                    PaperTemplatePreview(paper: paper, color: paperColor)
-                                        .frame(width: 92, height: 130)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
-                                        }
-                                    Text(title)
-                                        .font(.reference(12))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
+                            templateCard(paper: paper, title: title)
                         }
                     }
-                    .padding(.top, 14)
+                    .padding(.leading, 4.5)
+                    .padding(.top, 15.5)
                     VStack(spacing: 0) {
                         mediaRow(.templates, "Mehr Vorlagen …", asset: "segmentedControl/file-04")
                         mediaDivider
@@ -61,24 +47,42 @@ struct PageAddPopover: View {
                         mediaRow(.pdf, "Importieren", asset: "general/download-01")
                     }
                     .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
-                    .padding(.top, 20)
+                    .padding(.top, 26.5)
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.leading, 16)
+                .padding(.trailing, 15.5)
+                .padding(.top, 0.5)
+                .padding(.bottom, 10)
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: 372)
-        .frame(idealHeight: 570, maxHeight: 580)
+        .frame(width: 390)
+        .frame(idealHeight: 650, maxHeight: 650)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
         .presentationBackground(PopoverPalette.surface)
         .presentationCompactAdaptation(.popover)
         .buttonStyle(.solidPlain)
     }
-    private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16) }
+    private func templateCard(paper: String, title: String) -> some View {
+        let shape: UnevenRoundedRectangle = UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2, bottomTrailingRadius: 9, topTrailingRadius: 9, style: .continuous)
+        return Button { insert(paper, position) } label: {
+            VStack(spacing: 16) {
+                PaperTemplatePreview(paper: paper, color: paperColor)
+                    .frame(width: 90, height: 128)
+                    .clipShape(shape)
+                    .overlay { shape.stroke(Color.white.opacity(0.14), lineWidth: 0.75) }
+                Text(title)
+                    .font(.reference(12))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(width: 90, height: 16)
+            }
+        }
+    }
+    private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 54).padding(.trailing, 16) }
     private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true) -> some View {
-        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.reference(15)).referenceTracking(15); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        Button { importMedia(kind, position) } label: { HStack(spacing: 11.5) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.reference(15)).referenceTracking(15); Spacer() }.padding(.leading, 19).padding(.trailing, 16).frame(height: 54).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -90,9 +94,10 @@ private enum PopoverPalette {
     static let chevron = Color(hex: "#6E6E73")
     static let checkmark = Theme.activeBlue
     static let destructive = Theme.destructive
-    static let width: CGFloat = 336
-    static let cardRadius: CGFloat = 20
-    static let rowHeight: CGFloat = 50
+    static let sectionHeader = Color(hex: "#98989E")
+    static let width: CGFloat = 338.5
+    static let cardRadius: CGFloat = 26
+    static let rowHeight: CGFloat = 52
 }
 
 struct ExportPopover: View {
@@ -119,10 +124,10 @@ struct ExportPopover: View {
                 .font(.reference(17, .semibold)).referenceTracking(17)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(height: 63)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 27) {
                     section(title: "Zusammenarbeit") {
                         if shareLink != nil || exportOriginal != nil || exportRange != nil {
                             Menu {
@@ -137,19 +142,11 @@ struct ExportPopover: View {
                                     Button("Unverändertes Goodnotes-Original", action: exportOriginal)
                                 }
                             } label: {
-                                subtitleRow(
-                                    icon: "person.2",
-                                    title: "Teilen …",
-                                    subtitle: "Arbeitspartner anzeigen\nund einladen"
-                                )
+                                shareRow
                             }
                         } else {
                             Button(action: exportNative) {
-                                subtitleRow(
-                                    icon: "person.2",
-                                    title: "Teilen …",
-                                    subtitle: "Arbeitspartner anzeigen\nund einladen"
-                                )
+                                shareRow
                             }
                         }
                     }
@@ -182,7 +179,7 @@ struct ExportPopover: View {
                             subtitleRow(
                                 icon: "display",
                                 title: "Gesamten Bildschirm spiegeln",
-                                subtitle: "Publikum sieht, was der Präsentierende sieht",
+                                subtitle: "Publikum sieht, was der\nPräsentierende sieht",
                                 checked: !mirrorPageOnly
                             )
                         }
@@ -191,20 +188,20 @@ struct ExportPopover: View {
                             subtitleRow(
                                 icon: "display",
                                 title: "Seitenausschnitt spiegeln",
-                                subtitle: "Publikum sieht die Benutzeroberfläche nicht",
+                                subtitle: "Publikum sieht die\nBenutzeroberfläche nicht",
                                 checked: mirrorPageOnly
                             )
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
+                .padding(.horizontal, 15.5)
+                .padding(.top, 27)
                 .padding(.bottom, 18)
             }
             .scrollIndicators(.hidden)
         }
         .frame(width: PopoverPalette.width)
-        .frame(idealHeight: 572, maxHeight: 590)
+        .frame(idealHeight: 666, maxHeight: 666)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
         .presentationBackground(PopoverPalette.surface)
@@ -213,11 +210,12 @@ struct ExportPopover: View {
     }
 
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11.5) {
             Text(title)
-                .font(.reference(13))
-                .foregroundStyle(PopoverPalette.secondaryText)
-                .padding(.leading, 14)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(PopoverPalette.sectionHeader)
+                .frame(height: 18)
+                .padding(.leading, 16)
             VStack(spacing: 0) {
                 content()
             }
@@ -229,12 +227,12 @@ struct ExportPopover: View {
         Rectangle()
             .fill(PopoverPalette.divider)
             .frame(height: 0.5)
-            .padding(.leading, 52)
-            .padding(.trailing, 16)
+            .padding(.leading, 51.5)
+            .padding(.trailing, 15.5)
     }
 
     private func actionRow(icon: String, title: String, chevron: Bool = false) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: .light))
                 .foregroundStyle(.white)
@@ -251,37 +249,51 @@ struct ExportPopover: View {
                     .foregroundStyle(PopoverPalette.chevron)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, 13.5)
+        .padding(.trailing, 16)
         .frame(height: PopoverPalette.rowHeight)
         .contentShape(Rectangle())
     }
 
-    private func subtitleRow(icon: String, title: String, subtitle: String, checked: Bool = false) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+    private var shareRow: some View {
+        subtitleRow(icon: "person.2", title: "Teilen …", subtitle: "Arbeitspartner anzeigen\nund einladen", size: 15, lineHeight: 17.5, gap: 2.25, height: 88)
+    }
+
+    /// Title centre 24.5 pt below the row top; subtitle lines are set one by one to match the reference pitch.
+    private func subtitleRow(icon: String, title: String, subtitle: String, checked: Bool = false, size: CGFloat = 13.5, lineHeight: CGFloat = 19.5, gap: CGFloat = 0.75, height: CGFloat = 89.5) -> some View {
+        HStack(alignment: .center, spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 19, weight: .light))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font(.reference(15)).referenceTracking(15)
                     .foregroundStyle(.white)
-                    .multilineTextAlignment(.leading)
-                Text(subtitle)
-                    .font(.reference(13.5))
-                    .foregroundStyle(PopoverPalette.secondaryText)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .frame(height: 22)
+                    .padding(.bottom, gap)
+                ForEach(subtitle.components(separatedBy: "\n"), id: \.self) { line in
+                    Text(line)
+                        .font(.reference(size))
+                        .foregroundStyle(PopoverPalette.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(height: lineHeight)
+                }
             }
+            .padding(.top, 13.5)
+            .frame(height: height, alignment: .top)
             Spacer(minLength: 8)
             if checked {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PopoverPalette.checkmark)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.leading, 13.5)
+        .padding(.trailing, 19.5)
+        .frame(height: height)
         .contentShape(Rectangle())
     }
 }

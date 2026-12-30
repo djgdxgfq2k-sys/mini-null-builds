@@ -43,28 +43,23 @@ struct PageContextPopover: View {
     private let dividerColor = Theme.divider
     private let destructiveRed = Theme.destructive
 
-    private var primaryActions: [PageMenuAction] { PageMenuAction.allCases.filter { !$0.destructive } }
-    private var destructiveActions: [PageMenuAction] { PageMenuAction.allCases.filter(\.destructive) }
-
     var body: some View {
-        VStack(spacing: 12) {
-            actionCard(primaryActions)
-            actionCard(destructiveActions)
-        }
-        .padding(14)
-        .frame(width: 278)
-        .background(popoverSurface)
-        .presentationBackground(popoverSurface)
-        .presentationCompactAdaptation(.popover)
-        .buttonStyle(.solidPlain)
+        actionCard(PageMenuAction.allCases)
+            .padding(14)
+            .frame(width: 278)
+            .background(popoverSurface)
+            .presentationBackground(popoverSurface)
+            .presentationCompactAdaptation(.popover)
+            .buttonStyle(.solidPlain)
     }
 
+    /// One card for every row; destructive rows are only tinted red.
     private func actionCard(_ items: [PageMenuAction]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element) { idx, item in
                 let disabled = item == .window && !UIApplication.shared.supportsMultipleScenes
                 Button { action(item) } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 15) {
                         OriginalIcon(name: item.asset, catalog: item.catalog, size: 24)
                         Text(item.title)
                             .font(.reference(15))
@@ -72,19 +67,22 @@ struct PageContextPopover: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: item == .outline ? 62 : 48)
+                    .padding(.leading, 13)
+                    .padding(.trailing, 13)
+                    .frame(height: item == .outline ? 66 : 52)
                     .contentShape(Rectangle())
                 }
                 .foregroundStyle(item.destructive ? destructiveRed : .white)
                 .disabled(disabled)
                 .opacity(disabled ? 0.4 : 1)
                 .accessibilityHint(item == .copy ? "Seite als PDF kopieren" : "")
-                if idx < items.count - 1 {
-                    Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 48).padding(.trailing, 14)
+                .overlay(alignment: .bottom) {
+                    if idx < items.count - 1 {
+                        Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16)
+                    }
                 }
             }
         }
-        .background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 }

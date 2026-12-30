@@ -259,7 +259,7 @@ struct StrokeOptionsPopover: View {
             Text(String(format: "%.2f mm", locale: Locale(identifier: "de_DE"), value.wrappedValue))
                 .font(.reference(11))
                 .frame(width: 58, alignment: .leading)
-            ReferenceSlider(value: value, range: range, tapered: true)
+            ReferenceSlider(value: value, range: range, tapered: true, dotScale: 2.83464567)
         }
         .padding(.leading, 31.5)
         .padding(.trailing, 21.5)
@@ -278,6 +278,8 @@ struct ReferenceSlider: UIViewRepresentable {
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...1
     var tapered = false
+    /// Points of pen width per slider unit; when set, the knob carries a centre dot of that diameter.
+    var dotScale: CGFloat? = nil
     var knobSize: CGSize? = nil
     var trackThickness: CGFloat = 1
     /// Evenly spaced dots under the track, the first and last under the knob's end positions.
@@ -299,6 +301,7 @@ struct ReferenceSlider: UIViewRepresentable {
         slider.setValue(Float(value), animated: false)
         slider.minimumTrackTintColor = tapered ? .clear : minimumColor
         slider.maximumTrackTintColor = tapered ? .clear : maximumColor
+        if let dotScale { slider.showDot(diameter: min(22, max(1.5, CGFloat(value) * dotScale))) }
     }
     final class Coordinator: NSObject {
         var parent: ReferenceSlider
@@ -311,11 +314,32 @@ final class ReferenceUISlider: UISlider {
     var tapered = false
     var trackThickness: CGFloat = 1
     var ticks = 0
+    private var dotDiameter: CGFloat = 0
+    /// Redraws the round white knob with a black dot showing the pen width.
+    func showDot(diameter: CGFloat) {
+        guard abs(diameter - dotDiameter) > 0.1 else { return }
+        dotDiameter = diameter
+        let size: CGSize = CGSize(width: 28, height: 28)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+            UIColor.black.setFill()
+            UIBezierPath(ovalIn: CGRect(x: (size.width - diameter) / 2, y: (size.height - diameter) / 2, width: diameter, height: diameter)).fill()
+        }
+        setThumbImage(image, for: .normal)
+        setThumbImage(image, for: .highlighted)
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if tapered { setNeedsDisplay() }
+    }
     override func trackRect(forBounds bounds: CGRect) -> CGRect { CGRect(x: 0, y: bounds.midY - trackThickness / 2, width: bounds.width, height: trackThickness) }
     override func draw(_ rect: CGRect) {
         if tapered {
             let y = bounds.midY, w = bounds.width
-            let path = UIBezierPath(); path.move(to: CGPoint(x: 0, y: y - 0.5)); path.addLine(to: CGPoint(x: w - 5, y: y - 5)); path.addQuadCurve(to: CGPoint(x: w - 5, y: y + 5), controlPoint: CGPoint(x: w + 5, y: y)); path.addLine(to: CGPoint(x: 0, y: y + 0.5)); path.close(); UIColor.white.setFill(); path.fill()
+            // The wedge starts under the knob at its minimum, so nothing shows to the left of it.
+            let start: CGFloat = thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: minimumValue).midX
+            let path = UIBezierPath(); path.move(to: CGPoint(x: start, y: y - 0.5)); path.addLine(to: CGPoint(x: w - 5, y: y - 5)); path.addQuadCurve(to: CGPoint(x: w - 5, y: y + 5), controlPoint: CGPoint(x: w + 5, y: y)); path.addLine(to: CGPoint(x: start, y: y + 0.5)); path.close(); UIColor.white.setFill(); path.fill()
         }
         if ticks > 1 {
             let inset: CGFloat = 18

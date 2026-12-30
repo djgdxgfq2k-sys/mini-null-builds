@@ -75,9 +75,9 @@ import PDFKit
         await capture("eraser-advanced", view: EraserAdvancedOptions(settings: .constant(ToolSettings()), clearPage: {}), size: EraserAdvancedOptions.size)
         await capture("writing-tools", view: WritingToolMenu(pencil: {}, customize: {}), size: CGSize(width: 320, height: 232))
         await capture("page-sidebar", view: DocumentSidebar(item: book, directory: store.directory(book.id), mode: .pages, pageIndex: .constant(0), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
-        await capture("page-context-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 625))
+        await capture("page-context-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 614))
         await capture("add-page", view: PageAddPopover { _, _ in }, size: CGSize(width: 390, height: 650))
-        await capture("export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 320, height: 430))
+        await capture("export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
         await capture("document-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 320, height: 665))
     }
 
@@ -234,6 +234,40 @@ import PDFKit
         shapes.tool = .geometry
         await capture("ref-popover-shapes-stroke", view: StrokeOptionsPopover(settings: .constant(shapes)), size: CGSize(width: 320, height: 289))
         await capture("ref-popover-shapes-colour", view: InkColorPalette(settings: .constant(shapes)), size: CGSize(width: 410, height: 479))
+    }
+
+    /// Library sheets, sidebar and document popovers at the sizes of their reference photos.
+    func testReferenceParitySecondaryScreens() async throws {
+        let root: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        let screen = CGSize(width: 1180, height: 820)
+
+        var notebook: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q2", color: "#FFFFFF"))
+        for _ in 0..<2 { notebook.pages.append(NotebookPage()) }
+        notebook.pages[1].bookmarked = true
+        notebook.pages[2].bookmarked = true
+        store.update(notebook)
+        let subject: NullMini.LibraryItem = try XCTUnwrap(store.items.first(where: { $0.folder }))
+        store.toggleFavorite(subject.id)
+        XCTAssertEqual(FavoritePage.list(in: store.items).map(\.title), ["Q2 - P.3", "Q2 - P.2"])
+        await capture("ref-library-favourites", view: LibraryView(showFavorites: true).environmentObject(store), size: screen, topInset: 32)
+
+        let suite: String = "nullmini-notification-capture-" + UUID().uuidString
+        let defaults: UserDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let note = AppNotification(title: "Wir haben unsere Datenschutzrichtlinie aktualisiert", message: "Mehr erfahren", timestamp: Date(timeIntervalSince1970: 1_783_303_920), isRead: true, category: .document)
+        let notifications = NotificationStore(defaults: defaults, initialItems: [note])
+        await capture("ref-library-notifications", view: NotificationsSheetView(store: notifications), size: CGSize(width: 375, height: 667))
+
+        await capture("ref-library-new-folder", view: FolderCreationView { _, _, _ in }, size: screen, topInset: 32)
+        await capture("ref-page-sidebar", view: DocumentSidebar(item: notebook, directory: store.directory(notebook.id), mode: .pages, pageIndex: .constant(0), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
+        await capture("ref-popover-export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
+        await capture("ref-popover-add-page", view: PageAddPopover { _, _ in }, size: CGSize(width: 390, height: 650))
+        await capture("ref-popover-page-menu", view: PageContextPopover { _ in }, size: CGSize(width: 278, height: 614))
+        await capture("ref-popover-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 320, height: 665))
+        await capture("ref-sheet-notebook", view: NotebookCreationView { _, _, _, _, _ in }, size: CGSize(width: 712, height: 726))
+        await capture("ref-sheet-whiteboard", view: WhiteboardCreationView { _, _, _, _ in }, size: CGSize(width: 712, height: 726))
     }
 
     private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0, wholeWindow: Bool = false, wait: UInt64 = 400_000_000) async {

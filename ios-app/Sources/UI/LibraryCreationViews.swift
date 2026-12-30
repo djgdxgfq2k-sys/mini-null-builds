@@ -8,10 +8,8 @@ enum CreationAccessibility {
     static let languageChoices = ["Auto Detect", "Deutsch", "English", "Français", "Español"]
 
     static func localizedLanguageLabel(for value: String) -> String {
-        switch value {
-        case "Auto Detect": return "Automatisch"
-        default: return value
-        }
+        // The reference shows the automatic choice untranslated ("Auto Detect"), so every value is its own label.
+        return value
     }
 }
 
@@ -139,14 +137,21 @@ struct FolderColorGrid: View {
     let colors: [String]
     let showCustomPicker: Bool
     let action: (String) -> Void
+    /// Swatch diameter, and the fixed column and row pitch of the full-screen folder creation grid.
+    var swatch: CGFloat = 26
+    var pitch: CGFloat? = nil
     @State private var custom = Color.blue
 
     init(
         selected: String,
         colors: [String] = ReferenceLayout.folderPalette,
         showCustomPicker: Bool = true,
+        swatch: CGFloat = 26,
+        pitch: CGFloat? = nil,
         action: @escaping (String) -> Void
     ) {
+        self.swatch = swatch
+        self.pitch = pitch
         self.selected = selected
         self.colors = colors
         self.showCustomPicker = showCustomPicker
@@ -165,14 +170,40 @@ struct FolderColorGrid: View {
         PaperColorNaming.normalizedHex(from: color) == "#1D1B1B"
     }
 
+    private var columns: [GridItem] {
+        if let pitch { return Array(repeating: GridItem(.fixed(swatch), spacing: pitch - swatch), count: 9) }
+        return Array(repeating: GridItem(.flexible(), spacing: 12), count: 9)
+    }
+
+    private var rowSpacing: CGFloat {
+        if let pitch { return pitch - swatch }
+        return 18
+    }
+
+    @ViewBuilder private var rainbow: some View {
+        if OriginalAssets.image("folder-palette/rainbow", in: OriginalAssets.library) != nil {
+            OriginalIcon(name: "folder-palette/rainbow", catalog: OriginalAssets.library, size: swatch, original: true)
+        } else {
+            Circle()
+                .fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
+                .overlay { Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: swatch / 2)) }
+                .frame(width: swatch, height: swatch)
+        }
+    }
+
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 9), spacing: 18) {
+        LazyVGrid(columns: columns, spacing: rowSpacing) {
             ForEach(colors, id: \.self) { color in
                 let matched = isMatch(color)
                 Button { action(color) } label: {
                     Circle()
                         .fill(Color(hex: color))
-                        .frame(width: 26, height: 26)
+                        .frame(width: swatch, height: swatch)
+                        .background {
+                            if matched && pitch != nil {
+                                Circle().fill(.white.opacity(0.07)).frame(width: swatch + 13.5, height: swatch + 13.5)
+                            }
+                        }
                         .overlay {
                             if isDarkSwatch(color) {
                                 Circle().stroke(.white.opacity(0.1), lineWidth: 0.5)
@@ -181,7 +212,7 @@ struct FolderColorGrid: View {
                         .overlay {
                             if matched {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 13, weight: .bold))
+                                    .font(.system(size: swatch / 2, weight: .bold))
                                     .foregroundStyle(isLightSwatch(color) ? Color.black.opacity(0.85) : .white)
                             }
                         }
@@ -192,11 +223,10 @@ struct FolderColorGrid: View {
             if showCustomPicker {
                 ColorPicker("Eigene Farbe", selection: $custom, supportsOpacity: false)
                     .labelsHidden()
-                    .frame(width: 26, height: 26)
+                    .frame(width: swatch, height: swatch)
                     .opacity(0.02)
                     .overlay {
-                        OriginalIcon(name: "folder-palette/rainbow", catalog: OriginalAssets.library, size: 26, original: true)
-                            .allowsHitTesting(false)
+                        rainbow.allowsHitTesting(false)
                     }
                     .onChange(of: custom) { _, value in
                         action(UIColor(value).displayP3Hex)
@@ -287,28 +317,28 @@ struct FolderCreationView: View {
                 HStack {
                     roundButton("xmark", color: Color(hex: "#2C2C2E"), strokeOpacity: 0.10, weight: .light, size: 20, label: CreationAccessibility.cancelLabel) { close() }
                     Spacer(); Text("Neuer Ordner").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
-                    roundButton("checkmark", color: Color(hex: "#6BB8F7"), strokeOpacity: 0, weight: .regular, size: 21, label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
-                }.padding(.horizontal, 14).padding(.top, 10)
+                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), strokeOpacity: 0, weight: .regular, size: 21, label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
+                }.padding(.horizontal, 10)
                 Spacer(minLength: 20)
-                FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: -3.5).padding(.bottom, 42)
+                FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: 12).padding(.bottom, 42)
                 TextField("Unbenannt", text: $title).font(.system(size: 24)).multilineTextAlignment(.center)
                     .frame(height: 30).background(Color(hex: "#404040"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }
-                    .frame(maxWidth: min(geometry.size.width * 0.7, 826)).padding(.bottom, 16).offset(y: -12)
+                    .frame(maxWidth: min(geometry.size.width * 0.7, 826)).padding(.bottom, 16).offset(y: 2.5)
                     .accessibilityLabel("Ordnername")
-                Picker("Ordner anpassen", selection: $tab) { Text("Farbe").tag(0); Text("Icon").tag(1) }.pickerStyle(.segmented).frame(width: 358).padding(.bottom, 7).offset(y: -12)
+                ReferenceSegmentedControl(titles: ["Farbe", "Icon"], selection: $tab, height: 31, track: Color(referenceHex: "#2B2B2E"), pill: Color(referenceHex: "#656569")).frame(width: 358).padding(.bottom, 7).offset(y: 3.5)
                 Group {
                     if tab == 0 {
-                        FolderColorGrid(selected: color) { selectedColor in
+                        FolderColorGrid(selected: color, swatch: 22.5, pitch: 38) { selectedColor in
                             withAnimation(.easeInOut(duration: 0.15)) { color = selectedColor }
                         }
-                        .frame(width: 352)
+                        .frame(width: 327)
                     } else {
                         FolderSymbolGrid(selected: symbol) { selectedSymbol in
                             withAnimation(.easeInOut(duration: 0.15)) { symbol = selectedSymbol }
                         }
                         .frame(width: 312)
                     }
-                }.frame(minHeight: 140).offset(y: -12)
+                }.frame(minHeight: 140, alignment: .top).offset(y: 26)
                 Spacer(minLength: 30)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)
@@ -341,7 +371,7 @@ struct NotebookCreationView: View {
     @Environment(\.dismiss) private var dismiss
     let create: (String, String, String, CGSize, String?) -> Void
     @State private var title = ""
-    @State private var coverOn = true
+    @State private var coverOn = false
     @State private var coverColor = NotebookCover.colors[0]
     @State private var paper = UserDefaults.standard.string(forKey: "nullmini.defaultPaper") ?? "grid"
     @State private var editingTemplates = false
@@ -375,7 +405,7 @@ struct NotebookCreationView: View {
                         .background(Color(hex: "#6BB8F7"), in: Circle())
                 }
                 .accessibilityLabel(CreationAccessibility.createLabel)
-            }.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+            }.padding(.leading, 9).padding(.trailing, 10.5).padding(.top, 9.5).padding(.bottom, 8)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
                     Text("PAPIER").font(.reference(11)).foregroundStyle(Theme.secondary).frame(height: 13)
@@ -421,7 +451,7 @@ struct NotebookCreationView: View {
                         }
                     }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                 }.frame(width: 340).padding(.top, -4)
-            }.padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 17)
+            }.padding(.horizontal, 16).padding(.top, 22.5).padding(.bottom, 17)
             Divider().overlay(Theme.border)
             VStack(alignment: .leading, spacing: 20) {
                 HStack {

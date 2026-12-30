@@ -8,6 +8,8 @@ enum OriginalAssets {
     static let library = bundle("GNLibraryUI_GNLibraryUIAssets")
     static let colors = bundle("GN6DesignSystemColor_GN6DesignSystemColor")
     static let newDocument = bundle("GNLibraryUI_GNNewDocumentPopover")
+    /// Empty-state artwork. Optional: builds without it draw their own.
+    static let app = bundle("GN6App_GN6App")
 
     private static func bundle(_ name: String) -> Bundle? {
         guard let root = Bundle.main.resourceURL else { return nil }

@@ -46,6 +46,8 @@ import UniformTypeIdentifiers
     private static let filterPillAccent = Color(referenceHex: "#6DB6F9")
     private static let activePageBlue = Color(hex: "#1D9BF0")
     private static let secondaryLabel = Color(hex: "#AEAEB2")
+    private static let searchPlaceholder = Color(hex: "#A6A4A3")
+    static let searchHint = "Suche nach handschriftlichen und\neingetippten Notizen, PDF-Text, sowie\nDokumente und Ordner-Namen."
 
     private var headerTitle: String {
         if mode == .search { return "Suchen" }
@@ -58,6 +60,31 @@ import UniformTypeIdentifiers
         ReferenceSegmentedControl(titles: ["Notizen", "Gliederungen"], selection: $searchScope, height: 28.5, track: Self.searchSegmentTrack, pill: Self.searchSegmentPill)
             .padding(.top, 6.5)
             .onChange(of: searchScope) { _, _ in search() }
+    }
+
+    /// Positions measured on the reference panel: artwork frame 250 pt and title centre 521.5 pt below its top.
+    private var searchEmptyState: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                SearchEmptyArtwork()
+                    .padding(.top, 89)
+                Text("Finde alles, was du brauchst")
+                    .font(.reference(15, .semibold)).referenceTracking(15)
+                    .foregroundStyle(.white)
+                    .frame(height: 18)
+                    .padding(.top, 40.5)
+                Text(Self.searchHint)
+                    .font(.reference(13.75))
+                    .lineSpacing(1.2)
+                    .foregroundStyle(Self.searchPlaceholder)
+                    .multilineTextAlignment(.center)
+                    .fixedSize()
+                    .padding(.top, 17)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     var body: some View {
@@ -102,25 +129,25 @@ import UniformTypeIdentifiers
             .padding(.top, 10.5)
             .padding(.bottom, -4)
             if mode == .search {
-                HStack(spacing: 8) {
+                HStack(spacing: 9.5) {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(Self.secondaryLabel)
-                    TextField("Suchen", text: $query)
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(.white)
+                        .frame(width: 14.5, height: 14.5)
+                    TextField("Suchen", text: $query, prompt: Text("Suchen").foregroundColor(Self.searchPlaceholder))
                         .textFieldStyle(.plain)
                         .onSubmit { search() }
                 }
-                .font(.reference(13.5))
-                .padding(.horizontal, 12)
+                .font(.system(size: 15))
+                .padding(.leading, 13.5)
+                .padding(.trailing, 12)
                 .frame(height: 39.5)
                 .background(Self.searchFieldFill, in: Capsule())
                 .overlay(Capsule().strokeBorder(LinearGradient(colors: [Self.searchFieldEdge, Color.clear], startPoint: .top, endPoint: .center), lineWidth: 0.5).allowsHitTesting(false))
                 searchScopeControl
                 if query.isEmpty {
-                    Spacer()
-                    OriginalIcon(name: "files/file-search-02", catalog: OriginalAssets.icons, size: 108).foregroundStyle(Color(hex: "#A3B7DF"))
-                    Text("Finde alles, was du brauchst").font(.reference(15, .semibold)).referenceTracking(15).padding(.top, 16)
-                    Text("Suche in Textfeldern, Haftnotizen, PDF-Text, Handschrift und Gliederungen.").font(.reference(12)).foregroundStyle(Self.secondaryLabel).multilineTextAlignment(.center).frame(width: 230)
-                    Spacer(); Spacer()
+                    searchEmptyState
                 } else {
                     if searching {
                         HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Suche läuft …").font(.caption).foregroundStyle(Self.secondaryLabel) }
@@ -144,6 +171,8 @@ import UniformTypeIdentifiers
                 }
             } else {
                 segmentedTabBar
+                    .padding(.top, 8)
+                    .padding(.leading, 1.5)
                 if selectedTab == 1 {
                     ScrollView {
                         VStack(spacing: 0) {
@@ -188,12 +217,12 @@ import UniformTypeIdentifiers
                                     GridItem(.flexible(), spacing: 20, alignment: .top),
                                     GridItem(.flexible(), alignment: .top)
                                 ],
-                                spacing: 64
+                                spacing: 67
                             ) {
                                 ForEach(Array(item.pages.enumerated()), id: \.element.id) { index, page in
                                     if !(bookmarksOnly || mode == .bookmarks) || page.bookmarked {
                                         let thumbWidth = thumbnailSize(for: page).width
-                                        VStack(alignment: .leading, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 6) {
                                             Button { flush(); pageIndex = index } label: {
                                                 pageThumbnail(page, active: index == pageIndex)
                                             }
@@ -203,12 +232,13 @@ import UniformTypeIdentifiers
                                                 Text("\(index + 1)")
                                                     .font(.reference(12))
                                                     .foregroundStyle(.white)
+                                                    .padding(.leading, 0.5)
                                                 Spacer()
                                                 Button { flush(); contextPage = page.id } label: {
                                                     Image(systemName: "chevron.down")
                                                         .font(.system(size: 12, weight: .medium))
                                                         .foregroundStyle(.white)
-                                                        .frame(width: 24, height: 18, alignment: .trailing)
+                                                        .frame(width: 17, height: 18, alignment: .trailing)
                                                         .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
@@ -238,9 +268,9 @@ import UniformTypeIdentifiers
                                     }
                                 }
                                 Button(action: addPage) {
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .stroke(Self.activePageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                                        .frame(width: 130, height: 175)
+                                        .frame(width: 131, height: 176)
                                         .overlay {
                                             Image(systemName: "plus")
                                                 .font(.system(size: 25, weight: .light))
@@ -249,14 +279,16 @@ import UniformTypeIdentifiers
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Seite hinzufügen")
+                                .padding(.top, 2)
                             }
-                            .padding(.top, 46)
+                            .padding(.top, 62.5)
                             .padding(.bottom, 30)
                         }
                         .scrollIndicators(.hidden)
 
                         floatingFilterPill
-                            .padding(.top, 2)
+                            .padding(.top, 3)
+                            .padding(.leading, 8)
                     }
                 }
             }
@@ -289,7 +321,7 @@ import UniformTypeIdentifiers
             segmentButton(asset: "segmentedControl/Transcripts", label: "Aufnahmen", isSelected: false, action: showRecordings)
         }
         .padding(2)
-        .frame(height: 36)
+        .frame(height: 32)
         .background(
             Capsule()
                 .fill(Self.segmentedBackground)
@@ -303,7 +335,7 @@ import UniformTypeIdentifiers
             OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 16)
                 .foregroundStyle(isSelected ? .white : Color.white.opacity(0.75))
                 .frame(maxWidth: .infinity)
-                .frame(height: 32)
+                .frame(height: 28)
                 .background {
                     if isSelected {
                         Capsule()
@@ -330,8 +362,7 @@ import UniformTypeIdentifiers
                     .font(.system(size: 11, weight: .semibold))
             }
             .foregroundStyle(Self.filterPillAccent)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .frame(width: 112, height: 28)
             .background(
                 Capsule()
                     .fill(Self.filterPillBackground)
@@ -343,7 +374,7 @@ import UniformTypeIdentifiers
     private func thumbnailSize(for page: NotebookPage) -> CGSize {
         let width = max(page.size.width, 1)
         let height = max(page.size.height, 1)
-        let scale = min(135 / width, 175 / height)
+        let scale = min(135 / width, 173 / height)
         return CGSize(width: width * scale, height: height * scale)
     }
 
@@ -367,7 +398,7 @@ import UniformTypeIdentifiers
                 }
                 .shadow(color: .black.opacity(0.28), radius: 3, y: 1)
         }
-        .frame(width: 135, height: 175, alignment: .bottom)
+        .frame(width: 135, height: 173, alignment: .bottom)
     }
     private func search() {
         searchTask?.cancel()

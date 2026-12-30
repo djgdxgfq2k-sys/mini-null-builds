@@ -119,6 +119,8 @@ enum NotebookThumbnail {
     var stacked = false
     /// The page covers the whole proposed area and is clipped to it (a whiteboard's surface).
     var fill = false
+    /// What a `fill` surface shows until the preview exists.
+    var placeholder = Color.white
     private var outline: UnevenRoundedRectangle {
         let spine: CGFloat = stacked ? 1 : 3
         let edge: CGFloat = stacked ? 9 : 3
@@ -141,7 +143,7 @@ enum NotebookThumbnail {
     }
     @ViewBuilder private var surface: some View {
         if fill {
-            Color.white.overlay {
+            placeholder.overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFill().transition(.opacity) }
             }.clipped()
         } else if let image {

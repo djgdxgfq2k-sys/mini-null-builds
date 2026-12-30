@@ -75,7 +75,7 @@ final class CreationParityTests: XCTestCase {
         XCTAssertNotEqual(CreationAccessibility.createLabel, "Selected")
         XCTAssertNotEqual(CreationAccessibility.cancelLabel, "Close")
 
-        XCTAssertEqual(CreationAccessibility.localizedLanguageLabel(for: "Auto Detect"), "Automatisch")
+        XCTAssertEqual(CreationAccessibility.localizedLanguageLabel(for: "Auto Detect"), "Auto Detect")
         XCTAssertEqual(CreationAccessibility.localizedLanguageLabel(for: "Deutsch"), "Deutsch")
         XCTAssertEqual(CreationAccessibility.localizedLanguageLabel(for: "English"), "English")
     }

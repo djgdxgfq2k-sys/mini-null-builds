@@ -54,6 +54,7 @@ struct ReferenceSegmentedControl: View {
     var height: CGFloat = 33
     var track: Color = Color(hex: "#303135")
     var pill: Color = Color(hex: "#68696F")
+    var font: Font = .reference(13, .medium)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -72,7 +73,7 @@ struct ReferenceSegmentedControl: View {
             withAnimation(.easeInOut(duration: 0.18)) { selection = index }
         } label: {
             Text(title)
-                .font(.reference(13, .medium))
+                .font(font)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: height - 4)

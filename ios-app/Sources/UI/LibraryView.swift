@@ -56,7 +56,8 @@ import PhotosUI
     @State private var confirmingDeleteSelected = false
     @State private var exportRequest: ExportRequest?
     @State private var pressedID: String?
-    init(showFolderCreation: Bool = false, sidebarShown: Bool = true, menu: LibraryMenuKind? = nil, folderID: String? = nil) {
+    init(showFolderCreation: Bool = false, sidebarShown: Bool = true, menu: LibraryMenuKind? = nil, folderID: String? = nil, showFavorites: Bool = false) {
+        _favorites = State(initialValue: showFavorites)
         _creatingFolder = State(initialValue: showFolderCreation)
         _sidebarShown = State(initialValue: sidebarShown)
         _activeMenu = State(initialValue: menu)
@@ -77,6 +78,20 @@ import PhotosUI
             }
             return location && matchesQuery && (filter == "Alle" || (filter == "Ordner" ? item.folder : !item.folder))
         }, ascending: ascending)
+    }
+    /// Bookmarked pages, shown only in the favourites grid and list.
+    private var favoritePages: [FavoritePage] {
+        guard favorites, !trash, librarySection == nil, !selecting, filter != "Ordner" else { return [] }
+        let books: [LibraryItem] = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
+        let pages: [FavoritePage] = FavoritePage.list(in: books)
+        guard !query.isEmpty else { return pages }
+        return pages.filter { $0.title.localizedCaseInsensitiveContains(query) }
+    }
+    private func open(_ entry: FavoritePage) {
+        if let tapLocation = lastTapLocation {
+            remember(tapLocation)
+        }
+        store.open(entry.bookID, pageIndex: entry.pageIndex)
     }
     private var selectedNotebookIDs: [String] {
         visible.filter { selectedIDs.contains($0.id) && !$0.folder }.map(\.id)
@@ -227,8 +242,34 @@ import PhotosUI
             }
         }
     }
+    private var inlineSearchField: some View {
+        HStack { Image(systemName: "magnifyingglass"); TextField("Titel, Ordner oder Inhalt suchen", text: $query).textFieldStyle(.plain); Button { query = ""; searchShown = false } label: { Image(systemName: "xmark.circle.fill") } }
+            .padding(10).background(Theme.pill, in: Capsule()).padding(.horizontal, 20).padding(.top, 15)
+    }
+    private func favoriteRow(_ entry: FavoritePage) -> some View {
+        Button { open(entry) } label: { Label(entry.title, systemImage: "bookmark.fill").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14) }
+    }
+    private func documentRows(_ visible: [LibraryItem], favoritePages: [FavoritePage]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(favoritePages) { entry in
+                favoriteRow(entry)
+                Divider().overlay(Theme.border)
+            }
+            ForEach(visible) { item in itemRow(item); Divider().overlay(Theme.border) }
+        }.padding(.horizontal, 20).padding(.top, 20)
+    }
+    private func documentGrid(_ visible: [LibraryItem], favoritePages: [FavoritePage], docked: Bool) -> some View {
+        // Columns touch: 4 x 212.5 beside the sidebar, 6 x 193.67 without. Rows repeat every 287 pt.
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 0, alignment: .top)], alignment: .leading, spacing: 84) {
+            ForEach(favoritePages) { entry in
+                FavoritePageCard(entry: entry, directory: store.directory(entry.bookID), revision: thumbnailRevision) { open(entry) }
+            }
+            ForEach(visible) { item in itemCard(item) }
+        }.padding(.horizontal, docked ? 0 : 9).padding(.top, 24).padding(.bottom, 40)
+    }
     private var libraryContent: some View {
         let visible = self.visible
+        let favoritePages = self.favoritePages
         return GeometryReader { geo in
             let docked: Bool = sidebarShown && geo.size.width > 800
             HStack(spacing: 0) {
@@ -244,8 +285,7 @@ import PhotosUI
                     }
                     libraryToolbar.padding(.top, folder == nil ? 0 : 22)
                     if searchShown {
-                        HStack { Image(systemName: "magnifyingglass"); TextField("Titel, Ordner oder Inhalt suchen", text: $query).textFieldStyle(.plain); Button { query = ""; searchShown = false } label: { Image(systemName: "xmark.circle.fill") } }
-                            .padding(10).background(Theme.pill, in: Capsule()).padding(.horizontal, 20).padding(.top, 15)
+                        inlineSearchField
                     }
                     ZStack {
                     if librarySection == "Marketplace" {
@@ -257,14 +297,11 @@ import PhotosUI
                     } else {
                     ScrollView {
                         if listLayout {
-                            LazyVStack(spacing: 0) { ForEach(visible) { item in itemRow(item); Divider().overlay(Theme.border) } }.padding(.horizontal, 20).padding(.top, 20)
+                            documentRows(visible, favoritePages: favoritePages)
                         } else {
-                            // Columns touch: 4 x 212.5 beside the sidebar, 6 x 193.67 without. Rows repeat every 287 pt.
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 0, alignment: .top)], alignment: .leading, spacing: 84) {
-                                ForEach(visible) { item in itemCard(item) }
-                            }.padding(.horizontal, docked ? 0 : 9).padding(.top, 24).padding(.bottom, 40)
+                            documentGrid(visible, favoritePages: favoritePages, docked: docked)
                         }
-                        if visible.isEmpty { emptyState.padding(.top, 92) }
+                        if visible.isEmpty && favoritePages.isEmpty { emptyState.padding(.top, 92) }
                     }.scrollIndicators(.hidden)
                     .scrollBounceBehavior(.always)
                     .id(locationKey)
@@ -294,9 +331,12 @@ import PhotosUI
             if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.accessibilityLabel("Zurück") }
             Spacer()
             HStack(spacing: 0) {
-                Button {
-                    if searchShown { query = ""; searchShown = false } else { searchShown = true }
-                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 46, height: 44) }.accessibilityLabel("Suchen")
+                // The reference favourites header has no search; it stays reachable under "Dokumente".
+                if !favorites {
+                    Button {
+                        if searchShown { query = ""; searchShown = false } else { searchShown = true }
+                    } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 46, height: 44) }.accessibilityLabel("Suchen")
+                }
                 Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22)) }.frame(width: 62, height: 44) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
                         NotificationsSheetView(store: .shared) { notifications = false }
@@ -331,7 +371,7 @@ import PhotosUI
             filterButton
             Spacer(minLength: 16)
             if trash && !visible.isEmpty { emptyTrashButton.padding(.trailing, 16) }
-            if !trash && librarySection == nil { newButton.padding(.trailing, 12) }
+            if !trash && !favorites && librarySection == nil { newButton.padding(.trailing, 12) }
             Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { layoutIcon.frame(width: 28, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.layout: $0] }
             Rectangle().fill(Theme.border).frame(width: 0.5, height: 28).padding(.horizontal, 12.25)
@@ -468,7 +508,7 @@ import PhotosUI
             if title == "Favoriten" && OriginalAssets.image(asset, in: OriginalAssets.icons) == nil {
                 ZStack {
                     Image(systemName: selected ? "bookmark.fill" : "bookmark").font(.system(size: 20, weight: .light))
-                    Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(selected ? Color(referenceHex: "#D4B7EA") : Color.white).offset(y: -2.5)
+                    Image(systemName: "star.fill").font(.system(size: 8)).foregroundStyle(selected ? Color(referenceHex: "#F6CBD3") : Color.white).offset(y: -2.5)
                 }.frame(width: 24, height: 24).accessibilityHidden(true)
             } else {
                 OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 24, original: true)

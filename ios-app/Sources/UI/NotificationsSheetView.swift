@@ -255,7 +255,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 }
 
 /// Goodnotes-parity `Benachrichtigungen` popover/sheet (`gn-0025`, `gn-0026`):
-/// - `#1C1C1E` surface (`350pt × 620pt`), seamless header with plain white `xmark`, centered
+/// - `#1C1C1E` surface (`375pt × 667pt`), seamless header with plain white `xmark`, a leading
 ///   `Benachrichtigungen` title, and `#2C2C2E` capsule `Auswählen` pill.
 /// - Selection mode header with `Alle auswählen` / `Auswahl aufheben` pill and sky-blue `Fertig` pill.
 /// - Flat dark notification list with crisp white outline icons, German timestamps (`dd.MM.yy 'um' HH:mm`),
@@ -304,7 +304,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 selectionActionBar
             }
         }
-        .frame(width: 350, height: 620)
+        .frame(width: 375, height: 667)
         .foregroundStyle(.white)
         .background(Self.surfaceBackground)
         .presentationBackground(Self.surfaceBackground)
@@ -340,17 +340,16 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 .accessibilityLabel("Schließen")
             }
 
-            Spacer(minLength: 4)
-
             if !store.isSelecting {
                 Text("Benachrichtigungen")
                     .font(.reference(17, .semibold)).referenceTracking(17)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
-
-                Spacer(minLength: 4)
+                    .padding(.leading, 12)
             }
+
+            Spacer(minLength: 4)
 
             if store.isSelecting {
                 Button {
@@ -384,9 +383,10 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 .disabled(store.activeItems.isEmpty)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
+        .padding(.top, 15.5)
+        .padding(.bottom, 8.5)
     }
 
     @ViewBuilder
@@ -422,7 +422,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .font(.reference(11.5))
                         .foregroundStyle(Self.secondaryText)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 28)
+                        .padding(.top, 31)
                         .padding(.bottom, 24)
                 }
                 .padding(.top, 6)
@@ -463,7 +463,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         .frame(width: 24, height: 24)
                 }
 
-                HStack(alignment: .top, spacing: 14) {
+                HStack(alignment: .top, spacing: 16) {
                     Image(systemName: item.category.symbolName)
                         .font(.system(size: 20, weight: .regular))
                         .foregroundStyle(.white)
@@ -475,6 +475,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                             Text(item.title)
                                 .font(.reference(16.5)).referenceTracking(16.5)
                                 .foregroundStyle(.white)
+                                .lineSpacing(1)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
 
@@ -499,20 +500,20 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                         Text(Self.timestampFormatter.string(from: item.timestamp))
                             .font(.reference(13, .medium))
                             .foregroundStyle(Self.secondaryText)
-                            .padding(.top, 2)
+                            .padding(.top, 10)
 
                         if let actionLabel {
                             Text(actionLabel)
                                 .font(.reference(15))
                                 .foregroundStyle(Self.accentBlue)
-                                .padding(.top, 2)
                         }
                     }
 
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, 26)
+            .padding(.trailing, 18)
             .padding(.vertical, 14)
             .background(isSelected && store.isSelecting ? Color.white.opacity(0.06) : .clear)
             .contentShape(Rectangle())
