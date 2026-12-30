@@ -121,8 +121,8 @@ enum InkColorSlots {
         guard !slots.contains(where: { same($0, new) }) else { return slots }
         var next = slots
         let previous: Int? = old.flatMap { value in index(of: value, in: slots) }
-        let index: Int = preferred ?? previous ?? max(0, slots.count - 1)
-        if next.indices.contains(index) { next[index] = new } else { next = [new] }
+        let slot: Int = preferred ?? previous ?? max(0, slots.count - 1)
+        if next.indices.contains(slot) { next[slot] = new } else { next = [new] }
         return next
     }
 
