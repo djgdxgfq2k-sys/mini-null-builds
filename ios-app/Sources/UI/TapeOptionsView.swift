@@ -5,7 +5,6 @@ struct TapeOptionsPanel: View {
     @Binding var settings: ToolSettings
     var removeAll: (() -> Void)?
     private let cardSurface = Theme.card
-    private let activeBlue = Theme.activeBlue
     private let destructiveRed = Theme.destructive
     var body: some View {
         VStack(spacing: 0) {
@@ -26,17 +25,11 @@ struct TapeOptionsPanel: View {
                             Capsule().fill(.white).frame(width: 36, height: min(16, max(4, width * 0.55)))
                             Text(PenWidthModel.label(points: width))
                                 .font(.system(size: 11, weight: selected ? .medium : .regular))
-                                .foregroundStyle(selected ? .white : Theme.secondary)
+                                .foregroundStyle(.white)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 70)
                         .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                    .strokeBorder(activeBlue, lineWidth: 1.5)
-                            }
-                        }
                     }.accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }.padding(.horizontal, 16).padding(.top, 8)

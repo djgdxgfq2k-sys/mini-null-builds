@@ -285,11 +285,11 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
             menuPresented.toggle()
         } label: {
             Text("NM")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 32, height: 32)
                 .background(Color(hex: "#B85D3B"), in: Circle())
-                .frame(width: 46, height: 40)
+                .frame(width: 54, height: 44)
         }
         .accessibilityLabel("Menü")
         .goodnotesPopover(isPresented: $menuPresented, arrowEdge: .top) {

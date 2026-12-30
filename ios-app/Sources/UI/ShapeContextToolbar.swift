@@ -178,23 +178,17 @@ struct StrokeOptionsPopover: View {
                         Button { settings.strokePattern = pattern } label: {
                             VStack(spacing: 18) {
                                 Path { path in path.move(to: CGPoint(x: 0, y: 2)); path.addLine(to: CGPoint(x: 24, y: 2)) }
-                                    .stroke(selected ? activeBlue : Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: pattern == .solid ? [] : (pattern == .dashed ? [4.5, 3] : [0.5, 3.5])))
+                                    .stroke(activeBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: pattern == .solid ? [] : (pattern == .dashed ? [4.5, 3] : [0.5, 3.5])))
                                     .frame(width: 24, height: 4)
                                 Text(pattern.rawValue)
                                     .font(.system(size: 11, weight: selected ? .medium : .regular))
-                                    .foregroundStyle(selected ? .white : Theme.secondary)
+                                    .foregroundStyle(.white)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.85)
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 78)
                             .background(selected ? cardSurface : Color.clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay {
-                                if selected {
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .strokeBorder(activeBlue, lineWidth: 1.5)
-                                }
-                            }
                         }
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }

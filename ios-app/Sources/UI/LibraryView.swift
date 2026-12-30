@@ -230,8 +230,9 @@ import PhotosUI
     private var libraryContent: some View {
         let visible = self.visible
         return GeometryReader { geo in
+            let docked: Bool = sidebarShown && geo.size.width > 800
             HStack(spacing: 0) {
-                if sidebarShown && geo.size.width > 800 {
+                if docked {
                     sidebar.frame(width: ReferenceLayout.sidebar).background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 26))
                         .overlay { RoundedRectangle(cornerRadius: 26).stroke(.white.opacity(0.1), lineWidth: 0.75) }
                         .padding(.leading, 10).padding(.bottom, 10)
@@ -239,9 +240,9 @@ import PhotosUI
                 VStack(alignment: .leading, spacing: 0) {
                     topChrome
                     if folder == nil {
-                        Text(heading).font(.system(size: 32, weight: .bold)).padding(.top, 14).padding(.bottom, 22).padding(.horizontal, 20)
+                        Text(heading).font(.system(size: 32, weight: .bold)).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
                     }
-                    libraryToolbar.padding(.horizontal, 20).padding(.top, folder == nil ? 0 : 22)
+                    libraryToolbar.padding(.top, folder == nil ? 0 : 22)
                     if searchShown {
                         HStack { Image(systemName: "magnifyingglass"); TextField("Titel, Ordner oder Inhalt suchen", text: $query).textFieldStyle(.plain); Button { query = ""; searchShown = false } label: { Image(systemName: "xmark.circle.fill") } }
                             .padding(10).background(Theme.pill, in: Capsule()).padding(.horizontal, 20).padding(.top, 15)
@@ -258,9 +259,10 @@ import PhotosUI
                         if listLayout {
                             LazyVStack(spacing: 0) { ForEach(visible) { item in itemRow(item); Divider().overlay(Theme.border) } }.padding(.horizontal, 20).padding(.top, 20)
                         } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 172, maximum: 230), spacing: 18, alignment: .top)], alignment: .leading, spacing: 80) {
+                            // Columns touch: 4 x 212.5 beside the sidebar, 6 x 193.67 without. Rows repeat every 287 pt.
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 0, alignment: .top)], alignment: .leading, spacing: 84) {
                                 ForEach(visible) { item in itemCard(item) }
-                            }.padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 40)
+                            }.padding(.horizontal, docked ? 0 : 9).padding(.top, 24).padding(.bottom, 40)
                         }
                         if visible.isEmpty { emptyState.padding(.top, 92) }
                     }.scrollIndicators(.hidden)
@@ -277,16 +279,15 @@ import PhotosUI
         }.coordinateSpace(name: "library").background(Theme.library.ignoresSafeArea())
     }
     private var topChrome: some View {
-        HStack(spacing: 10) {
-            if !sidebarShown { Button { sidebarShown = true } label: { Image(systemName: "sidebar.left").frame(width: 44, height: 40).background(Color(hex: "#181818"), in: Capsule()) }.accessibilityLabel("Seitenleiste einblenden") }
-            if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { Image(systemName: "chevron.left").frame(width: 40, height: 40).background(Color(hex: "#181818"), in: Circle()) }.accessibilityLabel("Zurück") }
+        HStack(spacing: 12) {
+            if !sidebarShown { Button { sidebarShown = true } label: { roundChromeLabel("sidebar.left") }.accessibilityLabel("Seitenleiste einblenden") }
+            if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.accessibilityLabel("Zurück") }
             Spacer()
-            if folder != nil { Text(heading).font(.system(size: 15, weight: .semibold)); Spacer() }
             HStack(spacing: 0) {
                 Button {
                     if searchShown { query = ""; searchShown = false } else { searchShown = true }
-                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
-                Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22)) }.frame(width: 54, height: 40) }.accessibilityLabel("Benachrichtigungen")
+                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 46, height: 44) }.accessibilityLabel("Suchen")
+                Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22)) }.frame(width: 62, height: 44) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
                         NotificationsSheetView(store: .shared) { notifications = false }
                     }
@@ -299,52 +300,84 @@ import PhotosUI
                 )
             }.background(Color(hex: "#181818"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.1), lineWidth: 0.75) }
         }.padding(.horizontal, 10).frame(height: 44)
+        // Centred on the whole bar, not between the unequal button groups.
+        .overlay { headerTitle }
+    }
+    @ViewBuilder private var headerTitle: some View {
+        if folder != nil { Text(heading).font(.system(size: 15, weight: .semibold)).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
+    }
+    private func roundChromeLabel(_ symbol: String) -> some View {
+        Image(systemName: symbol).frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle())
+            .overlay { Circle().stroke(.white.opacity(0.1), lineWidth: 0.75) }
     }
     private var libraryToolbar: some View {
         Group {
-            if selecting { selectionToolbar } else { browsingToolbar }
+            if selecting { selectionToolbar.padding(.horizontal, 20) } else { browsingToolbar }
         }.frame(height: 36)
     }
+    /// Positions at 1180 pt: filter icon at content + 22, "Neu" 971-1059, layout 1085, separator 1111.5, cloud 1138.
     private var browsingToolbar: some View {
-        HStack(spacing: 16) {
-            Button { activeMenu = activeMenu == .filter ? nil : .filter } label: { HStack(spacing: 13) { CatalogIcon(name: "general/filter-lines") { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 21)) }; Text(filter).font(.system(size: 15)) }.frame(height: 36).contentShape(Rectangle()) }
-                .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
-            Spacer(minLength: 0)
-            if trash && !visible.isEmpty {
-                Button { confirmingEmptyTrash = true } label: {
-                    Label("Papierkorb leeren", systemImage: "trash.slash").font(.system(size: 14, weight: .medium))
-                        .padding(.horizontal, 12).frame(height: 36)
-                        .background(Color(hex: "#8E2E27"), in: Capsule())
-                }
-            }
-            if !trash && librarySection == nil {
-                Button { newPopover.toggle() } label: { Label("Neu", systemImage: "plus").font(.system(size: 15)).frame(width: 88, height: 36).background(Theme.libraryAccent, in: Capsule()) }
-                    .goodnotesPopover(isPresented: $newPopover, arrowEdge: .top) { newDocumentMenu }
-            }
-            Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { layoutIcon.frame(width: 26, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
+        HStack(spacing: 0) {
+            filterButton
+            Spacer(minLength: 16)
+            if trash && !visible.isEmpty { emptyTrashButton.padding(.trailing, 16) }
+            if !trash && librarySection == nil { newButton.padding(.trailing, 12) }
+            Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { layoutIcon.frame(width: 28, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.layout: $0] }
-            Rectangle().fill(Theme.border).frame(width: 0.5, height: 28)
-            Button { syncPopover.toggle() } label: {
-                Group {
-                    if librarySync.isSyncing {
-                        ProgressView().controlSize(.small).tint(.white)
-                    } else {
-                        syncIcon.foregroundStyle(syncIconColor)
-                    }
-                }.frame(width: 28, height: 36)
-            }.accessibilityLabel("Mit Server synchronisieren")
-                .goodnotesPopover(isPresented: $syncPopover, arrowEdge: .top) {
-                    LibrarySyncPopover(sync: librarySync, store: store) { thumbnailRevision += 1 }
+            Rectangle().fill(Theme.border).frame(width: 0.5, height: 28).padding(.horizontal, 12.25)
+            syncButton
+        }.padding(.leading, 22).padding(.trailing, 28).frame(height: 36)
+    }
+    private var filterButton: some View {
+        Button { activeMenu = activeMenu == .filter ? nil : .filter } label: {
+            HStack(spacing: 12) {
+                filterIcon.frame(width: 20)
+                Text(filter).font(.system(size: 15))
+            }.frame(height: 36).contentShape(Rectangle())
+        }
+        .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
+    }
+    private var filterIcon: some View {
+        CatalogIcon(name: "general/filter-lines") { Image(systemName: "line.3.horizontal.decrease").resizable().scaledToFit().frame(width: 20, height: 20) }
+    }
+    private var emptyTrashButton: some View {
+        Button { confirmingEmptyTrash = true } label: {
+            Label("Papierkorb leeren", systemImage: "trash.slash").font(.system(size: 14, weight: .medium))
+                .padding(.horizontal, 12).frame(height: 36)
+                .background(Color(hex: "#8E2E27"), in: Capsule())
+        }
+    }
+    private var newButton: some View {
+        Button { newPopover.toggle() } label: {
+            HStack(spacing: 8.5) {
+                Image(systemName: "plus").resizable().scaledToFit().frame(width: 16, height: 16).accessibilityHidden(true)
+                Text("Neu").font(.system(size: 15))
+            }.frame(width: 88, height: 36).background(Theme.libraryAccent, in: Capsule())
+        }
+        .goodnotesPopover(isPresented: $newPopover, arrowEdge: .top) { newDocumentMenu }
+    }
+    private var syncButton: some View {
+        Button { syncPopover.toggle() } label: {
+            Group {
+                if librarySync.isSyncing {
+                    ProgressView().controlSize(.small).tint(.white)
+                } else {
+                    syncIcon.foregroundStyle(syncIconColor)
                 }
-        }.frame(height: 36)
+            }.frame(width: 28, height: 36)
+        }.accessibilityLabel("Mit Server synchronisieren")
+            .goodnotesPopover(isPresented: $syncPopover, arrowEdge: .top) {
+                LibrarySyncPopover(sync: librarySync, store: store) { thumbnailRevision += 1 }
+            }
     }
     @ViewBuilder private var layoutIcon: some View {
-        if listLayout { Image(systemName: "list.bullet").font(.system(size: 20)) }
-        else { CatalogIcon(name: "layout/grid-01") { Image(systemName: "square.grid.2x2").font(.system(size: 20)) } }
+        if listLayout { Image(systemName: "list.bullet").resizable().scaledToFit().frame(width: 18, height: 18) }
+        else { CatalogIcon(name: "layout/grid-01") { Image(systemName: "square.grid.2x2").resizable().scaledToFit().frame(width: 18, height: 18) } }
     }
     @ViewBuilder private var syncIcon: some View {
-        let symbol = Image(systemName: syncIconName).font(.system(size: 21))
-        if syncIconName == "icloud" { CatalogIcon(name: "general/cloud-blank-01") { symbol } }
+        let symbol = Image(systemName: syncIconName).resizable().scaledToFit().frame(width: 22, height: 22)
+        // The catalog cloud fills its canvas; 20.5 pt draws it 22 pt wide.
+        if syncIconName == "icloud" { CatalogIcon(name: "general/cloud-blank-01", size: 20.5) { symbol } }
         else { symbol }
     }
     private var syncIconName: String {
@@ -563,11 +596,11 @@ import PhotosUI
                 }
                 if selecting { selectionButton(item) }
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
-            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 15)
+            cardTitle(item)
             if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
                 Text(snippet).font(.system(size: 10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
             }
-            Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 10)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1)
+            Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 8.75)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1).frame(height: 10.5).padding(.top, 4)
         }
         .background(alignment: .top) { pressedCard(item) }
         .scaleEffect(heroZoomingItemID == item.id && isHeroZoomed ? 1.06 : 1.0)
@@ -576,23 +609,33 @@ import PhotosUI
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
         .contextMenu { if !selecting { contextActions(item) } }
     }
+    /// The title alone is centred on the cell; the chevron hangs 7 pt to its right.
+    private func cardTitle(_ item: LibraryItem) -> some View {
+        Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center)
+            .frame(minHeight: 16.5, alignment: .top)
+            .overlay(alignment: .trailing) {
+                if !selecting { chevron(item, card: true).offset(x: 24) }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+    }
     @ViewBuilder private func cardArtwork(_ item: LibraryItem) -> some View {
         if item.folder {
             // 160.5 pt canvas makes the cover 144 pt wide; the layout box is the cover only.
             FolderArtwork(color: item.color, symbol: item.symbol).frame(width: 160.5, height: 140).frame(width: 144, height: 124, alignment: .top)
         } else if let page = item.pages.first {
             if item.kind == .whiteboard { WhiteboardArtwork(page: page, directory: store.directory(item.id), revision: thumbnailRevision).frame(width: 162, height: 122) }
-            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision).compositingGroup().shadow(color: .black.opacity(0.32), radius: 5, y: 3) }
+            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision, stacked: item.pages.count > 1).compositingGroup().shadow(color: .black.opacity(0.32), radius: 5, y: 3) }
         }
     }
     private func starButton(_ item: LibraryItem, on artwork: CGRect) -> some View {
         Button { store.toggleFavorite(item.id) } label: {
-            starGlyph(item).font(.system(size: 15)).shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+            starGlyph(item).font(.system(size: 18)).shadow(color: .black.opacity(0.3), radius: 1, y: 1)
                 .frame(width: 30, height: 30).contentShape(Rectangle())
         }
-        // Star centre from the artwork's top right: folders 17 / 35, documents and whiteboards 14 / 17.
+        // Star centre from the artwork's top right: folders 17 / 35, documents and whiteboards 20 / 17.
         .accessibilityLabel(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen")
-        .position(x: artwork.maxX - (item.folder ? 17 : 14), y: artwork.minY + (item.folder ? 35 : 17))
+        .position(x: artwork.maxX - (item.folder ? 17 : 20), y: artwork.minY + (item.folder ? 35 : 17))
     }
     @ViewBuilder private func starGlyph(_ item: LibraryItem) -> some View {
         if item.favorite { Image(systemName: "star.fill").foregroundStyle(Color(referenceHex: "#C2513D")) }
@@ -627,8 +670,16 @@ import PhotosUI
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
         .contextMenu { if !selecting { contextActions(item) } }
     }
-    private func chevron(_ item: LibraryItem) -> some View {
-        Button { contextID = item.id } label: { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 24, height: 32) }.accessibilityLabel("Optionen für \(item.title)")
+    @ViewBuilder private func chevronLabel(card: Bool) -> some View {
+        if card {
+            Image(systemName: "chevron.down").resizable().fontWeight(.semibold).foregroundStyle(Color(referenceHex: "#454444"))
+                .frame(width: 6, height: 4).frame(width: 28, height: 36).contentShape(Rectangle())
+        } else {
+            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 24, height: 32)
+        }
+    }
+    private func chevron(_ item: LibraryItem, card: Bool = false) -> some View {
+        Button { contextID = item.id } label: { chevronLabel(card: card) }.accessibilityLabel("Optionen für \(item.title)")
             .goodnotesPopover(isPresented: Binding(get: { contextID == item.id }, set: { if !$0 { contextID = nil } }), arrowEdge: .top) {
                 VStack(spacing: 12) {
                     if trash {

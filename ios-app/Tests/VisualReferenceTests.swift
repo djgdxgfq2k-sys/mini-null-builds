@@ -30,30 +30,30 @@ import PDFKit
         defer { try? FileManager.default.removeItem(at: root) }
         let store = LibraryStore(root: root)
         let book = try XCTUnwrap(store.items.first(where: { !$0.folder }))
-        await capture("library-1180x820", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        await capture("library-1180x820", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         store.open(book.id)
-        await capture("editor-1180x820", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
-        await capture("editor-portrait", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 820, height: 1180), topInset: 34)
+        await capture("editor-1180x820", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
+        await capture("editor-portrait", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 820, height: 1180), topInset: 32)
         let savedSettings = ToolSettingsStore.load()
         defer { ToolSettingsStore.save(savedSettings) }
         let editorStates: [(String, EditorTool, Bool)] = [("eraser", .eraser, false), ("laser", .laser, false), ("lasso", .lasso, false), ("read-only", .pen, true)]
         for (name, tool, readOnly) in editorStates {
             var state = savedSettings; state.tool = tool; state.readOnly = readOnly
             ToolSettingsStore.save(state)
-            await capture("editor-\(name)", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+            await capture("editor-\(name)", view: EditorView(bookID: book.id, startReadOnly: readOnly).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         }
         ToolSettingsStore.save(savedSettings)
         // A fresh library holds the subject folders; one is a favourite to show the red star.
         let subject = try XCTUnwrap(store.items.first(where: { $0.folder }))
         store.toggleFavorite(subject.id)
-        await capture("library-subject-folders", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        await capture("library-subject-folders", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         store.toggleFavorite(subject.id)
-        await capture("folder-creation", view: FolderCreationView { _, _, _ in }, size: CGSize(width: 1180, height: 820), topInset: 34)
-        await capture("folder-over-library", view: LibraryView(showFolderCreation: true).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        await capture("folder-creation", view: FolderCreationView { _, _, _ in }, size: CGSize(width: 1180, height: 820), topInset: 32)
+        await capture("folder-over-library", view: LibraryView(showFolderCreation: true).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         let school = try XCTUnwrap(store.add(title: "Schule", folder: true))
         for item in store.items where item.id != school.id { store.move(item.id, into: school.id) }
-        await capture("library-filter", view: LibraryView(sidebarShown: false, menu: .filter, folderID: school.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
-        await capture("library-layout", view: LibraryView(sidebarShown: false, menu: .layout, folderID: school.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        await capture("library-filter", view: LibraryView(sidebarShown: false, menu: .filter, folderID: school.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
+        await capture("library-layout", view: LibraryView(sidebarShown: false, menu: .layout, folderID: school.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 32)
         await capture("new-notebook", view: NotebookCreationView { _, _, _, _, _ in }, size: CGSize(width: 712, height: 726))
         await capture("new-whiteboard", view: WhiteboardCreationView { _, _, _, _ in }, size: CGSize(width: 712, height: 726))
         await capture("ink-swatches", view: HStack(spacing: 24) { ForEach(Theme.inks, id: \.self) { color in Circle().fill(Color(hex: color)).frame(width: 20, height: 20) } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.pill), size: CGSize(width: 264, height: 45))

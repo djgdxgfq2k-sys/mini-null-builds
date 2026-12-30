@@ -59,14 +59,12 @@ import SwiftUI
         VStack(spacing: 0) {
             let sampleUIColor = UIColor(hex: settings.color)
             let sampleColor = sampleUIColor.isVeryDark ? Color.white : Color(hex: settings.color)
-            let previewWidth = min(9.0, max(1.8, settings.width * 1.45))
+            let previewWidth: CGFloat = min(12.0, max(6.0, settings.width * 1.45))
             StrokeSample(color: sampleColor, lineWidth: previewWidth, pattern: settings.strokePattern)
-                .frame(width: 210, height: 56)
+                .frame(width: 200, height: 63)
                 .frame(maxWidth: .infinity)
-                .frame(height: 86)
-                .background(cardSurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.top, 30)
+                .padding(.bottom, 34)
             HStack(spacing: 8) {
                 ForEach(PenStyle.allCases, id: \.self) { style in
                     let base = "toolbar/tool_" + (style == .fountain ? "fountainpen" : (style == .brush ? "brushpen" : "ballpen"))
@@ -202,16 +200,11 @@ import SwiftUI
                         OriginalIcon(name: selected ? (selectedAsset ?? asset) : asset, catalog: catalog, size: size, original: original || (selected && selectedAsset != nil)).foregroundStyle(.white)
                     }
                 }.frame(height: 36).offset(y: asset.contains("lasso_mode") ? 4.5 : (asset.contains("eraser") ? 5 : 0))
-                Text(title).font(.system(size: 11, weight: selected ? .medium : .regular)).foregroundStyle(selected ? .white : Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.system(size: 11, weight: selected ? .medium : .regular)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background(selected ? cardSurface : .clear, in: RoundedRectangle(cornerRadius: 18))
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 18).strokeBorder(activeBlue, lineWidth: 1.5)
-                }
-            }
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var stabilization: some View {

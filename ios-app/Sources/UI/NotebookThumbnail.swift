@@ -115,14 +115,38 @@ enum NotebookThumbnail {
     var width: CGFloat = 160
     /// False keeps large renders (presentation) out of the shared thumbnail caches.
     var sharedCache = true
+    /// Library cover of a multi-page notebook: square spine, rounded fore edge and a few page edges.
+    var stacked = false
+    private var outline: UnevenRoundedRectangle {
+        let spine: CGFloat = stacked ? 1 : 3
+        let edge: CGFloat = stacked ? 8 : 3
+        return UnevenRoundedRectangle(topLeadingRadius: spine, bottomLeadingRadius: spine, bottomTrailingRadius: edge, topTrailingRadius: edge)
+    }
+    private func pageEdge(_ depth: CGFloat) -> some View {
+        outline.fill(Color(white: 0.91))
+            .overlay { outline.stroke(Color(white: 0.76), lineWidth: 0.5) }
+            .padding(.vertical, depth * 0.75)
+            .offset(x: depth * 1.5)
+    }
+    @ViewBuilder private var pageEdges: some View {
+        if stacked {
+            ZStack {
+                pageEdge(3)
+                pageEdge(2)
+                pageEdge(1)
+            }
+        }
+    }
     private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit().transition(.opacity) }
             else { Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit) }
-        }.clipShape(RoundedRectangle(cornerRadius: 3))
-            .overlay { RoundedRectangle(cornerRadius: 3).stroke(.gray.opacity(0.5), lineWidth: 1) }
+        }.clipShape(outline)
+            .overlay { outline.stroke(.gray.opacity(0.5), lineWidth: 1) }
+            .background { pageEdges }
+            .padding(.trailing, stacked ? 4.5 : 0)
             .task(id: Request(page: page, directory: directory, cover: cover, revision: revision, width: width)) {
                 if cover, let art = await NotebookCover.image(directory) { if !Task.isCancelled { image = art }; return }
                 let rendered = await NotebookThumbnail.image(page: page, directory: directory, width: width, shared: sharedCache)

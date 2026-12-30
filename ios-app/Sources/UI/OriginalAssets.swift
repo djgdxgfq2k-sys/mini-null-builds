@@ -82,6 +82,8 @@ struct CatalogIcon<Fallback: View>: View {
 /// Point measurements at 1180 × 820, verified against the supplied iPad captures.
 enum ReferenceLayout {
     static let tabs: CGFloat = 36
+    /// Row 1 colour above the tabs: 34-70 tabs and 70-114 toolbar under the iPad's 32 pt safe area.
+    static let tabsTop: CGFloat = 2
     static let home: CGFloat = 68
     static let tabMax: CGFloat = 552
     static let toolbar: CGFloat = 44

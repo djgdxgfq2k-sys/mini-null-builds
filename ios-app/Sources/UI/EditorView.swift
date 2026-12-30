@@ -53,9 +53,15 @@ import PDFKit
     @State private var popoverEpoch = 0
     /// A popover waiting for the previous one to leave the screen.
     @State private var pendingPopover: Task<Void, Never>?
-    init(bookID: String, separateWindow: Bool = false, initialPageID: String? = nil) {
+    init(bookID: String, separateWindow: Bool = false, initialPageID: String? = nil, startReadOnly: Bool = false) {
         self.bookID = bookID; self.separateWindow = separateWindow; self.initialPageID = initialPageID
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
+        // Only the reference capture opens read-only; the store itself always loads writable.
+        if startReadOnly {
+            var seeded: ToolSettings = ToolSettingsStore.load()
+            seeded.readOnly = true
+            _settings = State(initialValue: seeded)
+        }
     }
     private var commands: CanvasCommands { models.commands }
     private var companion: CompanionController { models.companion }
@@ -403,7 +409,7 @@ import PDFKit
         HStack(spacing: 0) {
             Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).frame(width: ReferenceLayout.home - EditorTabLayout.flare, height: ReferenceLayout.tabs) }.accessibilityLabel(EditorChromeLabels.home)
             GeometryReader { geometry in tabStrip(available: geometry.size.width) }
-        }.foregroundStyle(Color.white.opacity(0.66)).frame(height: ReferenceLayout.tabs).background(Self.row1)
+        }.foregroundStyle(Color.white.opacity(0.66)).frame(height: ReferenceLayout.tabs).padding(.top, ReferenceLayout.tabsTop).background(Self.row1)
             .animation(EditorMotion.editMode, value: settings.readOnly)
     }
     private func tabStrip(available: CGFloat) -> some View {
@@ -460,7 +466,7 @@ import PDFKit
         }.frame(height: ReferenceLayout.toolbar)
             .background(PopoverPassthroughRegion().allowsHitTesting(false))
             .background(barColor)
-            .overlay(alignment: .bottom) { Rectangle().fill(Color(referenceHex: "#515256")).frame(height: 0.5).allowsHitTesting(false) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(referenceHex: "#515256")).frame(height: 0.5).offset(y: toolbarAtBottom ? 0 : 0.5).allowsHitTesting(false) }
             .foregroundStyle(.white)
             .environment(\.popoverPassthrough, true)
             .animation(EditorMotion.editMode, value: settings.readOnly)

@@ -31,7 +31,7 @@ import UIKit
                              "grounding_source": "worksheet", "confidence": 0.93, "correction_override": false])
         XCTAssertNotNil(companion.hud.card)
         await capture("tour-03-editor-companion-hud", EditorView(bookID: book.id).environmentObject(store)
-            .overlay(alignment: AnswerHUD.alignment) { AnswerHUD(hud: companion.hud, quick: companion.quick).padding(.top, ReferenceLayout.tabs + ReferenceLayout.toolbar) }, wait: 900)
+            .overlay(alignment: AnswerHUD.alignment) { AnswerHUD(hud: companion.hud, quick: companion.quick).padding(.top, ReferenceLayout.tabsTop + ReferenceLayout.tabs + ReferenceLayout.toolbar) }, wait: 900)
     }
 
     func testTourSettings() async throws {
