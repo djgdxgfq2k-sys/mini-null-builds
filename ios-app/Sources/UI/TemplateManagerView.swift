@@ -23,16 +23,16 @@ import UniformTypeIdentifiers
     @State private var localError: String?
 
     private enum Palette {
-        static let sheetBackground = Color(hex: "#1C1C1E")
+        static let sheetBackground = Theme.surface
         static let closeCircle = Color(hex: "#2C2C2E")
-        static let card = Color(hex: "#2A2A2D")
+        static let card = Theme.card
         static let divider = Color(hex: "#323235")
-        static let innerDivider = Color(hex: "#3A3A3D")
+        static let innerDivider = Theme.divider
         static let secondary = Color(hex: "#8E8E93")
         static let accentBlue = Color(hex: "#3DA6FF")
         static let checkmarkBlue = Color(hex: "#1D9BF0")
         static let toggleGreen = Color(hex: "#30D158")
-        static let destructiveRed = Color(hex: "#FF453A")
+        static let destructiveRed = Theme.destructive
         static let disabledText = Color(hex: "#6E6E73")
 
         static let yellowPaper = "display-p3:#EEEEC5"

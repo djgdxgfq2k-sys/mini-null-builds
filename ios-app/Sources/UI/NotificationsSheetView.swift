@@ -266,7 +266,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
     @Environment(\.dismiss) private var dismiss
     var onClose: (() -> Void)?
 
-    private static let surfaceBackground = Color(hex: "#1C1C1E")
+    private static let surfaceBackground = Theme.surface
     private static let pillBackground = Color(hex: "#2C2C2E")
     private static let dividerColor = Color(hex: "#323235")
     private static let secondaryText = Color(hex: "#8E8E93")

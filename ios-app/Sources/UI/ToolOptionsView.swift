@@ -19,7 +19,7 @@ import SwiftUI
         case .marker, .pencil: return CGSize(width: 393, height: 384)
         case .shapes: return CGSize(width: 393, height: 426)
         case .lasso: return CGSize(width: 393, height: 663)
-        case .laser: return CGSize(width: 320, height: 178)
+        case .laser: return CGSize(width: 320, height: 232)
         default: return CGSize(width: 320, height: 200)
         }
     }
@@ -160,10 +160,25 @@ import SwiftUI
         }
     }
     private var laserPanel: some View {
-        HStack(spacing: 8) {
-            option("Punkt", asset: "newToolbar/laser_pointer_dot", size: 33, original: true, height: 88, selected: !settings.laserTrail) { settings.laserTrail = false }
-            option("Linie", asset: "newToolbar/laser_pointer_trail", size: 33, original: true, height: 88, selected: settings.laserTrail) { settings.laserTrail = true }
-        }.padding(.horizontal, 16).padding(.top, 8)
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                option("Punkt", asset: "newToolbar/laser_pointer_dot", size: 33, original: true, height: 88, selected: !settings.laserTrail) { settings.laserTrail = false }
+                option("Linie", asset: "newToolbar/laser_pointer_trail", size: 33, original: true, height: 88, selected: settings.laserTrail) { settings.laserTrail = true }
+            }
+            laserColorRow
+        }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
+    }
+    private var laserColorRow: some View {
+        HStack(spacing: 0) {
+            ForEach(["#FF2D20", "#0A84FF", "#30D158", "#BF5AF2"], id: \.self) { hex in
+                let selected = settings.color.uppercased() == hex
+                Button { settings.color = hex } label: {
+                    InkColorSwatch(color: hex, selected: selected, diameter: 22).frame(maxWidth: .infinity).frame(height: 44)
+                }
+                .accessibilityLabel("Laserfarbe \(hex)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
     }
     static func panelTitle(for tool: EditorTool, settings: ToolSettings) -> String {
         if tool == .marker && settings.tape { return EditorChromeLabels.tape }
@@ -203,7 +218,7 @@ import SwiftUI
         let value = Binding(get: { tool == .marker ? settings.highlighterStabilization : settings.stabilization }, set: { if tool == .marker { settings.highlighterStabilization = $0 } else { settings.stabilization = $0 } })
         return VStack(spacing: 2) {
             HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11, weight: .medium)).frame(height: 14)
-            ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(hex: "#3A3A3D")).frame(height: 30)
+            ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(Theme.divider)).frame(height: 30)
         }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
     }
     private var pencilConnection: some View {

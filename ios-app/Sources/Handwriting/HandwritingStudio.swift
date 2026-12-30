@@ -100,7 +100,8 @@ struct HandwritingProfile: Codable {
             for stroke in transformed.strokes { result.append(PKStroke(ink:PKInk(stroke.ink.inkType,color:UIColor(hex:profile.color)),path:stroke.path,transform:stroke.transform,mask:stroke.mask)) }
             x += width+profile.size*0.12
         }
-        return result
+        // Synthesised text is not the user's fresh handwriting: keep it out of training.
+        return AssistantInk.mark(result)
     }
 }
 struct SeededRandom {

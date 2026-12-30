@@ -78,7 +78,7 @@ struct PageAddPopover: View {
     }
     private var mediaDivider: some View { Rectangle().fill(PopoverPalette.divider).frame(height: 0.5).padding(.leading, 52).padding(.trailing, 16) }
     private func mediaRow(_ kind: PageMediaKind, _ title: String, asset: String, catalog: Bundle? = OriginalAssets.icons, enabled: Bool = true) -> some View {
-        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: 22).frame(width: 24); Text(title).font(.system(size: 15)); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        Button { importMedia(kind, position) } label: { HStack(spacing: 12) { OriginalIcon(name: asset, catalog: catalog, size: asset.hasPrefix("segmentedControl/") ? 16 : 24).frame(width: 24); Text(title).font(.system(size: 15)); Spacer() }.padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle()) }.disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -327,21 +327,24 @@ struct DocumentMorePopover: View {
 
     private var canDeletePage: Bool { pageCount > 1 }
 
+    private enum Metrics {
+        static let width: CGFloat = 320
+        static let row: CGFloat = 52
+        static let header: CGFloat = 62
+        static let card: CGFloat = 24
+    }
+    private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Metrics.card, style: .continuous) }
+
     var body: some View {
         VStack(spacing: 0) {
             Text(Self.title)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(height: Metrics.header)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Button { pageAction(.after) } label: {
-                        systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
-                    }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
-
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
                             Text("Seite „\(pageNumber)“")
@@ -358,13 +361,14 @@ struct DocumentMorePopover: View {
                         Button(action: bookmark) {
                             systemRow(
                                 icon: bookmarked ? "bookmark.fill" : "bookmark",
-                                title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"
+                                title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
+                                asset: bookmarked ? nil : "general/bookmark"
                             )
                         }
                         divider()
 
                         Button { pageAction(.copy) } label: {
-                            systemRow(icon: "doc.on.doc", title: "Seite kopieren")
+                            systemRow(icon: "doc.on.doc", title: "Seite kopieren", asset: "thumbnails/copy", catalog: OriginalAssets.toolbar)
                         }
                         divider()
 
@@ -373,18 +377,18 @@ struct DocumentMorePopover: View {
                             Button("180°") { rotatePage(2) }
                             Button("90° nach links") { rotatePage(-1) }
                         } label: {
-                            systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true)
+                            systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true, asset: "thumbnails/rotate", catalog: OriginalAssets.toolbar)
                         }
                         divider()
 
                         Button { pageAction(.outline) } label: {
-                            systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen")
+                            systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline", catalog: OriginalAssets.toolbar)
                         }
                         divider()
 
                         if let openTemplatePicker {
                             Button(action: openTemplatePicker) {
-                                systemRow(icon: "paintpalette", title: "Vorlage wechseln")
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
                             }
                         } else {
                             Menu {
@@ -394,7 +398,7 @@ struct DocumentMorePopover: View {
                                 Button("Liniert schmal") { changeTemplate("lined") }
                                 Button("Liniert breit") { changeTemplate("wide") }
                             } label: {
-                                systemRow(icon: "paintpalette", title: "Vorlage wechseln")
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
                             }
                         }
                         divider()
@@ -406,19 +410,15 @@ struct DocumentMorePopover: View {
                             systemRow(
                                 icon: "arrow.right.square",
                                 title: "Gehe zu Seite",
-                                trailingText: "(1 – \(pageCount))"
+                                trailingText: "(1 – \(pageCount))",
+                                asset: "arrows/arrow-square-right"
                             )
                         }
                     }
-                    .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
-
-                    if let tools { toolsSection(tools) }
+                    .background(PopoverPalette.card, in: cardShape)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(Self.clearSectionTitle)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(PopoverPalette.secondaryText)
-                            .padding(.leading, 14)
+                        sectionTitle(Self.clearSectionTitle)
 
                         VStack(spacing: 0) {
                             Menu {
@@ -442,7 +442,7 @@ struct DocumentMorePopover: View {
                                         .foregroundStyle(PopoverPalette.chevron)
                                 }
                                 .padding(.horizontal, 16)
-                                .frame(height: PopoverPalette.rowHeight)
+                                .frame(height: Metrics.row)
                                 .contentShape(Rectangle())
                             }
 
@@ -452,7 +452,8 @@ struct DocumentMorePopover: View {
                                 systemRow(
                                     icon: "eraser",
                                     title: "Seite leeren",
-                                    tint: PopoverPalette.destructive
+                                    tint: PopoverPalette.destructive,
+                                    asset: "files/file-x-03"
                                 )
                             }
 
@@ -461,22 +462,27 @@ struct DocumentMorePopover: View {
                                 Button { pageAction(.trash) } label: {
                                     systemRow(
                                         icon: "trash",
-                                        title: "Seite löschen",
-                                        tint: PopoverPalette.destructive
+                                        title: "Seite in den Papierkorb legen",
+                                        tint: PopoverPalette.destructive,
+                                        asset: "thumbnails/trash",
+                                        catalog: OriginalAssets.toolbar
                                     )
                                 }
                             }
                         }
-                        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                        .background(PopoverPalette.card, in: cardShape)
                     }
 
+                    if let tools { toolsSection(tools) }
+
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(Self.documentOptionsSectionTitle)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(PopoverPalette.secondaryText)
-                            .padding(.leading, 14)
+                        sectionTitle(Self.documentOptionsSectionTitle)
 
                         VStack(spacing: 0) {
+                            Button { pageAction(.after) } label: {
+                                systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
+                            }
+                            divider()
                             Button(action: rename) {
                                 systemRow(icon: "pencil", title: "Umbenennen")
                             }
@@ -500,25 +506,25 @@ struct DocumentMorePopover: View {
                             Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly)
                                 .font(.system(size: 15, weight: .regular))
                                 .padding(.horizontal, 16)
-                                .frame(height: PopoverPalette.rowHeight)
+                                .frame(height: Metrics.row)
                             divider()
                             Toggle("Mit Finger zeichnen", isOn: finger)
                                 .font(.system(size: 15, weight: .regular))
                                 .padding(.horizontal, 16)
-                                .frame(height: PopoverPalette.rowHeight)
+                                .frame(height: Metrics.row)
                             if let horizontalPaging {
                                 divider()
                                 Toggle("Horizontales Blättern", isOn: horizontalPaging)
                                     .font(.system(size: 15, weight: .regular))
                                     .padding(.horizontal, 16)
-                                    .frame(height: PopoverPalette.rowHeight)
+                                    .frame(height: Metrics.row)
                             }
                             divider()
                             Button(action: report) {
                                 systemRow(icon: "info.circle", title: "Importbericht")
                             }
                         }
-                        .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                        .background(PopoverPalette.card, in: cardShape)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -527,7 +533,7 @@ struct DocumentMorePopover: View {
             }
             .scrollIndicators(.hidden)
         }
-        .frame(width: PopoverPalette.width, height: 665)
+        .frame(width: Metrics.width, height: 665)
         .foregroundStyle(.white)
         .background(PopoverPalette.surface)
         .presentationBackground(PopoverPalette.surface)
@@ -546,10 +552,7 @@ struct DocumentMorePopover: View {
 
     private func toolsSection(_ tools: DocumentMoreTools) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(Self.toolsSectionTitle)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(PopoverPalette.secondaryText)
-                .padding(.leading, 14)
+            sectionTitle(Self.toolsSectionTitle)
             VStack(spacing: 0) {
                 Button(action: tools.training) { systemRow(icon: "signature", title: HandwritingTrainingView.title) }
                 divider()
@@ -567,7 +570,7 @@ struct DocumentMorePopover: View {
                     Button(action: timer) { systemRow(icon: "timer", title: "Zeitmesser") }
                 }
             }
-            .background(PopoverPalette.card, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+            .background(PopoverPalette.card, in: cardShape)
         }
     }
 
@@ -596,16 +599,24 @@ struct DocumentMorePopover: View {
             .padding(.trailing, 16)
     }
 
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color(referenceHex: "#98989E"))
+            .padding(.leading, 14)
+    }
+
     private func systemRow(
         icon: String,
         title: String,
         trailingText: String? = nil,
         chevron: Bool = false,
-        tint: Color = .white
+        tint: Color = .white,
+        asset: String? = nil,
+        catalog: Bundle? = OriginalAssets.icons
     ) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .light))
+            rowIcon(icon, asset: asset, catalog: catalog)
                 .foregroundStyle(tint)
                 .frame(width: 24, height: 24)
             Text(title)
@@ -626,8 +637,14 @@ struct DocumentMorePopover: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: PopoverPalette.rowHeight)
+        .frame(height: Metrics.row)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func rowIcon(_ symbol: String, asset: String?, catalog: Bundle?) -> some View {
+        let fallback = Image(systemName: symbol).font(.system(size: 19, weight: .light))
+        if let asset { CatalogIcon(name: asset, catalog: catalog) { fallback } }
+        else { fallback }
     }
 }
 

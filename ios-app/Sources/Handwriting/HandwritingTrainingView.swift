@@ -102,16 +102,14 @@ import UIKit
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 18) {
-            GoodnotesModalSection(header: "Erkannte Zeilen",
-                                  footer: "Entferne den Haken bei Gekritzel, falsch erkannten Zeilen und bei Text, den der Assistent geschrieben hat.") {
+            GoodnotesModalSection(header: "Erkannte Zeilen", footer: reviewFooter) {
                 ForEach(model.lines) { line in
                     if line.id != model.lines.first?.id { GoodnotesCardDivider() }
                     Button { toggle(line.id) } label: {
                         HStack(spacing: 14) {
                             Image(systemName: line.accepted ? "checkmark.circle.fill" : "circle").font(.system(size: 21))
                                 .foregroundStyle(line.accepted ? GoodnotesModalTheme.doneBlue : GoodnotesModalTheme.chevron)
-                            Text(line.text.isEmpty ? "Nicht lesbar" : line.text).font(.system(size: 16)).multilineTextAlignment(.leading)
-                                .foregroundStyle(line.accepted ? .white : GoodnotesModalTheme.secondaryText)
+                            lineText(line)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 18).padding(.vertical, 12).contentShape(Rectangle())
@@ -129,6 +127,23 @@ import UIKit
             }
             .buttonStyle(.solidPlain)
             .disabled(model.acceptedCount == 0).opacity(model.acceptedCount == 0 ? 0.45 : 1)
+        }
+    }
+
+    private var reviewFooter: String {
+        if model.lines.contains(where: \.assistant) {
+            return "Zeilen, die der Assistent geschrieben hat, sind bereits abgewählt. Entferne den Haken auch bei Gekritzel und falsch erkannten Zeilen."
+        }
+        return "Entferne den Haken bei Gekritzel, falsch erkannten Zeilen und bei Text, den der Assistent geschrieben hat."
+    }
+
+    private func lineText(_ line: HandwritingLine) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(line.text.isEmpty ? "Nicht lesbar" : line.text).font(.system(size: 16)).multilineTextAlignment(.leading)
+                .foregroundStyle(line.accepted ? .white : GoodnotesModalTheme.secondaryText)
+            if line.assistant {
+                Text("Vom Assistenten geschrieben").font(.system(size: 13)).foregroundStyle(GoodnotesModalTheme.secondaryText)
+            }
         }
     }
 

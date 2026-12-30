@@ -49,6 +49,10 @@ import PDFKit
     @State private var pencilHistory = PencilToolHistory()
     @State private var pencilPalette: PencilPalette?
     @State private var pencilAnchor: CGPoint?
+    /// Tells the third row to close the popovers it owns.
+    @State private var popoverEpoch = 0
+    /// A popover waiting for the previous one to leave the screen.
+    @State private var pendingPopover: Task<Void, Never>?
     init(bookID: String, separateWindow: Bool = false, initialPageID: String? = nil) {
         self.bookID = bookID; self.separateWindow = separateWindow; self.initialPageID = initialPageID
         _pageIndex = State(initialValue: max(0, UserDefaults.standard.integer(forKey: "nullmini.lastPage." + bookID)))
@@ -56,8 +60,9 @@ import PDFKit
     private var commands: CanvasCommands { models.commands }
     private var companion: CompanionController { models.companion }
     private var studyTimer: StudyTimer { models.studyTimer }
-    /// Row 1: strip and resting tabs. Row 2: toolbar and the active tab that runs into it.
-    private static let row1 = Color(hex: "#16335B"), restingTab = Color(hex: "#183963"), row2 = Color(hex: "#255799")
+    /// Row 1: tab strip. Row 2: toolbar and the active tab that runs into it, grey-blue while read-only.
+    private static let row1 = Color(hex: "#16335B"), row2 = Color(hex: "#255799"), readOnlyRow = Color(referenceHex: "#1F233E")
+    private var barColor: Color { settings.readOnly ? Self.readOnlyRow : Self.row2 }
     private var item: LibraryItem? { store.item(bookID) }
     private var isInfiniteWhiteboard: Bool { item?.isInfiniteWhiteboard == true }
     private var studyAction: (() -> Void)? { item?.kind == .flashcards ? { moreDocument = false; commands.flush(); studying = true } : nil }
@@ -66,13 +71,37 @@ import PDFKit
     private var undoRedoPosition: EditorUndoRedoPosition { EditorUndoRedoPosition(rawValue: undoRedoPositionRaw) ?? .leading }
     private var toolbarAtBottom: Bool { toolbarPosition == .bottom }
     private var toolbarPopoverEdge: Edge { toolbarAtBottom ? .bottom : .top }
+    private var popoverOpen: Bool { toolPopover != nil || moreTools || addingPage || sharing || moreDocument || pencilPalette != nil }
     private func dismissAllPopovers() {
+        pencilPalette = nil
+        dismissToolbarPopovers()
+    }
+    /// Everything but the Pencil palette, which stays open while it switches tools.
+    private func dismissToolbarPopovers() {
+        pendingPopover?.cancel()
         toolPopover = nil
         moreTools = false
         addingPage = false
         sharing = false
         moreDocument = false
-        pencilPalette = nil
+        popoverEpoch &+= 1
+    }
+    /// UIKit drops a presentation made while another popover is still on screen, which would leave a flag set
+    /// with nothing shown. So close first and wait until it is gone.
+    private func openPopover(_ open: @escaping () -> Void) {
+        let wait = popoverOpen || PopoverPassthrough.isPresenting
+        dismissAllPopovers()
+        guard wait else { open(); return }
+        pendingPopover = Task {
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(320))
+                if Task.isCancelled { return }
+                if !PopoverPassthrough.isPresenting { open(); return }
+            }
+        }
+    }
+    private func togglePopover(_ isOpen: Bool, open: @escaping () -> Void) {
+        if isOpen { dismissAllPopovers() } else { openPopover(open) }
     }
     private func syncIdleTimer(active: Bool = true) {
         #if os(iOS)
@@ -89,7 +118,7 @@ import PDFKit
     var body: some View {
         mainBody
             .statusBarHidden(!goodnotesSettings.state.statusBarVisible)
-            .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID); companion.pageChanged(to: index) }
+            .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID); companion.pageChanged(to: index); models.pageIndicator.poke() }
             .onChange(of: item?.pages.count) { _, count in pageIndex = min(pageIndex, max(0, (count ?? 1) - 1)) }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searchResults = [] }
             .onChange(of: goodnotesSettings.state.autoLockEnabled) { _, _ in syncIdleTimer() }
@@ -202,9 +231,11 @@ import PDFKit
     }
     private var editorContent: some View {
         VStack(spacing: 0) {
-            tabs
+            // Both rows stay above the canvas so the third row can slide out from behind them.
+            tabs.zIndex(2)
             if !toolbarAtBottom {
                 toolbar
+                    .zIndex(1)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             HStack(spacing: 0) {
@@ -246,7 +277,7 @@ import PDFKit
                         .equatable()
                         if !settings.readOnly { floatingControls.transition(.opacity) }
                         if !isInfiniteWhiteboard && showPageNumber {
-                            VStack { Spacer(); HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, toolbarAtBottom ? 16 : 33) }
+                            PageIndicatorFade(state: models.pageIndicator, content: pageCounter)
                                 .transition(.opacity)
                         }
                     }
@@ -265,9 +296,9 @@ import PDFKit
                         onClose: { withAnimation(EditorMotion.subbar) { assistantDrawerOpen = false } }
                     )
                     .frame(width: 340)
-                    .background(Color(hex: "#1C1C1E"))
+                    .background(Theme.surface)
                     .overlay(alignment: .leading) {
-                        Rectangle().fill(Color(hex: "#3A3A3D")).frame(width: 0.5)
+                        Rectangle().fill(Theme.divider).frame(width: 0.5)
                     }
                     .transition(.move(edge: .trailing))
                 }
@@ -275,7 +306,7 @@ import PDFKit
             .animation(EditorMotion.subbar, value: assistantDrawerOpen)
             if toolbarAtBottom {
                 toolbar
-                    .background(Self.row2.ignoresSafeArea(edges: .bottom))
+                    .background(barColor.ignoresSafeArea(edges: .bottom))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -308,6 +339,9 @@ import PDFKit
                 else { pageIndex = min(pageIndex, max(0, (item?.pages.count ?? 1) - 1)) }
             }
             if store.openRecorder { store.openRecorder = false; DispatchQueue.main.async { panel = .audio } }
+            let indicator = models.pageIndicator
+            commands.didScroll = { [weak indicator] in indicator?.poke() }
+            indicator.poke()
             // Errors can arrive while SwiftUI tears the editor down; publish them on the next run loop turn.
             commands.reportError = { message in DispatchQueue.main.async { store.error = message } }
             commands.didFinishErasing = { if let next = EraserAutoDeselect.next(autoDeselect: settings.eraserAutoDeselect, current: settings.tool, history: pencilHistory) { settings.tool = next } }
@@ -319,8 +353,8 @@ import PDFKit
             }
         }
         .onChange(of: settings.color) { _, color in InkPaletteStore.remember(color) }
-        .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new) }
-        .onChange(of: settings.readOnly) { _, value in if value { pencilPalette = nil; addingPage = false } }
+        .onChange(of: settings.tool) { old, new in pencilHistory.record(from: old, to: new); dismissToolbarPopovers() }
+        .onChange(of: settings.readOnly) { _, _ in dismissAllPopovers() }
         .onChange(of: settings) { _, value in ToolSettingsStore.save(value) }
     }
     private func handlePencilAction(_ action: UIPencilPreferredAction, point: CGPoint?) {
@@ -332,7 +366,9 @@ import PDFKit
                 guard var palette = PencilPalette.preferred(for: action) else { return }
                 if palette == .attributes && ![.pen, .pencil, .marker, .eraser, .lasso, .shapes, .laser].contains(settings.tool) { palette = .tools }
                 pencilAnchor = point
-                pencilPalette = pencilPalette == palette ? nil : palette
+                // A palette opened over another popover would be dropped by UIKit, leaving the flag set.
+                if pencilPalette == nil { openPopover { pencilPalette = palette } }
+                else { pencilPalette = pencilPalette == palette ? nil : palette }
             }
         }
     }
@@ -348,6 +384,12 @@ import PDFKit
                 }
         }
     }
+    private var pageCounter: some View {
+        VStack {
+            Spacer()
+            HStack { pageNavigation; Spacer() }.padding(.leading, 20).padding(.bottom, toolbarAtBottom ? 16 : 33)
+        }
+    }
     private var pageNavigation: some View {
         Menu {
             Button("Vorherige Seite") { go(-1) }.disabled(pageIndex == 0)
@@ -359,104 +401,153 @@ import PDFKit
     }
     private var tabs: some View {
         HStack(spacing: 0) {
-            Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).frame(width: ReferenceLayout.home, height: ReferenceLayout.tabs) }.accessibilityLabel(EditorChromeLabels.home)
-            GeometryReader { geometry in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(store.opened, id: \.self) { id in
-                            HStack(spacing: 0) {
-                                if id == bookID {
-                                    Menu {
-                                        Button("Umbenennen", systemImage: "pencil") { newTitle = item?.title ?? ""; renaming = true }
-                                        Button("Lesezeichen", systemImage: "bookmark") { sidebar = .bookmarks }
-                                        Button("Schließen", systemImage: "xmark") { commands.flush(); store.close(id) }
-                                    } label: { tabTitle(id, active: true) }.accessibilityLabel(EditorChromeLabels.documentOptions)
-                                } else {
-                                    Button { commands.flush(); store.active = id } label: { tabTitle(id, active: false) }
-                                }
-                                Button { commands.flush(); store.close(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(Color.white.opacity(0.66)).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
-                            }.font(.system(size: 14, weight: .medium)).foregroundStyle(id == bookID ? .white : Color.white.opacity(0.66))
-                                .frame(width: min(240, max(160, geometry.size.width / CGFloat(max(store.opened.count, 1)))), height: ReferenceLayout.tabs)
-                                .background(id == bookID ? Self.row2 : Self.restingTab, in: UnevenRoundedRectangle(topLeadingRadius: 8.5, topTrailingRadius: 8.5, style: .continuous))
-                        }
-                    }
-                }.scrollDisabled(CGFloat(store.opened.count) * 180 <= geometry.size.width)
-            }
+            Button { commands.flush(); store.active = nil } label: { OriginalIcon(name: "navbar/home", size: 16).frame(width: ReferenceLayout.home - EditorTabLayout.flare, height: ReferenceLayout.tabs) }.accessibilityLabel(EditorChromeLabels.home)
+            GeometryReader { geometry in tabStrip(available: geometry.size.width) }
         }.foregroundStyle(Color.white.opacity(0.66)).frame(height: ReferenceLayout.tabs).background(Self.row1)
+            .animation(EditorMotion.editMode, value: settings.readOnly)
+    }
+    private func tabStrip(available: CGFloat) -> some View {
+        let open = store.opened
+        let flare = EditorTabLayout.flare
+        let width = EditorTabLayout.width(available: available - 2 * flare, count: open.count)
+        let fits = width * CGFloat(open.count) + 2 * flare <= available
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(open, id: \.self) { id in
+                        tab(id, in: open, width: width)
+                    }
+                }
+                .padding(.horizontal, flare)
+                .animation(.easeInOut(duration: 0.2), value: open)
+            }
+            .scrollDisabled(fits)
+            .onAppear { DispatchQueue.main.async { proxy.scrollTo(bookID) } }
+        }
+    }
+    private func tab(_ id: String, in open: [String], width: CGFloat) -> some View {
+        let active = id == bookID
+        let separator = EditorTabLayout.showsSeparator(at: open.firstIndex(of: id) ?? 0, tabs: open, active: bookID)
+        return HStack(spacing: 0) {
+            if active {
+                Menu {
+                    Button("Umbenennen", systemImage: "pencil") { newTitle = item?.title ?? ""; renaming = true }
+                    Button("Lesezeichen", systemImage: "bookmark") { sidebar = .bookmarks }
+                    Button("Schließen", systemImage: "xmark") { commands.flush(); store.close(id) }
+                } label: { tabTitle(id, active: true) }.accessibilityLabel(EditorChromeLabels.documentOptions)
+            } else {
+                Button { commands.flush(); store.active = id } label: { tabTitle(id, active: false) }
+            }
+            Button { commands.flush(); store.close(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(Color.white.opacity(0.66)).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
+        }
+        .font(.system(size: 14, weight: .medium))
+        .foregroundStyle(active ? Color.white : Color.white.opacity(0.66))
+        .frame(width: width, height: ReferenceLayout.tabs)
+        .background { if active { ActiveTabShape().fill(barColor) } }
+        .overlay(alignment: .leading) { if separator { Rectangle().fill(Color.white.opacity(0.18)).frame(width: 0.5, height: 22) } }
+        .zIndex(active ? 1 : 0)
+        .transition(.opacity)
     }
     private func tabTitle(_ id: String, active: Bool) -> some View {
         HStack(spacing: 8) { Text(store.item(id)?.title ?? "Unbenannt").lineLimit(1); if active { Image(systemName: "chevron.down").font(.system(size: 9)) }; Spacer(minLength: 5) }.padding(.leading, 13).frame(maxWidth: .infinity).frame(height: ReferenceLayout.tabs).contentShape(Rectangle())
     }
     private var toolbar: some View {
-        let editMode = EditorEditModeTransition(readOnly: settings.readOnly)
-        return GeometryReader { geometry in
+        GeometryReader { geometry in
             // A Pencil tap drifts a little; a scroll view that cannot scroll must not swallow it as a pan.
             ScrollView(.horizontal, showsIndicators: false) {
-                ZStack {
-                    HStack(spacing: 0) {
-                        iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { dismissAllPopovers(); sidebar = sidebar == .pages ? nil : .pages }
-                        iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { dismissAllPopovers(); sidebar = sidebar == .search ? nil : .search }
-                        Button { dismissAllPopovers(); sidebar = sidebar == .bookmarks ? nil : .bookmarks } label: { Image(systemName: sidebar == .bookmarks ? "bookmark.fill" : "bookmark").font(.system(size: 18)).frame(width: 36, height: 36).background(sidebar == .bookmarks ? Color.black.opacity(0.24) : .clear, in: RoundedRectangle(cornerRadius: 11)).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.bookmarks)
-                        if !settings.hiddenToolbarItems.contains("audio") {
-                            LectureAudioButton(companion: companion, openRecordings: { commands.flush(); panel = .audio })
-                        }
-                        if settings.readOnly {
-                            Button { toggleEditMode() } label: {
-                                HStack(spacing: 6) {
-                                    OriginalIcon(name: editMode.toolbarAssetName, size: 20)
-                                    Text(EditorChromeLabels.readOnlyMode).font(.system(size: 14, weight: .medium)).fixedSize()
-                                }
-                                .padding(.horizontal, 10).frame(height: 34)
-                                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .padding(.leading, 4).frame(height: 44)
-                            }
-                            .buttonStyle(ToolbarPressStyle())
-                            .accessibilityLabel(editMode.accessibilityLabel).accessibilityValue(editMode.accessibilityValue)
-                        }
-                        Spacer(minLength: 0)
-                        if !settings.readOnly && !isInfiniteWhiteboard {
-                            Button { let next = !addingPage; dismissAllPopovers(); addingPage = next } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.addPage)
-                                .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
-                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                        }
-                        Button { let next = !sharing; dismissAllPopovers(); sharing = next } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.share)
-                            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
-                        Button { let next = !moreDocument; dismissAllPopovers(); moreDocument = next } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
-                            .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
-                                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging, tools: documentTools(for: item))
-                            }
-                    }
-                    if !settings.readOnly {
-                    HStack(spacing: 0) {
-                        EditorToolStrip(settings: $settings, optionsTool: $toolPopover, popoverEdge: toolbarPopoverEdge,
-                                        dismissPopovers: dismissAllPopovers,
-                                        openMath: { toolPopover = nil; commands.flush(); panel = .math },
-                                        removeAllTapes: { toolPopover = nil; commands.clear(.tape) })
-                        Button { let next = !moreTools; dismissAllPopovers(); moreTools = next } label: {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Color.white.opacity(moreTools ? 0.24 : 0.14), in: Circle())
-                                .frame(width: 36, height: 44)
-                        }
-                        .buttonStyle(ToolbarPressStyle())
-                        .accessibilityLabel(EditorChromeLabels.moreTools)
-                        .goodnotesPopover(isPresented: $moreTools, arrowEdge: toolbarPopoverEdge) {
-                            secondaryToolsPopover
-                        }
-                    }.frame(height: 44)
-                    // Holding the toolbar opens its customisation, as in the original.
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in customizingToolbar = true })
-                    .transition(.opacity)
-                    }
-                }.frame(width: max(800, geometry.size.width), height: 44)
+                toolbarRow(available: geometry.size.width)
             }.scrollBounceBehavior(.basedOnSize, axes: .horizontal).scrollDisabled(geometry.size.width >= 800)
-        }.frame(height: ReferenceLayout.toolbar).background(Self.row2).foregroundStyle(.white)
+        }.frame(height: ReferenceLayout.toolbar)
+            .background(PopoverPassthroughRegion().allowsHitTesting(false))
+            .background(barColor)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color(referenceHex: "#515256")).frame(height: 0.5).allowsHitTesting(false) }
+            .foregroundStyle(.white)
+            .environment(\.popoverPassthrough, true)
             .animation(EditorMotion.editMode, value: settings.readOnly)
             .animation(EditorMotion.subbar, value: settings.hiddenToolbarItems)
             .animation(EditorMotion.subbar, value: settings.toolbarTools)
             .animation(EditorMotion.selection, value: settings.tool)
+    }
+    private func toolbarRow(available: CGFloat) -> some View {
+        ZStack {
+            // With the toolbar passing touches through, a tap beside the buttons has to close popovers itself.
+            Color.clear.contentShape(Rectangle()).onTapGesture { dismissAllPopovers() }
+            HStack(spacing: 0) {
+                leadingButtons
+                Spacer(minLength: 0)
+                trailingButtons
+            }
+            if !settings.readOnly {
+                toolCluster(pitch: available < 900 ? ReferenceLayout.button : ReferenceLayout.toolPitch)
+                    .transition(.opacity)
+            }
+        }.frame(width: max(800, available), height: 44)
+    }
+    private var leadingButtons: some View {
+        let editMode = EditorEditModeTransition(readOnly: settings.readOnly)
+        return HStack(spacing: 0) {
+            iconButton("navbar/sidebar", EditorChromeLabels.pageGrid, selected: sidebar == .pages) { dismissAllPopovers(); sidebar = sidebar == .pages ? nil : .pages }
+            iconButton("navbar/search", EditorChromeLabels.searchDocument, selected: sidebar == .search) { dismissAllPopovers(); sidebar = sidebar == .search ? nil : .search }
+            iconButton("navbar/bookmark", EditorChromeLabels.bookmarks, selected: sidebar == .bookmarks) { dismissAllPopovers(); sidebar = sidebar == .bookmarks ? nil : .bookmarks }
+            if !settings.hiddenToolbarItems.contains("audio") {
+                LectureAudioButton(companion: companion, openRecordings: { commands.flush(); panel = .audio }, afterPopovers: openPopover)
+            }
+            if settings.readOnly {
+                Button { toggleEditMode() } label: {
+                    HStack(spacing: 6) {
+                        OriginalIcon(name: editMode.toolbarAssetName, size: 20)
+                        Text(EditorChromeLabels.readOnlyMode).font(.system(size: 14, weight: .medium)).fixedSize()
+                    }
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.leading, 4).frame(height: 44)
+                }
+                .buttonStyle(ToolbarPressStyle())
+                .accessibilityLabel(editMode.accessibilityLabel).accessibilityValue(editMode.accessibilityValue)
+            }
+        }
+    }
+    private var trailingButtons: some View {
+        HStack(spacing: 0) {
+            if !settings.readOnly && !isInfiniteWhiteboard {
+                Button { togglePopover(addingPage) { addingPage = true } } label: { OriginalIcon(name: "navbar/addPage").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.addPage)
+                    .goodnotesPopover(isPresented: $addingPage, arrowEdge: toolbarPopoverEdge) { PageAddPopover(currentPaper: page?.paper ?? "blank", paperColor: page?.paperColor ?? "#FFFFFF", importMedia: { kind, position in addingPage = false; if let page { pageMedia = PageMediaRequest(kind: kind, anchorID: page.id, position: position) } }) { paper, position in addingPage = false; addPage(paper, position: position) } }
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+            Button { togglePopover(sharing) { sharing = true } } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.share)
+                .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; openExport(.currentPage) }, exportAll: { sharing = false; openExport(.all) },exportNative: { sharing = false; export(.native) }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; export(.original) }, printDocument: { sharing = false; printDocument() }, exportRange: { sharing = false; openExport(.selection) }, printPage: { sharing = false; printDocument(currentPage: true) }) }
+            Button { togglePopover(moreDocument) { moreDocument = true } } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
+                .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
+                    DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; renaming = true }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; panel = .report }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; handlePageAction(action, index: pageIndex) }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; customizingToolbar = true }, study: studyAction, present: { moreDocument = false; commands.flush(); presenting = true }, openTemplatePicker: { moreDocument = false; changingTemplate = true }, horizontalPaging: $settings.horizontalPaging, tools: documentTools(for: item))
+                }
+        }
+    }
+    private func toolCluster(pitch: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            EditorToolStrip(settings: $settings, optionsTool: $toolPopover, popoverEdge: toolbarPopoverEdge, pitch: pitch,
+                            dismissPopovers: dismissAllPopovers,
+                            openPopover: openPopover,
+                            openMath: { toolPopover = nil; commands.flush(); panel = .math },
+                            removeAllTapes: { toolPopover = nil; commands.clear(.tape) })
+            moreToolsButton
+        }.frame(height: 44)
+        // Holding the toolbar opens its customisation, as in the original.
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in openPopover { customizingToolbar = true } })
+    }
+    private var moreToolsButton: some View {
+        Button { togglePopover(moreTools) { moreTools = true } } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(Color.white.opacity(moreTools ? 0.24 : 0.14), in: Circle())
+                .frame(width: 36, height: 44)
+        }
+        .buttonStyle(ToolbarPressStyle())
+        .accessibilityLabel(EditorChromeLabels.moreTools)
+        .goodnotesPopover(isPresented: $moreTools, arrowEdge: toolbarPopoverEdge) {
+            secondaryToolsPopover
+        }
     }
     private var secondaryToolsPopover: some View {
         let surface = Theme.surface
@@ -469,27 +560,27 @@ import PDFKit
                     toolPopover = nil
                     settings.tool = .hand
                 }
-                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                 secondaryToolRow(title: EditorTool.pencil.label, asset: "newToolbar/writing_tools/tools/pencil", selected: settings.tool == .pencil) {
                     moreTools = false
                     toolPopover = nil
                     settings.tool = .pencil
                 }
-                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                 secondaryToolRow(title: EditorChromeLabels.drawShape, asset: "newToolbar/pen_shapes", selected: settings.tool == .shapes) {
                     moreTools = false
                     toolPopover = nil
                     settings.tool = .shapes
                 }
                 if !settings.hiddenToolbarItems.contains("image") {
-                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                     secondaryToolRow(title: "Bilder", asset: "newToolbar/image", selected: false) {
                         moreTools = false
                         if let page { pageMedia = PageMediaRequest(kind: .pageImage, anchorID: page.id, position: 1) }
                     }
                 }
                 if !settings.hiddenToolbarItems.contains("sticky") {
-                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                    Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                     secondaryToolRow(title: "Notizzettel", asset: "newToolbar/sticky_note", selected: false) {
                         moreTools = false
                         settings.readOnly = false
@@ -497,7 +588,7 @@ import PDFKit
                         settings.tool = .text
                     }
                 }
-                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 46).padding(.trailing, 14)
+                Rectangle().fill(divider).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                 secondaryToolRow(title: EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape", selected: tapeSelected) {
                     moreTools = false
                     toolPopover = nil
@@ -515,7 +606,7 @@ import PDFKit
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .light))
                         .foregroundStyle(.white)
-                        .frame(width: 22)
+                        .frame(width: 24)
                     Text("Werkzeugleiste anpassen")
                         .font(.system(size: 15))
                         .foregroundStyle(.white)
@@ -541,9 +632,9 @@ import PDFKit
     private func secondaryToolRow(title: String, asset: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                OriginalIcon(name: asset, size: 22)
+                OriginalIcon(name: asset, size: 24)
                     .foregroundStyle(selected ? Color(hex: "#6BB8F7") : .white)
-                    .frame(width: 22)
+                    .frame(width: 24)
                 Text(title)
                     .font(.system(size: 15, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color(hex: "#6BB8F7") : .white)
@@ -562,9 +653,7 @@ import PDFKit
     }
     private func toggleEditMode() {
         commands.flush()
-        if !settings.readOnly {
-            dismissAllPopovers()
-        }
+        dismissAllPopovers()
         withAnimation(EditorMotion.editMode) {
             EditorEditModeTransition.applyToggle(to: &settings)
         }
@@ -590,62 +679,61 @@ import PDFKit
     private var floatingControls: some View {
         GeometryReader { geometry in
             let undoTrailing = undoRedoPosition == .trailing
-            let pillWidth = min(
-                settings.tool == .geometry
-                    ? 459
-                    : (settings.tool == .eraser
-                        ? 316
-                        : (settings.tool == .laser
-                            ? 276
-                            : PenFloatingSubBar.width)),
-                max(260, geometry.size.width - 210)
-            )
-            let textPillWidth = min(500, max(260, geometry.size.width - 210))
             ZStack(alignment: undoTrailing ? .topTrailing : .topLeading) {
                 UndoRedoCapsule(commands: commands)
-                .floatingPill()
-                .padding(undoTrailing ? .trailing : .leading, 7.5)
-
-                if settings.tool == .text && !settings.readOnly {
-                    let centerX = undoTrailing
-                        ? min(geometry.size.width / 2, geometry.size.width - 104 - textPillWidth / 2)
-                        : max(geometry.size.width / 2, 104 + textPillWidth / 2)
-                    ViewThatFits(in: .horizontal) { TextFormatBar(); ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() } }
-                        .frame(width: textPillWidth, height: 45)
-                        .floatingPill()
-                        .position(x: centerX, y: 22.5)
-                        .transition(.opacity)
-                }
-                if ![.lasso, .hand, .text, .elements].contains(settings.tool) && !settings.readOnly {
-                    let centerX = undoTrailing
-                        ? min(geometry.size.width / 2, geometry.size.width - 104 - pillWidth / 2)
-                        : max(geometry.size.width / 2, 104 + pillWidth / 2)
-                    contextPill
-                        .frame(width: pillWidth, height: 45)
-                        .position(x: centerX, y: 22.5)
-                        .transition(.opacity)
-                }
+                    .floatingPill()
+                    .padding(undoTrailing ? .trailing : .leading, 7.5)
+                contextLayer(available: geometry.size.width, undoTrailing: undoTrailing)
             }
             .frame(maxWidth: .infinity, alignment: undoTrailing ? .topTrailing : .topLeading)
             .padding(.top, ReferenceLayout.floatingGap)
-            .animation(EditorMotion.subbar, value: settings.tool)
             .animation(EditorMotion.subbar, value: undoTrailing)
+        }.frame(height: 58)
+            .environment(\.popoverEpoch, popoverEpoch)
+            .environment(\.popoverPassthrough, true)
+    }
+    /// One pill per tool group. A new group slides out from under the toolbar while the old one slides back.
+    private func contextLayer(available: CGFloat, undoTrailing: Bool) -> some View {
+        let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly)
+        let hidden = -(ReferenceLayout.floatingHeight + ReferenceLayout.floatingGap + 24)
+        return ZStack(alignment: .top) {
+            // Keeps the layer's size while no pill is shown; it takes no touches.
+            Color.clear.allowsHitTesting(false)
+            if let row {
+                contextPill(row, available: available, undoTrailing: undoTrailing)
+                    .id(row)
+                    .transition(.offset(y: hidden))
+            }
+        }
+        .animation(EditorMotion.row, value: row)
+    }
+    private func contextPill(_ row: ContextRow, available: CGFloat, undoTrailing: Bool) -> some View {
+        let width = min(row.width, max(260, available - 210))
+        let centerX = undoTrailing
+            ? min(available / 2, available - 104 - width / 2)
+            : max(available / 2, 104 + width / 2)
+        return rowContent(row)
+            .animation(EditorMotion.subbar, value: settings.tool)
             .animation(EditorMotion.selection, value: settings.color)
             .animation(EditorMotion.selection, value: settings.width)
-        }.frame(height: 58)
+            .frame(width: width, height: ReferenceLayout.floatingHeight)
+            .foregroundStyle(.white)
+            .floatingPill()
+            .position(x: centerX, y: 22.5)
     }
-    private var contextPill: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            if settings.tool == .geometry {
-                ShapeContextToolbar(settings: $settings, showsChrome: false)
-            } else if settings.tool == .eraser {
+    @ViewBuilder private func rowContent(_ row: ContextRow) -> some View {
+        switch row {
+        case .ink:
+            ScrollView(.horizontal, showsIndicators: false) { PenFloatingSubBar(settings: $settings) }
+        case .eraser:
+            ScrollView(.horizontal, showsIndicators: false) {
                 EraserContextToolbar(settings: $settings, selectType: { toolPopover = .eraser }, clearPage: { handlePageAction(.clear, index: pageIndex) })
-            } else if settings.tool == .laser {
-                LaserContextToolbar(settings: $settings)
-            } else {
-                PenFloatingSubBar(settings: $settings)
             }
-        }.foregroundStyle(.white).floatingPill()
+        case .shapes:
+            ScrollView(.horizontal, showsIndicators: false) { ShapeContextToolbar(settings: $settings, showsChrome: false) }
+        case .text:
+            ViewThatFits(in: .horizontal) { TextFormatBar(); ScrollView(.horizontal, showsIndicators: false) { TextFormatBar() } }
+        }
     }
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
     private func iconButton(_ name: String, _ label: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
@@ -961,8 +1049,11 @@ struct BucketIcon: Shape {
 }
 private extension View {
     func floatingPill() -> some View {
-        background(Color(hex: "#242528"), in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Theme.border, lineWidth: 0.5) }
+        let shape = RoundedRectangle(cornerRadius: 18)
+        return background(Color(hex: "#242528"), in: shape)
+            .clipShape(shape)
+            .contentShape(shape)
+            .overlay { shape.strokeBorder(Theme.border, lineWidth: 1) }
             .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
     }
 }

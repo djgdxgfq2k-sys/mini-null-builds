@@ -287,16 +287,16 @@ struct GoodnotesSettingsState: Codable, Equatable {
 // MARK: - Shared Goodnotes iPadOS 26 Dark Modal Chrome
 
 enum GoodnotesModalTheme {
-    static let background = Color(hex: "#1C1C1E")
-    static let card = Color(hex: "#2A2A2D")
-    static let divider = Color(hex: "#3A3A3D")
+    static let background = Theme.surface
+    static let card = Theme.card
+    static let divider = Theme.divider
     static let backCircle = Color(hex: "#2C2C2E")
     static let doneBlue = Color(hex: "#6BB8F7")
     static let chevron = Color(hex: "#6E6E73")
     static let secondaryText = Color(hex: "#8E8E93")
     static let sectionHeader = Color(hex: "#9A9AA0")
     static let toggleGreen = Color(hex: "#30D158")
-    static let destructiveRed = Color(hex: "#FF453A")
+    static let destructiveRed = Theme.destructive
     static let cardCornerRadius: CGFloat = 24
     static let rowHeight: CGFloat = 54
 }
@@ -915,7 +915,7 @@ struct GoodnotesActionRow: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .background(
-                                selected ? GoodnotesModalTheme.doneBlue.opacity(0.22) : Color(hex: "#1C1C1E"),
+                                selected ? GoodnotesModalTheme.doneBlue.opacity(0.22) : Theme.surface,
                                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                             )
                             .overlay {

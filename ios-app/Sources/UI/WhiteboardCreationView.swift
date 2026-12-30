@@ -62,8 +62,8 @@ struct WhiteboardCreationView: View {
     @AppStorage("nullmini.language") private var language = "Auto Detect"
     private let patterns = [("dotted", "Gepunktetes Raster"), ("grid", "Kariert"), ("lined", "Liniert"), ("blank", "Leer")]
     private var patternName: String { patterns.first { $0.0 == paper }?.1 ?? "Leer" }
-    private let sheetSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
+    private let sheetSurface = Theme.surface
+    private let cardSurface = Theme.card
     private let cardDividerColor = Color(hex: "#38383B")
 
     var body: some View {

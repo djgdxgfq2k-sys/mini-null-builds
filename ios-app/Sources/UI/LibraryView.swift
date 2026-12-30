@@ -55,6 +55,7 @@ import PhotosUI
     @State private var confirmingEmptyTrash = false
     @State private var confirmingDeleteSelected = false
     @State private var exportRequest: ExportRequest?
+    @State private var pressedID: String?
     init(showFolderCreation: Bool = false, sidebarShown: Bool = true, menu: LibraryMenuKind? = nil, folderID: String? = nil) {
         _creatingFolder = State(initialValue: showFolderCreation)
         _sidebarShown = State(initialValue: sidebarShown)
@@ -284,8 +285,8 @@ import PhotosUI
             HStack(spacing: 0) {
                 Button {
                     if searchShown { query = ""; searchShown = false } else { searchShown = true }
-                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 23).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
-                Button { notifications.toggle() } label: { Image(systemName: "bell").font(.system(size: 22)).frame(width: 54, height: 40) }.accessibilityLabel("Benachrichtigungen")
+                } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 54, height: 40) }.accessibilityLabel("Suchen")
+                Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22)) }.frame(width: 54, height: 40) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
                         NotificationsSheetView(store: .shared) { notifications = false }
                     }
@@ -306,7 +307,7 @@ import PhotosUI
     }
     private var browsingToolbar: some View {
         HStack(spacing: 16) {
-            Button { activeMenu = activeMenu == .filter ? nil : .filter } label: { HStack(spacing: 13) { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 21)); Text(filter).font(.system(size: 15)) }.frame(height: 36).contentShape(Rectangle()) }
+            Button { activeMenu = activeMenu == .filter ? nil : .filter } label: { HStack(spacing: 13) { CatalogIcon(name: "general/filter-lines") { Image(systemName: "line.3.horizontal.decrease").font(.system(size: 21)) }; Text(filter).font(.system(size: 15)) }.frame(height: 36).contentShape(Rectangle()) }
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
             Spacer(minLength: 0)
             if trash && !visible.isEmpty {
@@ -320,7 +321,7 @@ import PhotosUI
                 Button { newPopover.toggle() } label: { Label("Neu", systemImage: "plus").font(.system(size: 15)).frame(width: 88, height: 36).background(Theme.libraryAccent, in: Capsule()) }
                     .goodnotesPopover(isPresented: $newPopover, arrowEdge: .top) { newDocumentMenu }
             }
-            Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { Image(systemName: listLayout ? "list.bullet" : "square.grid.2x2").font(.system(size: 20)).frame(width: 26, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
+            Button { activeMenu = activeMenu == .layout ? nil : .layout } label: { layoutIcon.frame(width: 26, height: 36) }.accessibilityLabel("Ansicht und Sortierung")
                 .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.layout: $0] }
             Rectangle().fill(Theme.border).frame(width: 0.5, height: 28)
             Button { syncPopover.toggle() } label: {
@@ -328,7 +329,7 @@ import PhotosUI
                     if librarySync.isSyncing {
                         ProgressView().controlSize(.small).tint(.white)
                     } else {
-                        Image(systemName: syncIconName).font(.system(size: 21)).foregroundStyle(syncIconColor)
+                        syncIcon.foregroundStyle(syncIconColor)
                     }
                 }.frame(width: 28, height: 36)
             }.accessibilityLabel("Mit Server synchronisieren")
@@ -336,6 +337,15 @@ import PhotosUI
                     LibrarySyncPopover(sync: librarySync, store: store) { thumbnailRevision += 1 }
                 }
         }.frame(height: 36)
+    }
+    @ViewBuilder private var layoutIcon: some View {
+        if listLayout { Image(systemName: "list.bullet").font(.system(size: 20)) }
+        else { CatalogIcon(name: "layout/grid-01") { Image(systemName: "square.grid.2x2").font(.system(size: 20)) } }
+    }
+    @ViewBuilder private var syncIcon: some View {
+        let symbol = Image(systemName: syncIconName).font(.system(size: 21))
+        if syncIconName == "icloud" { CatalogIcon(name: "general/cloud-blank-01") { symbol } }
+        else { symbol }
     }
     private var syncIconName: String {
         switch librarySync.state {
@@ -389,7 +399,7 @@ import PhotosUI
     }
     private var sidebar: some View {
         VStack(spacing: 0) {
-            HStack { Spacer(); Button { sidebarShown = false } label: { Image(systemName: "sidebar.left").font(.system(size: 22)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 8)
+            HStack { Spacer(); Button { sidebarShown = false } label: { Image(systemName: "sidebar.left").font(.system(size: 19.5)).frame(width: 44, height: 44) }.accessibilityLabel("Seitenleiste ausblenden") }.padding(.horizontal, 10).padding(.bottom, 8)
             sideButton("Dokumente", symbol: "folder.fill", selected: !favorites && !trash && librarySection == nil) { navigate() }
             sideButton("Favoriten", symbol: "bookmark", selected: favorites) { navigate(favorites: true) }
             sideButton("Geteilt", symbol: "person.2", selected: librarySection == "Geteilt") { navigate(); librarySection = "Geteilt" }
@@ -401,11 +411,21 @@ import PhotosUI
         Button(action: action) {
             HStack(spacing: 8.5) {
                 if let asset = ["Dokumente": "documents", "Favoriten": "favorite", "Geteilt": "shared-documents", "Marketplace": "marketplace"][title] {
+                    // The tint only reaches the system-symbol fallback; catalog art keeps its own colours.
                     OriginalIcon(name: "tabbar/" + asset + (selected ? "-active" : ""), catalog: OriginalAssets.icons, size: 24, original: true)
+                        .foregroundStyle(selected ? Self.sidebarTint(title) : Color.white)
                 } else { Image(systemName: symbol).font(.system(size: 22)).frame(width: 23) }
                 Text(title).font(.system(size: 15, weight: selected ? .semibold : .regular)); Spacer()
             }.padding(.horizontal, 17).frame(height: 48).foregroundStyle(.white).background(selected ? Theme.selectedRow : .clear, in: Capsule())
         }.padding(.horizontal, 16)
+    }
+    private static func sidebarTint(_ title: String) -> Color {
+        switch title {
+        case "Dokumente": return Color(referenceHex: "#6DD9F2")
+        case "Favoriten": return Color(referenceHex: "#EB513C")
+        case "Geteilt": return Color(referenceHex: "#D4B7EA")
+        default: return Color(referenceHex: "#C2B06D")
+        }
     }
     private func navigate(favorites: Bool = false, trash: Bool = false) {
         navigationGeneration += 1
@@ -494,6 +514,7 @@ import PhotosUI
         } catch { store.error = error.localizedDescription }
     }
     private func open(_ item: LibraryItem) {
+        pressedID = nil
         if selecting { if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }; return }
         if trash { return }
         if item.folder {
@@ -524,45 +545,78 @@ import PhotosUI
     }
     private func itemCard(_ item: LibraryItem) -> some View {
         VStack(spacing: 0) {
-            ZStack(alignment: selecting ? .topTrailing : .bottomTrailing) {
+            ZStack(alignment: .topTrailing) {
                 Button { open(item) } label: {
-                    Group {
-                        if item.folder { FolderArtwork(color: item.color, symbol: item.symbol).frame(width: 146, height: 126).frame(height: 152, alignment: .bottom) }
-                        else if let page = item.pages.first {
-                            if item.kind == .whiteboard { WhiteboardArtwork(page: page, directory: store.directory(item.id), revision: thumbnailRevision).frame(width: 162, height: 122).frame(height: 152, alignment: .bottom) }
-                            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision).compositingGroup().shadow(color: .black.opacity(0.32), radius: 5, y: 3).frame(width: 134, height: 152) }
-                        }
-                    }.frame(width: 146, height: 152, alignment: .bottom)
+                    // The padding proposes 134 pt to page previews; the whole cell opens the item.
+                    cardArtwork(item)
+                        .anchorPreference(key: CardArtworkBoundsKey.self, value: .bounds) { $0 }
+                        .padding(.horizontal, 6)
+                        .frame(width: 146, height: 152, alignment: .bottom)
+                        .contentShape(Rectangle())
                 }
-                Button { if selecting { open(item) } else { store.toggleFavorite(item.id) } } label: {
-                    if selecting {
-                        Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 19))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 30, height: 30)
-                    } else {
-                        Image(systemName: "star.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(item.favorite ? Color(hex: "#FFD60A") : Color(hex: "#E5E5EA").opacity(0.9))
-                            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                            .frame(width: 28, height: 28)
+                .buttonStyle(LibraryCardPressStyle { down in setPressed(item.id, down) })
+                // Above the open button, placed from the artwork's bounds so it sits on the artwork, not the cell.
+                .overlayPreferenceValue(CardArtworkBoundsKey.self) { anchor in
+                    GeometryReader { proxy in
+                        if !selecting, let anchor { starButton(item, on: proxy[anchor]) }
                     }
                 }
-                .padding(.trailing, item.folder ? 10 : 12)
-                .padding(selecting ? .top : .bottom, selecting ? (item.folder ? 39 : 5) : 8)
-                .accessibilityLabel(selecting ? (selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen") : (item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"))
+                if selecting { selectionButton(item) }
             }.frame(width: 146, height: 152).frame(maxWidth: .infinity)
-            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 14)
+            HStack(spacing: 4) { Text(item.title).font(.system(size: 13.5)).lineLimit(2).multilineTextAlignment(.center); if !selecting { chevron(item) } }.frame(minHeight: 28).padding(.top, 15)
             if !query.isEmpty, let snippet = contentMatchSnippets[item.id] {
                 Text(snippet).font(.system(size: 10)).foregroundStyle(Theme.accent).lineLimit(1).frame(maxWidth: 160)
             }
             Text(Theme.libraryDate.string(from: item.modified)).font(.system(size: 10)).foregroundStyle(Color(hex: "#8A8989")).lineLimit(1)
         }
+        .background(alignment: .top) { pressedCard(item) }
         .scaleEffect(heroZoomingItemID == item.id && isHeroZoomed ? 1.06 : 1.0)
         .opacity(heroZoomingItemID == item.id && isHeroZoomed ? 0.65 : 1.0)
         .animation(.spring(response: 0.36, dampingFraction: 0.86), value: isHeroZoomed)
         .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named("library")).onEnded { remember($0.location) })
         .contextMenu { if !selecting { contextActions(item) } }
+    }
+    @ViewBuilder private func cardArtwork(_ item: LibraryItem) -> some View {
+        if item.folder {
+            // 160.5 pt canvas makes the cover 144 pt wide; the layout box is the cover only.
+            FolderArtwork(color: item.color, symbol: item.symbol).frame(width: 160.5, height: 140).frame(width: 144, height: 124, alignment: .top)
+        } else if let page = item.pages.first {
+            if item.kind == .whiteboard { WhiteboardArtwork(page: page, directory: store.directory(item.id), revision: thumbnailRevision).frame(width: 162, height: 122) }
+            else { NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision).compositingGroup().shadow(color: .black.opacity(0.32), radius: 5, y: 3) }
+        }
+    }
+    private func starButton(_ item: LibraryItem, on artwork: CGRect) -> some View {
+        Button { store.toggleFavorite(item.id) } label: {
+            starGlyph(item).font(.system(size: 15)).shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+                .frame(width: 30, height: 30).contentShape(Rectangle())
+        }
+        // Star centre from the artwork's top right: folders 17 / 35, documents and whiteboards 14 / 17.
+        .accessibilityLabel(item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen")
+        .position(x: artwork.maxX - (item.folder ? 17 : 14), y: artwork.minY + (item.folder ? 35 : 17))
+    }
+    @ViewBuilder private func starGlyph(_ item: LibraryItem) -> some View {
+        if item.favorite { Image(systemName: "star.fill").foregroundStyle(Color(referenceHex: "#C2513D")) }
+        else if item.folder { Image(systemName: "star.fill").foregroundStyle(.white.opacity(0.6)) }
+        else { Image(systemName: "star").foregroundStyle(Color(referenceHex: "#BDBDBD")) }
+    }
+    private func selectionButton(_ item: LibraryItem) -> some View {
+        Button { open(item) } label: {
+            Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 19))
+                .foregroundStyle(Theme.accent)
+                .frame(width: 30, height: 30)
+        }
+        .padding(.trailing, item.folder ? 10 : 12)
+        .padding(.top, item.folder ? 39 : 5)
+        .accessibilityLabel(selectedIDs.contains(item.id) ? "Auswahl aufheben" : "Auswählen")
+    }
+    private func setPressed(_ id: String, _ down: Bool) {
+        if down { pressedID = id } else if pressedID == id { pressedID = nil }
+    }
+    @ViewBuilder private func pressedCard(_ item: LibraryItem) -> some View {
+        if pressedID == item.id {
+            RoundedRectangle(cornerRadius: 16).fill(Color(referenceHex: "#0D1720")).frame(width: 180, height: 248).offset(y: -20)
+        }
     }
     private func itemRow(_ item: LibraryItem) -> some View {
         HStack(spacing: 16) {
@@ -587,14 +641,14 @@ import PhotosUI
                         }
                         .padding(.horizontal, 16)
                         .frame(height: 46)
-                        .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 20))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
 
                         VStack(spacing: 0) {
                             menuRow("Wiederherstellen", symbol: "arrow.uturn.backward") { store.restore(item.id); contextID = nil }
                             contextDivider
                             menuRow("Endgültig löschen", symbol: "trash.slash", destructive: true) { pendingPermanentDelete = item; contextID = nil }
                         }
-                        .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 20))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
                     } else {
                         Button {
                             editItem = item
@@ -611,7 +665,7 @@ import PhotosUI
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 46)
-                            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 20))
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
                             .contentShape(RoundedRectangle(cornerRadius: 20))
                         }
                         .buttonStyle(.solidPlain)
@@ -623,7 +677,7 @@ import PhotosUI
                                 contextDivider
                                 menuRow("Symbol festlegen", symbol: "face.smiling") { edit(item, action: .symbol) }
                             }
-                            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 20))
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
                         }
 
                         VStack(spacing: 0) {
@@ -666,25 +720,25 @@ import PhotosUI
                                 contextID = nil
                             }
                         }
-                        .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 20))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20))
                     }
                 }
                 .padding(12)
                 .frame(width: 284)
                 .foregroundStyle(.white)
-                .background(Color(hex: "#1C1C1E"))
-                .presentationBackground(Color(hex: "#1C1C1E"))
+                .background(Theme.surface)
+                .presentationBackground(Theme.surface)
                 .presentationCompactAdaptation(.popover)
             }
     }
     private var contextDivider: some View {
         Rectangle()
-            .fill(Color(hex: "#3A3A3D"))
+            .fill(Theme.divider)
             .frame(height: 0.5)
             .padding(.horizontal, 16)
     }
     private func menuRow(_ label: String, symbol: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
-        let foreground = destructive ? Color(hex: "#FF453A") : Color.white
+        let foreground = destructive ? Theme.destructive : Color.white
         return Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: symbol)
@@ -905,7 +959,7 @@ import PhotosUI
                             .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .background(Color(hex: "#2A2A2D"), in: Circle())
+                            .background(Theme.card, in: Circle())
                             .overlay {
                                 Circle().stroke(.white.opacity(0.14), lineWidth: 0.75)
                             }
@@ -997,7 +1051,7 @@ import PhotosUI
                                 }
                                 .padding(.horizontal, 16)
                                 .frame(height: 50)
-                                .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 16))
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
                                 .contentShape(RoundedRectangle(cornerRadius: 16))
                             }
                             .buttonStyle(.solidPlain)
@@ -1009,8 +1063,8 @@ import PhotosUI
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: "#1C1C1E").ignoresSafeArea())
-        .presentationBackground(Color(hex: "#1C1C1E"))
+        .background(Theme.surface.ignoresSafeArea())
+        .presentationBackground(Theme.surface)
         .preferredColorScheme(.dark)
     }
 
@@ -1038,6 +1092,21 @@ import PhotosUI
             FolderArtwork(color: Theme.folders[0], symbol: nil)
                 .frame(width: 64, height: 54)
         }
+    }
+}
+
+private struct CardArtworkBoundsKey: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// Library cards show their press as a box behind card and title instead of dimming the artwork.
+private struct LibraryCardPressStyle: ButtonStyle {
+    let pressed: (Bool) -> Void
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .onChange(of: configuration.isPressed) { _, down in pressed(down) }
     }
 }
 

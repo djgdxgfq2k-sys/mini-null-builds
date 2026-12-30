@@ -156,6 +156,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
     var didFinishErasing: (() -> Void)?
     var onNavigateToPDFPage: ((Int) -> Void)?
     var onDrawingChanged: (() -> Void)?
+    /// The person is scrolling the notebook (not a programmatic jump).
+    var didScroll: (() -> Void)?
 
     private var undoTimeline: [UndoSource] = []
     private var redoTimeline: [UndoSource] = []

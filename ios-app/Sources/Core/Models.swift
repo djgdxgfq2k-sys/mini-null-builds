@@ -436,13 +436,13 @@ enum Theme {
     static let toolbar = OriginalAssets.color("Background/DocumentView/colorNavPrimary", fallback: "#314B7B")
     static let pill = Color(hex: "#2A2C2C")
     static let popover = Color(hex: "#1B1C1C")
-    /// Unified iPadOS 26 dark-glass popover and sheet palette.
-    static let surface = Color(hex: "#1C1C1E")
-    static let card = Color(hex: "#2A2A2D")
-    static let divider = Color(hex: "#3A3A3D")
+    /// Popover and sheet palette, sampled from the reference photos.
+    static let surface = Color(referenceHex: "#1B1C1C")
+    static let card = Color(referenceHex: "#2A2C2C")
+    static let divider = Color(referenceHex: "#3F4042")
     static let activeBlue = Color(hex: "#3DA6FF")
-    static let toggleGreen = Color(hex: "#30D158")
-    static let destructive = Color(hex: "#FF453A")
+    static let toggleGreen = Color(referenceHex: "#51B27C")
+    static let destructive = Color(referenceHex: "#D95C46")
     static let libraryAccent = Color(referenceHex: "#3879BF")
     static let selectedRow = Color(referenceHex: "#343636")
     static let folders = [12, 10, 9, 5, 16, 11, 13, 4].map { ReferenceLayout.folderPalette[$0] }

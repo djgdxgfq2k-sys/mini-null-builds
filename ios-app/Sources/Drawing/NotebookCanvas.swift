@@ -1035,6 +1035,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         HangMonitor.shared.lastScroll = CACurrentMediaTime()
+        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating { commands.didScroll?() }
         updateVisiblePage()
         updatePullToAdd()
         if isInfiniteWhiteboard {

@@ -33,7 +33,7 @@ import UIKit
 /// Used by the notebook share popover, the page sidebar, the library cover menu and library multi-select.
 @MainActor struct ExportFlowView: View {
     private enum Palette {
-        static let surface = Color(hex: "#1C1C1E")
+        static let surface = Theme.surface
         static let closeFill = Color(hex: "#2C2C2E")
         static let confirmFill = Color(hex: "#6BB8F7")
         static let cardFill = Color(hex: "#1E2023")
@@ -41,9 +41,9 @@ import UIKit
         static let selectedCardFill = Color(hex: "#232B38")
         static let selectedAccent = Color(hex: "#8CC4F8")
         static let disclosureBlue = Color(hex: "#3DA6FF")
-        static let fieldFill = Color(hex: "#2A2A2D")
+        static let fieldFill = Theme.card
         static let activePill = Color(hex: "#5A5A60")
-        static let divider = Color(hex: "#3A3A3D")
+        static let divider = Theme.divider
         static let labelSecondary = Color(hex: "#8E8E93")
         static let subtitleGray = Color(hex: "#AEAEB2")
         static let toggleGreen = Color(hex: "#30D158")

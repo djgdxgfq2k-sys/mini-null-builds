@@ -234,7 +234,7 @@ struct FolderSymbolGrid: View {
                         .font(.system(size: 22, weight: .regular))
                         .foregroundStyle(.white.opacity(0.92))
                         .frame(width: 40, height: 40)
-                        .background(isSelected ? Color(hex: "#2A2A2D") : .clear, in: RoundedRectangle(cornerRadius: 10))
+                        .background(isSelected ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 10))
                         .overlay {
                             if isSelected {
                                 RoundedRectangle(cornerRadius: 10)
@@ -250,9 +250,9 @@ struct FolderSymbolGrid: View {
             Button { action(nil) } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(Color(hex: "#2A2A2D").opacity(isNoneSelected ? 1.0 : 0.45))
+                        .fill(Theme.card.opacity(isNoneSelected ? 1.0 : 0.45))
                     Capsule()
-                        .fill(Color(hex: "#FF453A"))
+                        .fill(Theme.destructive)
                         .frame(width: 22, height: 1.75)
                         .rotationEffect(.degrees(45))
                 }

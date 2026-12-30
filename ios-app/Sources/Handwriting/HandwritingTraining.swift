@@ -6,6 +6,8 @@ import PencilKit
 struct HandwritingStroke: Equatable {
     var width: Double
     var points: [[Double]]
+    /// Written by the assistant; stays local, not part of the request.
+    var assistant = false
 
     var json: [String: Any] { ["width": width, "points": points] }
 
@@ -18,7 +20,7 @@ struct HandwritingStroke: Equatable {
             let points = CalibrationSheet.points(of: moved)
             guard points.count >= 2 else { return nil }
             let widths = points.map { $0[4] }
-            return HandwritingStroke(width: widths.reduce(0, +) / Double(widths.count), points: points)
+            return HandwritingStroke(width: widths.reduce(0, +) / Double(widths.count), points: points, assistant: AssistantInk.isMarked(stroke))
         }
     }
 }
@@ -84,6 +86,8 @@ struct HandwritingLine: Equatable, Identifiable {
     var text: String
     var confidence: Double
     var accepted = true
+    /// Mostly assistant ink; unticked from the start, the user may still tick it.
+    var assistant = false
 }
 
 enum HandwritingPayload {
@@ -98,13 +102,28 @@ enum HandwritingPayload {
     static func confirmation(draft: String, lines: [HandwritingLine]) -> [String: Any] {
         ["draft_id": draft, "lines": lines.map { ["line_id": $0.id, "text": $0.text, "accepted": $0.accepted] as [String: Any] }]
     }
-    static func lines(_ json: [String: Any]) -> [HandwritingLine] {
+    /// `strokes` are the ones that were sent; the server's line boxes use their coordinates.
+    static func lines(_ json: [String: Any], strokes: [HandwritingStroke] = []) -> [HandwritingLine] {
         (json["lines"] as? [[String: Any]] ?? []).compactMap { line in
             guard let id = (line["line_id"] as? String) ?? (line["line_id"] as? NSNumber)?.stringValue else { return nil }
             let text = line["text"] as? String ?? ""
+            let assistant = isAssistantLine(line["bbox"], strokes: strokes)
             return HandwritingLine(id: id, text: text, confidence: (line["confidence"] as? NSNumber)?.doubleValue ?? 0,
-                                   accepted: !text.trimmingCharacters(in: .whitespaces).isEmpty)
+                                   accepted: !assistant && !text.trimmingCharacters(in: .whitespaces).isEmpty, assistant: assistant)
         }
+    }
+    /// At least a third of the strokes centred in the line's box were written by the assistant.
+    private static func isAssistantLine(_ raw: Any?, strokes: [HandwritingStroke]) -> Bool {
+        guard let box = raw as? [String: Any] else { return false }
+        func number(_ key: String) -> Double? { (box[key] as? NSNumber)?.doubleValue }
+        guard let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height") else { return false }
+        let rect = CGRect(x: x, y: y, width: width, height: height)
+        let inside = strokes.filter { stroke in
+            let xs = stroke.points.map { $0[0] }, ys = stroke.points.map { $0[1] }
+            guard let left = xs.min(), let right = xs.max(), let top = ys.min(), let bottom = ys.max() else { return false }
+            return rect.contains(CGPoint(x: (left + right) / 2, y: (top + bottom) / 2))
+        }
+        return !inside.isEmpty && inside.filter(\.assistant).count * 3 >= inside.count
     }
 }
 
@@ -201,7 +220,7 @@ struct RetrainStatus: Equatable {
         lines = []; draft = ""
         await run("Zeilen werden erkannt …") {
             let json = try await self.transport(Self.base + "ingest-page", "POST", HandwritingPayload.page(strokes, notebook: notebook), 180)
-            let found = HandwritingPayload.lines(json)
+            let found = HandwritingPayload.lines(json, strokes: strokes)
             guard let id = json["draft_id"] as? String, !found.isEmpty else { self.failure = "Keine lesbare Zeile gefunden."; return }
             self.draft = id; self.lines = found
         }

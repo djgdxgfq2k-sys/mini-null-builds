@@ -62,7 +62,8 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
                     .zIndex(1)
             }
         }
-        .animation(.spring(response: 0.45, dampingFraction: 1.0), value: store.active)
+        // Only opening and closing zoom; switching tabs inside the editor is instant.
+        .animation(.spring(response: 0.45, dampingFraction: 1.0), value: store.active == nil)
         .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages" }
         .alert("Hinweis",isPresented:Binding(get:{ store.error != nil },set:{ if !$0 {store.error = nil} })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }

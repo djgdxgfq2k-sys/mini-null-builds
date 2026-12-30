@@ -5,92 +5,71 @@ struct ShapeContextToolbar: View {
     var showsChrome: Bool = true
     @State private var strokeOptions = false
     @State private var colorOptions = false
+    @Environment(\.popoverEpoch) private var popoverEpoch
 
     private static let drawModeShapes: [GeometricShape] = [.freehand, .elbow, .curve]
     private static let quickShapes: [GeometricShape] = [.rectangle, .ellipse, .triangle, .diamond, .roundedRectangle]
+    private static let selectedFill = Color(referenceHex: "#484A4D")
 
     var body: some View {
-        let content = HStack(spacing: 2) {
+        let content = HStack(spacing: 0) {
             // Left group: [Shape/Freehand | Elbow arrow | Curve arrow]
-            HStack(spacing: 2) {
-                ForEach(Self.drawModeShapes, id: \.self) { shape in
-                    shapeButton(shape)
-                }
-            }
-
-            FloatingSubBarDivider(height: 24, horizontalPadding: 4)
-
-            // Center group: 5 crisp white outline quick-shape buttons
-            HStack(spacing: 2) {
-                ForEach(Self.quickShapes, id: \.self) { shape in
-                    shapeButton(shape)
-                }
-            }
-
-            FloatingSubBarDivider(height: 24, horizontalPadding: 4)
-
-            // Right group: [Line thickness/style | Color dot + chevron.down]
-            HStack(spacing: 2) {
-                Button { colorOptions = false; strokeOptions.toggle() } label: {
-                    VStack(spacing: 4) {
-                        Capsule().fill(.white).frame(width: 16, height: 1.5)
-                        Capsule().fill(.white).frame(width: 16, height: 2.5)
-                        Capsule().fill(.white).frame(width: 13, height: 3.5)
-                    }
-                    .frame(width: 36, height: 36)
-                    .background {
-                        if strokeOptions {
-                            Circle()
-                                .fill(Color(hex: "#3A3A3D"))
-                                .overlay {
-                                    Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                                }
-                        }
-                    }
-                    .frame(width: 38, height: 40)
-                }
-                .accessibilityLabel("Stricheinstellungen")
-                .goodnotesPopover(isPresented: $strokeOptions) { StrokeOptionsPopover(settings: $settings) }
-
-                Button { strokeOptions = false; colorOptions.toggle() } label: {
-                    InkColorSwatch(
-                        color: settings.color,
-                        selected: colorOptions,
-                        diameter: 24,
-                        showChevron: true
-                    )
-                    .frame(width: 38, height: 40)
-                }
-                .accessibilityLabel("Farbe und Füllung")
-                .goodnotesPopover(isPresented: $colorOptions) { InkColorPalette(settings: $settings) }
-            }
+            shapeGroup(Self.drawModeShapes)
+            FloatingSubBarDivider(height: 24, horizontalPadding: 4.5, width: 0.5)
+            // Center group: the quick shapes
+            shapeGroup(Self.quickShapes)
+            FloatingSubBarDivider(height: 24, horizontalPadding: 4.5, width: 0.5)
+            // Right group: [Line thickness/style | Colour]
+            strokeButton
+            colorButton
         }
-        .padding(.horizontal, 8)
+        .frame(width: 459)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
+        .onChange(of: popoverEpoch) { _, _ in strokeOptions = false; colorOptions = false }
 
         if showsChrome {
             content.floatingSubBarCapsule(height: 48)
         } else {
-            content.frame(height: 48)
+            content.frame(height: ReferenceLayout.floatingHeight)
         }
+    }
+
+    private func shapeGroup(_ shapes: [GeometricShape]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(shapes, id: \.self) { shape in
+                shapeButton(shape)
+            }
+        }
+    }
+
+    private var strokeButton: some View {
+        Button { colorOptions = false; strokeOptions.toggle() } label: {
+            VStack(spacing: 4) {
+                Rectangle().fill(.white.opacity(0.45)).frame(width: 16, height: 1.5)
+                Rectangle().fill(.white).frame(width: 16, height: 1.5)
+                Capsule().fill(.white.opacity(0.45)).frame(width: 16, height: 5)
+            }
+            .modifier(ShapeSlot(selected: strokeOptions, fill: Self.selectedFill))
+        }
+        .accessibilityLabel("Stricheinstellungen")
+        .goodnotesPopover(isPresented: $strokeOptions) { StrokeOptionsPopover(settings: $settings) }
+    }
+
+    private var colorButton: some View {
+        Button { strokeOptions = false; colorOptions.toggle() } label: {
+            InkColorSwatch(color: settings.color, selected: false, diameter: 20, showChevron: true)
+                .modifier(ShapeSlot(selected: colorOptions, fill: Self.selectedFill))
+        }
+        .accessibilityLabel("Farbe und Füllung")
+        .goodnotesPopover(isPresented: $colorOptions) { InkColorPalette(settings: $settings) }
     }
 
     private func shapeButton(_ shape: GeometricShape) -> some View {
         let isSelected = settings.geometricShape == shape
         return Button { settings.geometricShape = shape } label: {
             shapeGlyph(shape)
-                .frame(width: 36, height: 36)
-                .background {
-                    if isSelected {
-                        Circle()
-                            .fill(Color(hex: "#3A3A3D"))
-                            .overlay {
-                                Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
-                            }
-                    }
-                }
-                .frame(width: 38, height: 40)
+                .modifier(ShapeSlot(selected: isSelected, fill: Self.selectedFill))
         }
         .accessibilityLabel(shape.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -99,7 +78,7 @@ struct ShapeContextToolbar: View {
     @ViewBuilder
     private func shapeGlyph(_ shape: GeometricShape) -> some View {
         if OriginalAssets.image(shape.asset, in: OriginalAssets.toolbar) != nil {
-            OriginalIcon(name: shape.asset, size: 22)
+            OriginalIcon(name: shape.asset, size: 24)
         } else {
             switch shape {
             case .freehand:
@@ -133,6 +112,19 @@ struct ShapeContextToolbar: View {
                     .frame(width: 20, height: 15)
             }
         }
+    }
+}
+
+/// A 36 pt rounded square marks the selection inside the 44 pt slot.
+private struct ShapeSlot: ViewModifier {
+    let selected: Bool
+    let fill: Color
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: 36, height: 36)
+            .background(selected ? fill : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .frame(width: 44, height: 44)
     }
 }
 

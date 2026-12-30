@@ -209,45 +209,7 @@ enum NotebookCover {
     }
 
     var body: some View {
-        ZStack {
-            if OriginalAssets.library != nil {
-                FolderArtwork(color: resolvedColor, symbol: resolvedSymbol)
-            } else {
-                fallbackFolderBody
-            }
-        }
-    }
-
-    private var fallbackFolderBody: some View {
-        let tint = Color(hex: resolvedColor)
-        return ZStack {
-            FolderShape()
-                .fill(
-                    LinearGradient(
-                        colors: [tint.opacity(0.95), tint.opacity(0.78)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay {
-                    FolderShape()
-                        .stroke(.white.opacity(0.16), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 7, y: 6)
-
-            if let symbol = resolvedSymbol {
-                if symbol.hasPrefix("folder-symbols/") {
-                    OriginalIcon(name: symbol, catalog: OriginalAssets.library, size: 30)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .offset(y: 8)
-                } else {
-                    Image(systemName: symbol)
-                        .font(.system(size: 30, weight: .light))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .offset(y: 8)
-                }
-            }
-        }
+        FolderArtwork(color: resolvedColor, symbol: resolvedSymbol)
     }
 }
 

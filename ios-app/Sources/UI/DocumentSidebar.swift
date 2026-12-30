@@ -31,12 +31,13 @@ import UniformTypeIdentifiers
     static let moreMenuLabel = EditorChromeLabels.more
     static let closeSidebarLabel = "Seitenleiste schließen"
 
-    private static let drawerBackground = Color(hex: "#1C1C1E")
+    // Sampled from the original page sidebar (Display P3).
+    private static let drawerBackground = Theme.card
     private static let drawerBorder = Color(hex: "#323235")
-    private static let segmentedBackground = Color(hex: "#2A2A2D")
-    private static let segmentedActivePill = Color(hex: "#3F3F44")
-    private static let filterPillBackground = Color(hex: "#2C2C2E").opacity(0.92)
-    private static let filterPillAccent = Color(hex: "#6BB8F7")
+    private static let segmentedBackground = Color(referenceHex: "#3C3D40")
+    private static let segmentedActivePill = Color(referenceHex: "#707176")
+    private static let filterPillBackground = Color(referenceHex: "#354554")
+    private static let filterPillAccent = Color(referenceHex: "#6DB6F9")
     private static let activePageBlue = Color(hex: "#1D9BF0")
     private static let secondaryLabel = Color(hex: "#AEAEB2")
 
@@ -171,7 +172,7 @@ import UniformTypeIdentifiers
                                     GridItem(.flexible(), spacing: 20, alignment: .top),
                                     GridItem(.flexible(), alignment: .top)
                                 ],
-                                spacing: 32
+                                spacing: 64
                             ) {
                                 ForEach(Array(item.pages.enumerated()), id: \.element.id) { index, page in
                                     if !(bookmarksOnly || mode == .bookmarks) || page.bookmarked {
@@ -185,12 +186,12 @@ import UniformTypeIdentifiers
                                             HStack(spacing: 4) {
                                                 Text("\(index + 1)")
                                                     .font(.system(size: 12, weight: .regular))
-                                                    .foregroundStyle(Self.secondaryLabel)
+                                                    .foregroundStyle(.white)
                                                 Spacer()
                                                 Button { flush(); contextPage = page.id } label: {
                                                     Image(systemName: "chevron.down")
                                                         .font(.system(size: 12, weight: .medium))
-                                                        .foregroundStyle(Self.secondaryLabel)
+                                                        .foregroundStyle(.white)
                                                         .frame(width: 24, height: 18, alignment: .trailing)
                                                         .contentShape(Rectangle())
                                                 }
@@ -263,13 +264,13 @@ import UniformTypeIdentifiers
 
     private var segmentedTabBar: some View {
         HStack(spacing: 2) {
-            segmentButton(systemName: "doc", label: "Seiten", isSelected: selectedTab == 0) {
+            segmentButton(asset: "segmentedControl/file-04", label: "Seiten", isSelected: selectedTab == 0) {
                 selectedTab = 0
             }
-            segmentButton(systemName: "list.bullet", label: "Gliederung", isSelected: selectedTab == 1) {
+            segmentButton(asset: "segmentedControl/document-outline", label: "Gliederung", isSelected: selectedTab == 1) {
                 selectedTab = 1
             }
-            segmentButton(systemName: "mic", label: "Aufnahmen", isSelected: false, action: showRecordings)
+            segmentButton(asset: "segmentedControl/Transcripts", label: "Aufnahmen", isSelected: false, action: showRecordings)
         }
         .padding(2)
         .frame(height: 36)
@@ -280,10 +281,10 @@ import UniformTypeIdentifiers
         )
     }
 
-    private func segmentButton(systemName: String, label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func segmentButton(asset: String, label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 15, weight: .medium))
+            // Segmented-control art is natively 16 pt.
+            OriginalIcon(name: asset, catalog: OriginalAssets.icons, size: 16)
                 .foregroundStyle(isSelected ? .white : Color.white.opacity(0.75))
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
@@ -318,7 +319,6 @@ import UniformTypeIdentifiers
             .background(
                 Capsule()
                     .fill(Self.filterPillBackground)
-                    .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.75))
                     .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
             )
         }

@@ -5,11 +5,13 @@ import SwiftUI
 @MainActor struct LectureAudioButton: View {
     let companion: CompanionController
     let openRecordings: () -> Void
+    /// Closes the editor's popovers first; UIKit cannot present a sheet on top of one.
+    var afterPopovers: (@escaping () -> Void) -> Void = { $0() }
 
     var body: some View {
         let status = companion.indicator.snapshot
         Menu {
-            LectureMenuItems(controller: companion, openRecordings: openRecordings)
+            LectureMenuItems(controller: companion, openRecordings: openRecordings, afterPopovers: afterPopovers)
         } label: {
             OriginalIcon(name: "navbar/microphone", size: 36)
                 .frame(width: 36, height: 36)
@@ -19,7 +21,7 @@ import SwiftUI
                 }
                 .frame(width: 44, height: 44)
         } primaryAction: {
-            companion.setListening(!status.listening)
+            afterPopovers { companion.setListening(!status.listening) }
         }
         .menuStyle(.button)
         .buttonStyle(ToolbarPressStyle())
@@ -32,12 +34,13 @@ import SwiftUI
 @MainActor struct LectureMenuItems: View {
     @ObservedObject var controller: CompanionController
     let openRecordings: () -> Void
+    var afterPopovers: (@escaping () -> Void) -> Void = { $0() }
 
     var body: some View {
         Section(controller.statusMessage.isEmpty ? controller.indicator.snapshot.label : controller.statusMessage) {
             Button("Frage jetzt beantworten", systemImage: "bolt") { controller.answerLastQuestion() }
-            Button("Vorlesung", systemImage: "waveform") { controller.requestedPanel = .lecture }
-            Button("Audioaufnahmen", systemImage: "mic", action: openRecordings)
+            Button("Vorlesung", systemImage: "waveform") { afterPopovers { controller.requestedPanel = .lecture } }
+            Button("Audioaufnahmen", systemImage: "mic") { afterPopovers(openRecordings) }
             if controller.offline.stats.total > 0 {
                 Button("Jetzt senden (\(controller.offline.stats.total) wartet)", systemImage: "tray.and.arrow.up") { controller.offline.retryNow() }
             }
@@ -45,13 +48,13 @@ import SwiftUI
         Section("Auf die Seite") {
             Button("Letzte Antwort schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
             Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
-            Button("Mehrere Seiten lösen …", systemImage: "square.stack.3d.up") { controller.requestedPanel = .batch }
-            Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { controller.askingForDiagram = true }
+            Button("Mehrere Seiten lösen …", systemImage: "square.stack.3d.up") { afterPopovers { controller.requestedPanel = .batch } }
+            Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { afterPopovers { controller.askingForDiagram = true } }
             if controller.inkJobRunning { Button("Schreiben abbrechen", systemImage: "stop.circle", role: .destructive) { controller.cancelInkJob() } }
-            if !controller.explanation.isEmpty { Button("Erklärung anzeigen", systemImage: "text.bubble") { controller.showingExplanation = true } }
+            if !controller.explanation.isEmpty { Button("Erklärung anzeigen", systemImage: "text.bubble") { afterPopovers { controller.showingExplanation = true } } }
         }
         Section {
-            Button("Exam Sprint", systemImage: "graduationcap") { controller.destination = .sprint }
+            Button("Exam Sprint", systemImage: "graduationcap") { afterPopovers { controller.destination = .sprint } }
             SubjectPresetMenu {
                 controller.applyStudyContext()
                 controller.sendPageContext()
@@ -66,16 +69,16 @@ import SwiftUI
                 Button("Als .goodnotes exportieren", systemImage: "square.and.arrow.up") {
                     Task {
                         let title = "Mini-Null " + Date().formatted(date: .numeric, time: .omitted)
-                        if let url = await controller.exportGoodnotes(title: title) { controller.destination = .share(url) }
+                        if let url = await controller.exportGoodnotes(title: title) { afterPopovers { controller.destination = .share(url) } }
                     }
                 }
             } label: { Label("Teilen & Sync", systemImage: "square.and.arrow.up.on.square") }
         }
         Section {
             Menu {
-                Button("Server & Tailscale", systemImage: "network") { controller.destination = .connection }
-                Button("Gesten & Zen", systemImage: "hand.tap") { controller.destination = .gestures }
-                Button("Smart-Scan", systemImage: "doc.viewfinder") { controller.requestedPanel = .scan }
+                Button("Server & Tailscale", systemImage: "network") { afterPopovers { controller.destination = .connection } }
+                Button("Gesten & Zen", systemImage: "hand.tap") { afterPopovers { controller.destination = .gestures } }
+                Button("Smart-Scan", systemImage: "doc.viewfinder") { afterPopovers { controller.requestedPanel = .scan } }
                 Button("Zen-Modus", systemImage: "eye.slash") { controller.setZen(true) }
             } label: { Label("Einstellungen", systemImage: "gearshape") }
         }

@@ -38,10 +38,10 @@ enum PageMenuAction: String, CaseIterable {
 
 struct PageContextPopover: View {
     let action: (PageMenuAction) -> Void
-    private let popoverSurface = Color(hex: "#1C1C1E")
-    private let cardSurface = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
-    private let destructiveRed = Color(hex: "#FF453A")
+    private let popoverSurface = Theme.surface
+    private let cardSurface = Theme.card
+    private let dividerColor = Theme.divider
+    private let destructiveRed = Theme.destructive
 
     private var primaryActions: [PageMenuAction] { PageMenuAction.allCases.filter { !$0.destructive } }
     private var destructiveActions: [PageMenuAction] { PageMenuAction.allCases.filter(\.destructive) }
@@ -65,7 +65,7 @@ struct PageContextPopover: View {
                 let disabled = item == .window && !UIApplication.shared.supportsMultipleScenes
                 Button { action(item) } label: {
                     HStack(spacing: 12) {
-                        OriginalIcon(name: item.asset, catalog: item.catalog, size: 22)
+                        OriginalIcon(name: item.asset, catalog: item.catalog, size: 24)
                         Text(item.title)
                             .font(.system(size: 15))
                             .multilineTextAlignment(.leading)

@@ -13,12 +13,12 @@ struct WritingToolMenu: View {
             Text("Schreibwerkzeug").font(.system(size: 17, weight: .semibold)).frame(height: 32)
             VStack(spacing: 0) {
                 Button(action: pencil) { row("Bleistift", asset: "newToolbar/writing_tools/tools/pencil") }
-                Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 48).padding(.trailing, 14)
+                Rectangle().fill(dividerColor).frame(height: 0.5).padding(.leading, 50).padding(.trailing, 14)
                 Button(action: tape) { row(EditorChromeLabels.tape, asset: "newToolbar/writing_tools/tools/tape") }
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: 18))
             Button(action: customize) {
                 HStack(spacing: 12) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .light)).foregroundStyle(.white).frame(width: 22)
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .light)).foregroundStyle(.white).frame(width: 24)
                     Text("Werkzeugleiste anpassen").font(.system(size: 15))
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
@@ -38,7 +38,7 @@ struct WritingToolMenu: View {
     }
     private func row(_ label: String, asset: String) -> some View {
         HStack(spacing: 12) {
-            OriginalIcon(name: asset, size: 22).foregroundStyle(.white)
+            OriginalIcon(name: asset, size: 24).foregroundStyle(.white)
             Text(label).font(.system(size: 15))
             Spacer()
         }

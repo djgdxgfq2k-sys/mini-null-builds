@@ -102,7 +102,7 @@ import UIKit
         var firstInk = true
         func put(_ strokes: [PKStroke]) {
             guard !strokes.isEmpty else { return }
-            commands.appendStreaming(strokes, startsUndoGroup: firstInk); firstInk = false
+            commands.appendStreaming(AssistantInk.mark(strokes), startsUndoGroup: firstInk); firstInk = false
         }
         do {
             for try await event in socket.send(request) {
@@ -153,12 +153,12 @@ import UIKit
     @State private var dockedLeading = true
 
     private enum Palette {
-        static let drawer = Color(hex: "#1C1C1E")
+        static let drawer = Theme.surface
         static let border = Color(hex: "#323235")
         static let composer = Color(hex: "#121214")
         static let composerBorder = Color(hex: "#2E2E32")
-        static let pill = Color(hex: "#1C1C1E")
-        static let pillBorder = Color(hex: "#3A3A3D")
+        static let pill = Theme.surface
+        static let pillBorder = Theme.divider
         static let controlFill = Color(hex: "#2C2C2E")
         static let sparkleFill = Color(hex: "#1A2B45")
         static let sparkleBorder = Color(hex: "#243B5E")

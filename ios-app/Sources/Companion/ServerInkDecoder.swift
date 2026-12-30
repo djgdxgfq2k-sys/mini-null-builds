@@ -118,7 +118,7 @@ enum ServerInkDecoder {
             if abs(rx - 1) > 0.01 || abs(ry - 1) > 0.01 { sx = rx; sy = ry }
         }
         let rotation = atan2(pageTransform.b, pageTransform.a)
-        return frame.strokes.compactMap { stroke -> PKStroke? in
+        let built = frame.strokes.compactMap { stroke -> PKStroke? in
             guard stroke.points.count >= 2 else { return nil }
             let isMarker = stroke.ink == "marker"
             let base = UIColor(hex: stroke.colorHex ?? frame.colorHex)
@@ -137,5 +137,6 @@ enum ServerInkDecoder {
             return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: creationDate),
                             randomSeed: UInt32(truncatingIfNeeded: stroke.id))
         }
+        return AssistantInk.mark(built)
     }
 }

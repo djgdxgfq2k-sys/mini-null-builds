@@ -343,7 +343,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
                 }
             }
             .padding(3)
-            .background(Color(hex: "#2A2A2D"), in: Capsule())
+            .background(Theme.card, in: Capsule())
             .overlay {
                 Capsule().stroke(.white.opacity(0.08), lineWidth: 0.5)
             }
@@ -369,8 +369,8 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
             .padding(.bottom, 26)
         }
         .frame(width: 396)
-        .background(Color(hex: "#1C1C1E"))
-        .presentationBackground(Color(hex: "#1C1C1E"))
+        .background(Theme.surface)
+        .presentationBackground(Theme.surface)
         .presentationCornerRadius(28)
         .modifier(FolderPopoverPresentationSizing(fallbackHeight: 266))
         .preferredColorScheme(.dark)
@@ -405,7 +405,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
             }
             .padding(.horizontal, 14)
             .frame(height: 54)
-            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 14))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
 
             HStack(spacing: 10) {
                 Text("Hex")
@@ -430,7 +430,7 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
             }
             .padding(.horizontal, 14)
             .frame(height: 42)
-            .background(Color(hex: "#2A2A2D"), in: RoundedRectangle(cornerRadius: 12))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -511,8 +511,8 @@ private enum FolderColorPopoverTab: Int, CaseIterable, Identifiable {
             .padding(.bottom, 22)
         }
         .frame(width: 340)
-        .background(Color(hex: "#1C1C1E"))
-        .presentationBackground(Color(hex: "#1C1C1E"))
+        .background(Theme.surface)
+        .presentationBackground(Theme.surface)
         .presentationCornerRadius(28)
         .modifier(FolderPopoverPresentationSizing(fallbackHeight: 232))
         .preferredColorScheme(.dark)

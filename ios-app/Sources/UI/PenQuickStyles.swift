@@ -60,7 +60,7 @@ struct FloatingSubBarGlass: ViewModifier {
             .background {
                 ZStack {
                     Capsule().fill(.ultraThinMaterial)
-                    Capsule().fill(Color(hex: "#1C1C1E").opacity(0.92))
+                    Capsule().fill(Theme.surface.opacity(0.92))
                 }
             }
             .clipShape(Capsule())
@@ -81,11 +81,12 @@ extension View {
 struct FloatingSubBarDivider: View {
     var height: CGFloat = 26
     var horizontalPadding: CGFloat = 6
+    var width: CGFloat = 1
 
     var body: some View {
         Rectangle()
-            .fill(Color(hex: "#3A3A3D"))
-            .frame(width: 1, height: height)
+            .fill(Theme.divider)
+            .frame(width: width, height: height)
             .padding(.horizontal, horizontalPadding)
     }
 }
@@ -93,33 +94,34 @@ struct FloatingSubBarDivider: View {
 /// Row 3 for pens, pencil, highlighter, tape and Draw Shape: three stroke widths and three colour slots.
 /// Tapping the selected one again opens its popover. The tools themselves sit in the blue toolbar.
 @MainActor struct PenFloatingSubBar: View {
-    static let width: CGFloat = 272
+    static let width: CGFloat = 290
     @Binding var settings: ToolSettings
     @State private var widthPopover: Int?
     @State private var colorPopover = false
+    @Environment(\.popoverEpoch) private var popoverEpoch
 
     private var tapeSelected: Bool { settings.tool == .marker && settings.tape }
 
     var body: some View {
         HStack(spacing: 0) {
             strokeWidthGroup
-            FloatingSubBarDivider(height: 22, horizontalPadding: 8)
+            FloatingSubBarDivider(height: 22, horizontalPadding: 4.5, width: 0.5)
             InkColorSlotRow(settings: $settings, isTape: tapeSelected) {
                 if !tapeSelected { widthPopover = nil; colorPopover = true }
             }
             .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
             .goodnotesPopover(isPresented: $colorPopover) { InkColorPalette(settings: $settings) }
         }
-        .padding(.horizontal, 8)
-        .frame(height: ReferenceLayout.floatingHeight)
+        .frame(width: Self.width, height: ReferenceLayout.floatingHeight)
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
+        .onChange(of: popoverEpoch) { _, _ in widthPopover = nil; colorPopover = false }
     }
 
     private var strokeWidthGroup: some View {
         let presets = tapeSelected ? PenWidthModel.tapePresets : Array(settings.widthPresets.prefix(3))
         let currentWidth = tapeSelected ? settings.tapeWidth : settings.width
-        return HStack(spacing: 4) {
+        return HStack(spacing: 0) {
             ForEach(Array(presets.enumerated()), id: \.offset) { index, width in
                 let isSelected = abs(currentWidth - width) < 0.01
                 Button {
@@ -131,11 +133,10 @@ struct FloatingSubBarDivider: View {
                         settings.width = width
                     }
                 } label: {
-                    Capsule()
-                        .fill(Color.white)
-                        .frame(width: 18, height: strokeBarHeight(index: index, width: width))
-                        .frame(width: 36, height: 34)
-                        .background(isSelected ? Color.white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    widthGlyph(index: index)
+                        .frame(width: 37, height: 37)
+                        .background(isSelected ? Color(referenceHex: "#444648") : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Stärke \(PenWidthModel.label(points: width))")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -146,12 +147,16 @@ struct FloatingSubBarDivider: View {
         }
     }
 
-    private func strokeBarHeight(index: Int, width: CGFloat) -> CGFloat {
+    /// Highlighter and tape widths are dots, pen widths bars.
+    @ViewBuilder private func widthGlyph(index: Int) -> some View {
+        let step = min(2, max(0, index))
         if tapeSelected || settings.tool == .marker {
-            return [2.25, 4.0, 6.25][min(2, max(0, index))]
+            let diameters: [CGFloat] = [12, 21, 29]
+            Circle().fill(Color.white).frame(width: diameters[step], height: diameters[step])
+        } else {
+            let heights: [CGFloat] = [1.5, 2.75, 4.75]
+            Capsule().fill(Color.white).frame(width: 18, height: heights[step])
         }
-        let stepped: [CGFloat] = [1.5, 2.75, 4.75]
-        return stepped[min(2, max(0, index))]
     }
 }
 
@@ -171,76 +176,5 @@ struct FloatingSubBarDivider: View {
             }.goodnotesSheet().navigationTitle("Schnellzugriffsstile").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarLeading) { EditButton() }; ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } } }
         }.presentationDetents([.medium, .large])
-    }
-}
-
-/// 1:1 Goodnotes floating dark glass contextual sub-bar for the Laserpointer (Dot vs Trail + neon colors).
-@MainActor struct LaserContextToolbar: View {
-    @Binding var settings: ToolSettings
-    private let laserColors = ["#FF2D20", "#0A84FF", "#30D158", "#BF5AF2"]
-
-    var body: some View {
-        HStack(spacing: 4) {
-            modeButton(
-                title: "Punkt",
-                asset: "newToolbar/laser_pointer_dot",
-                fallbackSymbol: "dot.radiowaves.left.and.right",
-                selected: !settings.laserTrail
-            ) {
-                settings.laserTrail = false
-            }
-            modeButton(
-                title: "Linie",
-                asset: "newToolbar/laser_pointer_trail",
-                fallbackSymbol: "scribble.variable",
-                selected: settings.laserTrail
-            ) {
-                settings.laserTrail = true
-            }
-
-            FloatingSubBarDivider(height: 24, horizontalPadding: 6)
-
-            HStack(spacing: 4) {
-                ForEach(laserColors, id: \.self) { hex in
-                    let isSelected = settings.color.uppercased() == hex.uppercased()
-                    Button {
-                        settings.color = hex
-                    } label: {
-                        InkColorSwatch(color: hex, selected: isSelected, diameter: 22)
-                            .frame(width: 32, height: 36)
-                    }
-                    .accessibilityLabel("Laserfarbe \(hex)")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 45)
-        .foregroundStyle(.white)
-        .buttonStyle(.solidPlain)
-    }
-
-    private func modeButton(
-        title: String,
-        asset: String,
-        fallbackSymbol: String,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Group {
-                if OriginalAssets.image(asset, in: OriginalAssets.toolbar) != nil {
-                    OriginalIcon(name: asset, size: 22, original: true)
-                } else {
-                    Image(systemName: fallbackSymbol)
-                        .font(.system(size: 16, weight: .medium))
-                }
-            }
-            .frame(width: 38, height: 34)
-            .background(selected ? Color(hex: "#484A4D") : .clear, in: RoundedRectangle(cornerRadius: 11))
-            .frame(height: 45)
-        }
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

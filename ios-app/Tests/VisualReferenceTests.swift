@@ -17,7 +17,7 @@ import PDFKit
         }
         for shape in GeometricShape.allCases { XCTAssertNotNil(OriginalAssets.image(shape.asset, in: OriginalAssets.toolbar), "Original shape asset missing: \(shape.asset)") }
         for action in PageMenuAction.allCases { XCTAssertNotNil(OriginalAssets.image(action.asset, in: action.catalog), "Original page action asset missing: \(action.asset)") }
-        for name in ["segmentedControl/file-04", "segmentedControl/document-outline", "segmentedControl/Transcripts", "general/bookmark"] { XCTAssertNotNil(OriginalAssets.image(name, in: OriginalAssets.icons), "Original sidebar asset missing: \(name)") }
+        for name in ["segmentedControl/file-04", "segmentedControl/document-outline", "segmentedControl/Transcripts", "general/bookmark", "editor/palette", "alertsAndFeedback/bell-01", "layout/grid-01", "general/filter-lines", "general/cloud-blank-01"] { XCTAssertNotNil(OriginalAssets.image(name, in: OriginalAssets.icons), "Original sidebar asset missing: \(name)") }
         for name in ["files/file-06", "images/image-01", "images/camera-01", "general/download-01", "arrows/arrow-square-right"] { XCTAssertNotNil(OriginalAssets.image(name, in: OriginalAssets.icons), "Original document action asset missing: \(name)") }
         XCTAssertNotNil(OriginalAssets.image("newDocumentPopover/scan-document", in: OriginalAssets.toolbar))
         for name in ["toolbar/tool_ballpen_selected_alternate", "toolbar/tool_fountainpen_selected_alternate", "toolbar/tool_brushpen_selected_alternate", "toolbar/tool_eraser_selected_alternate", "toolbar/tool_segment_eraser_selected_alternate", "toolbar/tool_object_eraser_selected_alternate", "toolbar/tool_hb_pencil"] { XCTAssertNotNil(OriginalAssets.image(name, in: OriginalAssets.icons), name) }
@@ -34,6 +34,20 @@ import PDFKit
         store.open(book.id)
         await capture("editor-1180x820", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
         await capture("editor-portrait", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 820, height: 1180), topInset: 34)
+        let savedSettings = ToolSettingsStore.load()
+        defer { ToolSettingsStore.save(savedSettings) }
+        let editorStates: [(String, EditorTool, Bool)] = [("eraser", .eraser, false), ("laser", .laser, false), ("lasso", .lasso, false), ("read-only", .pen, true)]
+        for (name, tool, readOnly) in editorStates {
+            var state = savedSettings; state.tool = tool; state.readOnly = readOnly
+            ToolSettingsStore.save(state)
+            await capture("editor-\(name)", view: EditorView(bookID: book.id).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        }
+        ToolSettingsStore.save(savedSettings)
+        // A fresh library holds the subject folders; one is a favourite to show the red star.
+        let subject = try XCTUnwrap(store.items.first(where: { $0.folder }))
+        store.toggleFavorite(subject.id)
+        await capture("library-subject-folders", view: LibraryView().environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
+        store.toggleFavorite(subject.id)
         await capture("folder-creation", view: FolderCreationView { _, _, _ in }, size: CGSize(width: 1180, height: 820), topInset: 34)
         await capture("folder-over-library", view: LibraryView(showFolderCreation: true).environmentObject(store), size: CGSize(width: 1180, height: 820), topInset: 34)
         let school = try XCTUnwrap(store.add(title: "Schule", folder: true))
@@ -45,7 +59,7 @@ import PDFKit
         await capture("ink-swatches", view: HStack(spacing: 24) { ForEach(Theme.inks, id: \.self) { color in Circle().fill(Color(hex: color)).frame(width: 20, height: 20) } }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.pill), size: CGSize(width: 264, height: 45))
         await capture("ink-palette", view: InkColorPalette(settings: .constant(ToolSettings())), size: CGSize(width: 410, height: 336))
         var shapes = ToolSettings(); shapes.tool = .geometry; shapes.color = "#FFFFFF"; shapes.fillShapes = true
-        await capture("shape-toolbar", view: ShapeContextToolbar(settings: .constant(shapes)).goodnotesPill(), size: CGSize(width: 459, height: 45))
+        await capture("shape-toolbar", view: ShapeContextToolbar(settings: .constant(shapes), showsChrome: false).goodnotesPill(), size: CGSize(width: 459, height: 45))
         await capture("shape-color", view: InkColorPalette(settings: .constant(shapes)), size: CGSize(width: 410, height: 479))
         await capture("stroke-settings", view: StrokeOptionsPopover(settings: .constant(shapes)), size: CGSize(width: 320, height: 289))
         await capture("new-document-menu", view: NewDocumentPopover(notebook: {}, whiteboard: {}, importFile: {}, quickNote: {}, scan: {}, image: {}, camera: {}, folder: {}), size: CGSize(width: 320, height: 500))

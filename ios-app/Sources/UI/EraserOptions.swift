@@ -6,6 +6,7 @@ struct EraserContextToolbar: View {
     let clearPage: () -> Void
     @State private var typePopover = false
     @State private var advanced = false
+    @Environment(\.popoverEpoch) private var popoverEpoch
     private var typeName: String { settings.eraserStyle == .stroke ? "Strich" : (settings.eraserStyle == .precision ? "Präzision" : "Standard") }
     private var typeAsset: String { "newToolbar/eraser/eraser_" + (settings.eraserStyle == .stroke ? "stroke" : (settings.eraserStyle == .precision ? "precision" : "standard")) }
     var body: some View {
@@ -19,22 +20,46 @@ struct EraserContextToolbar: View {
                     Text(typeName).font(.system(size: 15))
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
                 }
-                .frame(width: 118, height: 36).background(Color(hex: "#3A3A3D"), in: RoundedRectangle(cornerRadius: 13.5))
+                .frame(width: 118, height: 36).background(Theme.divider, in: RoundedRectangle(cornerRadius: 13.5))
             }.accessibilityLabel("Radierertyp")
                 .goodnotesPopover(isPresented: $typePopover, arrowEdge: .top) { ToolOptionsView(tool: .eraser, settings: $settings) }
+            .padding(.leading, 3)
             Button {
                 typePopover = false
                 advanced.toggle()
-            } label: { OriginalIcon(name: "newToolbar/toggles-some", size: 24).foregroundStyle(.white).frame(width: 48, height: 45) }.accessibilityLabel("Erweiterte Einstellungen")
+            } label: { OriginalIcon(name: "newToolbar/toggles-some", size: 24).foregroundStyle(.white).frame(width: 44, height: 45) }
+                .accessibilityLabel("Erweiterte Einstellungen")
                 .goodnotesPopover(isPresented: $advanced, arrowEdge: .top) { EraserAdvancedOptions(settings: $settings) { advanced = false; clearPage() } }
-            ForEach(0..<3) { index in
-                let name = ["small", "medium", "large"][index]
-                Button { settings.eraserSize = index } label: {
-                    OriginalIcon(name: "newToolbar/eraser_size/eraser_" + name + (settings.eraserSize == index ? "_selected" : ""), size: [18.0, 26.0, 34.0][index], original: true)
-                        .frame(width: [40.0, 44.0, 48.0][index], height: 45)
-                }.accessibilityLabel(["Kleiner Radierer", "Mittlerer Radierer", "Großer Radierer"][index]).accessibilityAddTraits(settings.eraserSize == index ? .isSelected : [])
-            }
-        }.padding(.horizontal, 8).frame(width: 316, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
+                .padding(.leading, 3.5)
+            sizeButton(0, label: "Kleiner Radierer", art: 24, slot: 44)
+            sizeButton(1, label: "Mittlerer Radierer", art: 36, slot: 56).padding(.leading, 2)
+            // Native 72 pt art in a 45 pt pill: the large size is clipped, as in the original.
+            sizeButton(2, label: "Großer Radierer", art: 72, slot: 72).padding(.leading, 10.5)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 362, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
+        .onChange(of: popoverEpoch) { _, _ in typePopover = false; advanced = false }
+    }
+
+    private func sizeButton(_ index: Int, label: String, art: CGFloat, slot: CGFloat) -> some View {
+        let selected = settings.eraserSize == index
+        return Button { settings.eraserSize = index } label: {
+            sizeArt(index, selected: selected, size: art).frame(width: slot, height: 45)
+        }
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func sizeArt(_ index: Int, selected: Bool, size: CGFloat) -> some View {
+        let name = "newToolbar/eraser_size/eraser_" + ["small", "medium", "large"][index] + (selected ? "_selected" : "")
+        if OriginalAssets.image(name, in: OriginalAssets.toolbar) != nil {
+            OriginalIcon(name: name, size: size, original: true)
+        } else {
+            let diameter: CGFloat = [24, 28.5, 64][index]
+            Circle().fill(Color.white)
+                .overlay { if selected { Circle().strokeBorder(Color(referenceHex: "#0072CD"), lineWidth: 4) } }
+                .frame(width: diameter, height: diameter)
+        }
     }
 }
 
@@ -127,13 +152,13 @@ struct EraserAdvancedOptions: View {
     }
     private func filter(_ title: String, asset: String, value: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
-            OriginalIcon(name: "newToolbar/writing_tools/tools/" + asset, size: 22).foregroundStyle(.white)
+            OriginalIcon(name: "newToolbar/writing_tools/tools/" + asset, size: 24).foregroundStyle(.white)
             Toggle(title, isOn: value).tint(toggleTint)
         }.padding(.horizontal, 16).frame(height: 48)
     }
     private func systemFilter(_ title: String, symbol: String, value: Binding<Bool>) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .light)).foregroundStyle(.white).frame(width: 22)
+            Image(systemName: symbol).font(.system(size: 17, weight: .light)).foregroundStyle(.white).frame(width: 24)
             Toggle(title, isOn: value).tint(toggleTint)
         }.padding(.horizontal, 16).frame(height: 48)
     }

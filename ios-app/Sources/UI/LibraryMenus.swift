@@ -146,7 +146,7 @@ private extension View {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .fill(.ultraThinMaterial)
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(Color(hex: "#1C1C1E").opacity(0.76))
+                        .fill(Theme.surface.opacity(0.76))
                 }
             }
             .overlay {
@@ -174,9 +174,9 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
     let onNavigateTrash: () -> Void
     let onSelectSheet: (LibraryProfileSheet) -> Void
 
-    private let surfaceColor = Color(hex: "#1C1C1E")
-    private let cardColor = Color(hex: "#2A2A2D")
-    private let dividerColor = Color(hex: "#3A3A3D")
+    private let surfaceColor = Theme.surface
+    private let cardColor = Theme.card
+    private let dividerColor = Theme.divider
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -194,7 +194,7 @@ enum LibraryProfileSheet: String, CaseIterable, Identifiable {
                         .lineLimit(1)
                     Text("Lokal")
                         .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Color(hex: "#1C1C1E"))
+                        .foregroundStyle(Theme.surface)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(.white, in: Capsule())

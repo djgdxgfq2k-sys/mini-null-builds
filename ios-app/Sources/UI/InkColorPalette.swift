@@ -34,13 +34,17 @@ struct InkColorSwatch: View {
     var diameter: CGFloat = 24
     var showChevron: Bool = false
     var showHaloWhenSelected: Bool = true
+    /// The third row's selection: a plain ring with a chevron instead of halo and tick.
+    var ring: Color? = nil
 
     private var uiColor: UIColor { UIColor(hex: color) }
     private var glyphColor: Color { uiColor.isLight ? Color.black.opacity(0.85) : .white }
 
     var body: some View {
         ZStack {
-            if selected && showHaloWhenSelected {
+            if let ring {
+                if selected { Circle().fill(ring).frame(width: diameter + 10, height: diameter + 10) }
+            } else if selected && showHaloWhenSelected {
                 Circle()
                     .fill(Color(hex: color).opacity(0.28))
                     .frame(width: diameter + 10, height: diameter + 10)
@@ -55,9 +59,9 @@ struct InkColorSwatch: View {
                     Circle()
                         .strokeBorder(Color.white.opacity(uiColor.isVeryDark ? 0.22 : 0.08), lineWidth: 0.75)
                 }
-            if showChevron {
+            if showChevron || (selected && ring != nil) {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: ring == nil ? 9 : 8, weight: .bold))
                     .foregroundStyle(glyphColor)
             } else if selected {
                 Image(systemName: "checkmark")
@@ -113,13 +117,14 @@ struct InkColorSlotRow: View {
     private var active: String { isTape ? settings.tapeColor : settings.color }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(slots, id: \.self) { color in
                 let selected = active == color
                 Button {
                     if selected { openPalette() } else if isTape { settings.tapeColor = color } else { settings.color = color }
                 } label: {
-                    InkColorSwatch(color: color, selected: selected, diameter: 22).frame(width: 36, height: 36)
+                    InkColorSwatch(color: color, selected: selected, diameter: 20, ring: Color(referenceHex: "#484A4D"))
+                        .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Farbe \(color)")
                 .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
@@ -162,10 +167,10 @@ struct InkColorSlotRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button { custom = Color(hex: settings.color); customSheet = true } label: {
-                    OriginalIcon(name: "newToolbar/tool_settings", size: 22).frame(width: 38, height: 38).background(Color(hex: "#2A2A2D"), in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
+                    OriginalIcon(name: "newToolbar/tool_settings", size: 24).frame(width: 38, height: 38).background(Theme.card, in: Circle()).overlay { Circle().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) }
                 }.accessibilityLabel("Eigene Farbe auswählen")
                 Spacer(minLength: 0); Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength: 0)
-                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.system(size: 15, weight: .medium)).padding(.horizontal, 14).frame(height: 36).background(Color(hex: "#2A2A2D"), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
+                Button { editing.toggle(); if editing { tab = 1 } } label: { Text(editing ? "Fertig" : "Bearbeiten").font(.system(size: 15, weight: .medium)).padding(.horizontal, 14).frame(height: 36).background(Theme.card, in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.75) } }
             }.padding(.horizontal, 14).padding(.vertical, 10)
             Picker("Farbpalette", selection: $tab) { Text("Voreinstellungen").tag(0); Text("Angepasst").tag(1); Text("Vorherige").tag(2) }.pickerStyle(.segmented).frame(height: 32).padding(.horizontal, 25).padding(.top, 12)
             ScrollView {
