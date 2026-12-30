@@ -132,10 +132,14 @@ import XCTest
         return PKStroke(ink: PKInk(.pen, color: .black), path: path, transform: .identity, mask: nil, randomSeed: seed)
     }
 
+    private func components(_ color: UIColor) -> [CGFloat] {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return [red, green, blue, alpha]
+    }
+
     private func assertEqualColors(_ actual: UIColor, _ expected: UIColor, _ message: String, file: StaticString = #filePath, line: UInt = #line) {
-        var a: [CGFloat] = [0, 0, 0, 0], b: [CGFloat] = [0, 0, 0, 0]
-        actual.getRed(&a[0], green: &a[1], blue: &a[2], alpha: &a[3])
-        expected.getRed(&b[0], green: &b[1], blue: &b[2], alpha: &b[3])
+        let a = components(actual), b = components(expected)
         for channel in 0..<3 { XCTAssertEqual(a[channel], b[channel], accuracy: 0.03, message, file: file, line: line) }
     }
 }
