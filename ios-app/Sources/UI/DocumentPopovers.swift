@@ -9,52 +9,44 @@ struct PageAddPopover: View {
     init(currentPaper: String = "grid", paperColor: String = "#FFFFFF", importMedia: @escaping (PageMediaKind, Int) -> Void = { _, _ in }, insert: @escaping (String, Int) -> Void) { self.currentPaper = currentPaper; self.paperColor = paperColor; self.importMedia = importMedia; self.insert = insert }
     private var papers: [(String, String)] { [(currentPaper, "Aktuelle Vorlage"), ("lined", "Liniert schmal"), ("wide", "Liniert breit")] }
     var body: some View {
-        VStack(spacing: 0) {
-            Text("Seite hinzufügen")
-                .font(.reference(17, .semibold)).referenceTracking(17)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 63)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ReferenceSegmentedControl(titles: ["Vor dieser", "Nach dieser", "Letzte Seite"], selection: $position, height: 32, font: .reference(12))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15)
-                            .frame(height: 18)
-                        Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
-                            .font(.reference(12))
-                            .foregroundStyle(PopoverPalette.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 15.5)
-                    HStack(alignment: .top, spacing: 33) {
-                        ForEach(papers, id: \.1) { paper, title in
-                            templateCard(paper: paper, title: title)
-                        }
-                    }
-                    .padding(.leading, 4.5)
-                    .padding(.top, 15.5)
-                    VStack(spacing: 0) {
-                        mediaRow(.templates, "Mehr Vorlagen …", asset: "files/file-04", height: 52)
-                        mediaDivider
-                        mediaRow(.photos, "Bild", asset: "images/image-01")
-                        mediaDivider
-                        mediaRow(.scan, "Dokumente scannen", asset: "newDocumentPopover/scan-document", catalog: OriginalAssets.toolbar, enabled: DocumentMediaPDF.canScan)
-                        mediaDivider
-                        mediaRow(.camera, "Foto aufnehmen", asset: "images/camera-01", enabled: DocumentMediaPDF.canUseCamera)
-                        mediaDivider
-                        mediaRow(.pdf, "Importieren", asset: "general/download-01")
-                    }
-                    .background(PopoverPalette.addPageCard, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
-                    .padding(.top, 26.5)
+        PopoverScrollScaffold(title: "Seite hinzufügen", fadeHeight: 63) {
+            VStack(alignment: .leading, spacing: 0) {
+                ReferenceSegmentedControl(titles: ["Vor dieser", "Nach dieser", "Letzte Seite"], selection: $position, height: 32, font: .reference(12))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15)
+                        .frame(height: 18)
+                    Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
+                        .font(.reference(12))
+                        .foregroundStyle(PopoverPalette.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.leading, 16)
-                .padding(.trailing, 15.5)
-                .padding(.top, 0.5)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 8)
+                .padding(.top, 15.5)
+                HStack(alignment: .top, spacing: 33) {
+                    ForEach(papers, id: \.1) { paper, title in
+                        templateCard(paper: paper, title: title)
+                    }
+                }
+                .padding(.leading, 4.5)
+                .padding(.top, 15.5)
+                VStack(spacing: 0) {
+                    mediaRow(.templates, "Mehr Vorlagen …", asset: "files/file-04", height: 52)
+                    mediaDivider
+                    mediaRow(.photos, "Bild", asset: "images/image-01")
+                    mediaDivider
+                    mediaRow(.scan, "Dokumente scannen", asset: "newDocumentPopover/scan-document", catalog: OriginalAssets.toolbar, enabled: DocumentMediaPDF.canScan)
+                    mediaDivider
+                    mediaRow(.camera, "Foto aufnehmen", asset: "images/camera-01", enabled: DocumentMediaPDF.canUseCamera)
+                    mediaDivider
+                    mediaRow(.pdf, "Importieren", asset: "general/download-01")
+                }
+                .background(PopoverPalette.addPageCard, in: RoundedRectangle(cornerRadius: PopoverPalette.cardRadius, style: .continuous))
+                .padding(.top, 26.5)
             }
-            .scrollIndicators(.hidden)
+            .padding(.leading, 16)
+            .padding(.trailing, 15.5)
+            .padding(.top, 0.5)
+            .padding(.bottom, 10)
         }
         .frame(width: 390)
         .frame(idealHeight: 650, maxHeight: 650)
@@ -105,6 +97,50 @@ private struct PopoverDivider: View {
     }
 }
 
+/// Popover body whose content scrolls under the title and fades out there. At rest nothing sits under the fade.
+private struct PopoverScrollScaffold<Content: View>: View {
+    let title: String
+    var headerHeight: CGFloat = 63
+    /// Reaches down to the first content at rest, so the resting picture is untouched.
+    let fadeHeight: CGFloat
+    var startsAtBottom: Bool = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ScrollView {
+                content.padding(.top, headerHeight)
+            }
+            .scrollIndicators(.hidden)
+            .defaultScrollAnchor(startsAtBottom ? .bottom : .top)
+            fade
+            Text(title)
+                .font(.reference(17, .semibold)).referenceTracking(17)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: headerHeight)
+                // Swallows taps so rows scrolled under the title cannot be hit.
+                .contentShape(Rectangle())
+                .onTapGesture {}
+        }
+    }
+
+    private var fade: some View {
+        let surface: Color = PopoverPalette.surface
+        let stops: [Gradient.Stop] = [
+            Gradient.Stop(color: surface.opacity(0.92), location: 0),
+            Gradient.Stop(color: surface.opacity(0.87), location: 0.3),
+            Gradient.Stop(color: surface.opacity(0.67), location: 0.47),
+            Gradient.Stop(color: surface.opacity(0.4), location: 0.6),
+            Gradient.Stop(color: surface.opacity(0.22), location: 0.75),
+            Gradient.Stop(color: surface.opacity(0), location: 1)
+        ]
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+            .frame(height: fadeHeight)
+            .allowsHitTesting(false)
+    }
+}
+
 /// What the audience sees while presenting. Remembered; no external-display output reads it yet.
 enum PresentationMirrorMode: String, CaseIterable {
     case screen, pageCrop, fullPage
@@ -147,75 +183,65 @@ struct ExportPopover: View {
     @AppStorage("nullmini.presentationMode") private var presentationMode: PresentationMirrorMode = .pageCrop
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(Self.title)
-                .font(.reference(17, .semibold)).referenceTracking(17)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 63)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 27) {
-                    section(title: "Zusammenarbeit") {
-                        if shareLink != nil || exportOriginal != nil || exportRange != nil {
-                            Menu {
-                                Button("Als NullMini-Notizbuch teilen", action: exportNative)
-                                if let shareLink {
-                                    Button("Link/Kopie teilen", action: shareLink)
-                                }
-                                if let exportRange {
-                                    Button("Seiten auswählen …", action: exportRange)
-                                }
-                                if let exportOriginal {
-                                    Button("Unverändertes Goodnotes-Original", action: exportOriginal)
-                                }
-                            } label: {
-                                shareRow
+        PopoverScrollScaffold(title: Self.title, fadeHeight: 90, startsAtBottom: startsAtBottom) {
+            VStack(alignment: .leading, spacing: 27) {
+                section(title: "Zusammenarbeit") {
+                    if shareLink != nil || exportOriginal != nil || exportRange != nil {
+                        Menu {
+                            Button("Als NullMini-Notizbuch teilen", action: exportNative)
+                            if let shareLink {
+                                Button("Link/Kopie teilen", action: shareLink)
                             }
-                        } else {
-                            Button(action: exportNative) {
-                                shareRow
+                            if let exportRange {
+                                Button("Seiten auswählen …", action: exportRange)
                             }
-                        }
-                    }
-
-                    section(title: "Export") {
-                        Button(action: exportPage) {
-                            actionRow(asset: "document/export-page", icon: "arrow.up.doc", title: "Diese Seite exportieren")
-                        }
-                        insetDivider
-                        Button(action: exportAll) {
-                            actionRow(asset: "document/export-document", icon: "arrow.up.square", title: "Alle exportieren")
-                        }
-                        insetDivider
-                        if let printPage {
-                            Menu {
-                                Button("Diese Seite drucken", action: printPage)
-                                Button("Alles drucken", action: printDocument)
-                            } label: {
-                                actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
+                            if let exportOriginal {
+                                Button("Unverändertes Goodnotes-Original", action: exportOriginal)
                             }
-                        } else {
-                            Button(action: printDocument) {
-                                actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
-                            }
+                        } label: {
+                            shareRow
                         }
-                    }
-
-                    section(title: "Präsentationsmodus") {
-                        presentationRow(.screen, asset: "document/presentation-screen", icon: "display", title: "Gesamten Bildschirm spiegeln", subtitle: "Publikum sieht, was der\nPräsentierende sieht")
-                        insetDivider
-                        presentationRow(.pageCrop, asset: "document/presentation-userview", icon: "rectangle.on.rectangle", title: "Seitenausschnitt spiegeln", subtitle: "Publikum sieht die\nBenutzeroberfläche nicht")
-                        insetDivider
-                        presentationRow(.fullPage, asset: "document/presentation-page", icon: "doc.richtext", title: "Volle Seite spiegeln", subtitle: "Publikum sieht Benutzer-\noberfläche und Zoom nicht")
+                    } else {
+                        Button(action: exportNative) {
+                            shareRow
+                        }
                     }
                 }
-                .padding(.horizontal, 15.5)
-                .padding(.top, 27)
-                .padding(.bottom, 18)
+
+                section(title: "Export") {
+                    Button(action: exportPage) {
+                        actionRow(asset: "document/export-page", icon: "arrow.up.doc", title: "Diese Seite exportieren")
+                    }
+                    insetDivider
+                    Button(action: exportAll) {
+                        actionRow(asset: "document/export-document", icon: "arrow.up.square", title: "Alle exportieren")
+                    }
+                    insetDivider
+                    if let printPage {
+                        Menu {
+                            Button("Diese Seite drucken", action: printPage)
+                            Button("Alles drucken", action: printDocument)
+                        } label: {
+                            actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
+                        }
+                    } else {
+                        Button(action: printDocument) {
+                            actionRow(asset: "mediaAndDevices/printer", icon: "printer", title: "Drucken", chevron: true)
+                        }
+                    }
+                }
+
+                section(title: "Präsentationsmodus") {
+                    presentationRow(.screen, asset: "document/presentation-screen", icon: "display", title: "Gesamten Bildschirm spiegeln", subtitle: "Publikum sieht, was der\nPräsentierende sieht")
+                    insetDivider
+                    presentationRow(.pageCrop, asset: "document/presentation-userview", icon: "rectangle.on.rectangle", title: "Seitenausschnitt spiegeln", subtitle: "Publikum sieht die\nBenutzeroberfläche nicht")
+                    insetDivider
+                    presentationRow(.fullPage, asset: "document/presentation-page", icon: "doc.richtext", title: "Volle Seite spiegeln", subtitle: "Publikum sieht Benutzer-\noberfläche und Zoom nicht")
+                }
             }
-            .scrollIndicators(.hidden)
-            .defaultScrollAnchor(startsAtBottom ? .bottom : .top)
+            .padding(.horizontal, 15.5)
+            .padding(.top, 27)
+            .padding(.bottom, 15)
         }
         .frame(width: PopoverPalette.width)
         .frame(idealHeight: 666, maxHeight: 666)
@@ -366,213 +392,205 @@ struct DocumentMorePopover: View {
         static let width: CGFloat = 325
         static let height: CGFloat = 667
         static let row: CGFloat = 52
-        static let pageRow: CGFloat = 67
+        static let pageRow: CGFloat = 67.5
         static let header: CGFloat = 63
         static let card: CGFloat = 24
     }
     private var cardShape: RoundedRectangle { RoundedRectangle(cornerRadius: Metrics.card, style: .continuous) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text(Self.title)
-                .font(.reference(17, .semibold)).referenceTracking(17)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: Metrics.header)
+        PopoverScrollScaffold(title: Self.title, headerHeight: Metrics.header, fadeHeight: 80) {
+            VStack(alignment: .leading, spacing: 21) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        Text("Seite „\(pageNumber)“")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                        pageThumbnailPreview
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: Metrics.pageRow)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 21) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 12) {
-                            Text("Seite „\(pageNumber)“")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(.white)
-                            Spacer(minLength: 0)
-                            pageThumbnailPreview
+                    divider(full: true)
+
+                    Button(action: bookmark) {
+                        systemRow(
+                            icon: bookmarked ? "bookmark.fill" : "bookmark",
+                            title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
+                            asset: bookmarked ? nil : "general/bookmark"
+                        )
+                    }
+                    divider()
+
+                    Button { pageAction(.copy) } label: {
+                        systemRow(icon: "doc.on.doc", title: "Seite kopieren", asset: "thumbnails/copy", catalog: OriginalAssets.toolbar)
+                    }
+                    divider()
+
+                    Menu {
+                        Button("90° nach rechts") { rotatePage(1) }
+                        Button("180°") { rotatePage(2) }
+                        Button("90° nach links") { rotatePage(-1) }
+                    } label: {
+                        systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true, asset: "thumbnails/rotate", catalog: OriginalAssets.toolbar)
+                    }
+                    divider()
+
+                    Button { pageAction(.outline) } label: {
+                        systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline", catalog: OriginalAssets.toolbar)
+                    }
+                    divider()
+
+                    if let openTemplatePicker {
+                        Button(action: openTemplatePicker) {
+                            systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
                         }
-                        .padding(.horizontal, 16)
-                        .frame(height: Metrics.pageRow)
-
-                        divider(full: true)
-
-                        Button(action: bookmark) {
-                            systemRow(
-                                icon: bookmarked ? "bookmark.fill" : "bookmark",
-                                title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
-                                asset: bookmarked ? nil : "general/bookmark"
-                            )
-                        }
-                        divider()
-
-                        Button { pageAction(.copy) } label: {
-                            systemRow(icon: "doc.on.doc", title: "Seite kopieren", asset: "thumbnails/copy", catalog: OriginalAssets.toolbar)
-                        }
-                        divider()
-
+                    } else {
                         Menu {
-                            Button("90° nach rechts") { rotatePage(1) }
-                            Button("180°") { rotatePage(2) }
-                            Button("90° nach links") { rotatePage(-1) }
+                            Button("Leer") { changeTemplate("blank") }
+                            Button("Kariert") { changeTemplate("grid") }
+                            Button("Gepunktet") { changeTemplate("dotted") }
+                            Button("Liniert schmal") { changeTemplate("lined") }
+                            Button("Liniert breit") { changeTemplate("wide") }
                         } label: {
-                            systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true, asset: "thumbnails/rotate", catalog: OriginalAssets.toolbar)
+                            systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
                         }
-                        divider()
+                    }
+                    divider()
 
-                        Button { pageAction(.outline) } label: {
-                            systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline", catalog: OriginalAssets.toolbar)
-                        }
-                        divider()
+                    Button {
+                        pageInput = "\(pageNumber)"
+                        goingToPage = true
+                    } label: {
+                        systemRow(
+                            icon: "arrow.right.square",
+                            title: "Gehe zu Seite",
+                            trailingText: "(1 – \(pageCount))",
+                            asset: "arrows/arrow-square-right"
+                        )
+                    }
+                }
+                .padding(.bottom, 1.5)
+                .background(PopoverPalette.card, in: cardShape)
 
-                        if let openTemplatePicker {
-                            Button(action: openTemplatePicker) {
-                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
+                VStack(alignment: .leading, spacing: 11) {
+                    sectionTitle(Self.clearSectionTitle)
+
+                    VStack(spacing: 0) {
+                        Menu {
+                            ForEach(ClearKind.allCases) { kind in
+                                Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
                             }
-                        } else {
-                            Menu {
-                                Button("Leer") { changeTemplate("blank") }
-                                Button("Kariert") { changeTemplate("grid") }
-                                Button("Gepunktet") { changeTemplate("dotted") }
-                                Button("Liniert schmal") { changeTemplate("lined") }
-                                Button("Liniert breit") { changeTemplate("wide") }
-                            } label: {
-                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
-                            }
-                        }
-                        divider()
-
-                        Button {
-                            pageInput = "\(pageNumber)"
-                            goingToPage = true
                         } label: {
+                            HStack(spacing: 0) {
+                                ObjectClearIcon()
+                                    .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                    .frame(width: 20, height: 20)
+                                    .frame(width: 24, height: 24)
+                                Text("Bestimmte Objekte löschen")
+                                    .font(.reference(15)).referenceTracking(15)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .padding(.leading, 15.5)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(PopoverPalette.chevron)
+                            }
+                            .padding(.leading, 15)
+                            .padding(.trailing, 16)
+                            .frame(height: Metrics.row)
+                            .contentShape(Rectangle())
+                        }
+
+                        divider()
+
+                        Button { pageAction(.clear) } label: {
                             systemRow(
-                                icon: "arrow.right.square",
-                                title: "Gehe zu Seite",
-                                trailingText: "(1 – \(pageCount))",
-                                asset: "arrows/arrow-square-right"
+                                icon: "eraser",
+                                title: "Seite leeren",
+                                tint: PopoverPalette.destructive,
+                                asset: "files/file-x-03"
                             )
+                        }
+
+                        if canDeletePage {
+                            divider()
+                            Button { pageAction(.trash) } label: {
+                                systemRow(
+                                    icon: "trash",
+                                    title: "Seite in den Papierkorb legen",
+                                    tint: PopoverPalette.destructive,
+                                    asset: "thumbnails/trash",
+                                    catalog: OriginalAssets.toolbar
+                                )
+                            }
                         }
                     }
                     .background(PopoverPalette.card, in: cardShape)
-
-                    VStack(alignment: .leading, spacing: 11) {
-                        sectionTitle(Self.clearSectionTitle)
-
-                        VStack(spacing: 0) {
-                            Menu {
-                                ForEach(ClearKind.allCases) { kind in
-                                    Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
-                                }
-                            } label: {
-                                HStack(spacing: 0) {
-                                    ObjectClearIcon()
-                                        .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                        .frame(width: 20, height: 20)
-                                        .frame(width: 24, height: 24)
-                                    Text("Bestimmte Objekte löschen")
-                                        .font(.reference(15)).referenceTracking(15)
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                        .padding(.leading, 15.5)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(PopoverPalette.chevron)
-                                }
-                                .padding(.leading, 15)
-                                .padding(.trailing, 16)
-                                .frame(height: Metrics.row)
-                                .contentShape(Rectangle())
-                            }
-
-                            divider()
-
-                            Button { pageAction(.clear) } label: {
-                                systemRow(
-                                    icon: "eraser",
-                                    title: "Seite leeren",
-                                    tint: PopoverPalette.destructive,
-                                    asset: "files/file-x-03"
-                                )
-                            }
-
-                            if canDeletePage {
-                                divider()
-                                Button { pageAction(.trash) } label: {
-                                    systemRow(
-                                        icon: "trash",
-                                        title: "Seite in den Papierkorb legen",
-                                        tint: PopoverPalette.destructive,
-                                        asset: "thumbnails/trash",
-                                        catalog: OriginalAssets.toolbar
-                                    )
-                                }
-                            }
-                        }
-                        .background(PopoverPalette.card, in: cardShape)
-                    }
-
-                    if let tools { toolsSection(tools) }
-
-                    VStack(alignment: .leading, spacing: 11) {
-                        sectionTitle(Self.documentOptionsSectionTitle)
-
-                        VStack(spacing: 0) {
-                            Button { pageAction(.after) } label: {
-                                systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
-                            }
-                            divider()
-                            Button(action: rename) {
-                                systemRow(icon: "pencil", title: "Umbenennen")
-                            }
-                            if let study {
-                                divider()
-                                Button(action: study) {
-                                    systemRow(icon: "rectangle.stack", title: "Lernen")
-                                }
-                            }
-                            if let present {
-                                divider()
-                                Button(action: present) {
-                                    systemRow(icon: "play.rectangle", title: "Präsentieren")
-                                }
-                            }
-                            divider()
-                            Button(action: customizeToolbar) {
-                                systemRow(icon: "slider.horizontal.3", title: "Werkzeugleiste anpassen")
-                            }
-                            divider()
-                            Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly)
-                                .toggleStyle(.reference)
-                                .font(.reference(15))
-                                .padding(.horizontal, 16)
-                                .frame(height: Metrics.row)
-                            divider()
-                            Toggle("Mit Finger zeichnen", isOn: finger)
-                                .toggleStyle(.reference)
-                                .font(.reference(15))
-                                .padding(.horizontal, 16)
-                                .frame(height: Metrics.row)
-                            if let horizontalPaging {
-                                divider()
-                                Toggle("Horizontales Blättern", isOn: horizontalPaging)
-                                    .toggleStyle(.reference)
-                                    .font(.reference(15))
-                                    .padding(.horizontal, 16)
-                                    .frame(height: Metrics.row)
-                            }
-                            divider()
-                            Button(action: report) {
-                                systemRow(icon: "info.circle", title: "Importbericht")
-                            }
-                        }
-                        .background(PopoverPalette.card, in: cardShape)
-                    }
                 }
-                .padding(.horizontal, 16.25)
-                .padding(.top, 17)
-                .padding(.bottom, 18)
+
+                if let tools { toolsSection(tools) }
+
+                VStack(alignment: .leading, spacing: 11) {
+                    sectionTitle(Self.documentOptionsSectionTitle)
+
+                    VStack(spacing: 0) {
+                        Button { pageAction(.after) } label: {
+                            systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
+                        }
+                        divider()
+                        Button(action: rename) {
+                            systemRow(icon: "pencil", title: "Umbenennen")
+                        }
+                        if let study {
+                            divider()
+                            Button(action: study) {
+                                systemRow(icon: "rectangle.stack", title: "Lernen")
+                            }
+                        }
+                        if let present {
+                            divider()
+                            Button(action: present) {
+                                systemRow(icon: "play.rectangle", title: "Präsentieren")
+                            }
+                        }
+                        divider()
+                        Button(action: customizeToolbar) {
+                            systemRow(icon: "slider.horizontal.3", title: "Werkzeugleiste anpassen")
+                        }
+                        divider()
+                        Toggle(EditorChromeLabels.readOnlyMode, isOn: readOnly)
+                            .toggleStyle(.reference)
+                            .font(.reference(15))
+                            .padding(.horizontal, 16)
+                            .frame(height: Metrics.row)
+                        divider()
+                        Toggle("Mit Finger zeichnen", isOn: finger)
+                            .toggleStyle(.reference)
+                            .font(.reference(15))
+                            .padding(.horizontal, 16)
+                            .frame(height: Metrics.row)
+                        if let horizontalPaging {
+                            divider()
+                            Toggle("Horizontales Blättern", isOn: horizontalPaging)
+                                .toggleStyle(.reference)
+                                .font(.reference(15))
+                                .padding(.horizontal, 16)
+                                .frame(height: Metrics.row)
+                        }
+                        divider()
+                        Button(action: report) {
+                            systemRow(icon: "info.circle", title: "Importbericht")
+                        }
+                    }
+                    .background(PopoverPalette.card, in: cardShape)
+                }
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal, 16.25)
+            .padding(.top, 17)
+            .padding(.bottom, 18)
         }
         .frame(width: Metrics.width, height: Metrics.height)
         .foregroundStyle(.white)

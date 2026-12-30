@@ -175,7 +175,7 @@ import UniformTypeIdentifiers
                 }
             } else {
                 segmentedTabBar
-                    .padding(.top, 8)
+                    .padding(.top, 7.5)
                     .padding(.leading, 1.5)
                 if selectedTab == 1 {
                     ScrollView {
@@ -285,7 +285,7 @@ import UniformTypeIdentifiers
                                 .accessibilityLabel("Seite hinzufügen")
                                 .padding(.top, 2)
                             }
-                            .padding(.top, 62.5)
+                            .padding(.top, 63)
                             .padding(.bottom, 30)
                         }
                         .scrollIndicators(.hidden)

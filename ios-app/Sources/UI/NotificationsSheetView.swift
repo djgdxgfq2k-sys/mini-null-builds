@@ -469,8 +469,8 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                 HStack(alignment: .top, spacing: 16) {
                     categoryIcon(item.category)
                         .foregroundStyle(.white)
-                        .frame(width: 24, alignment: .center)
-                        .padding(.top, 1)
+                        .frame(width: 24, height: 24, alignment: .center)
+                        .padding(.top, -1.5)
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(alignment: .top, spacing: 8) {

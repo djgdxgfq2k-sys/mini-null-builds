@@ -71,8 +71,8 @@ struct WhiteboardCreationView: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 20, weight: .light))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(Color(referenceHex: "#F3F4F5"))
                         .frame(width: 44, height: 44)
                         .background(Color(hex: "#2C2C2E"), in: Circle())
                         .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
@@ -87,8 +87,8 @@ struct WhiteboardCreationView: View {
                     dismiss()
                 } label: {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 21, weight: .regular))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 22.5, weight: .medium))
+                        .foregroundStyle(Color(referenceHex: "#CDFEFF"))
                         .frame(width: 44, height: 44)
                         .background(Color(hex: "#6BB8F7"), in: Circle())
                 }
@@ -101,7 +101,7 @@ struct WhiteboardCreationView: View {
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 0) {
                     Text("HINTERGRUND")
-                        .font(.reference(11, .medium))
+                        .font(.reference(11))
                         .tracking(0.3)
                         .foregroundStyle(Theme.secondary)
                         .padding(.top, 4)
@@ -116,11 +116,11 @@ struct WhiteboardCreationView: View {
                             .stroke(.white.opacity(0.08), lineWidth: 0.75)
                     }
                     .padding(.top, 12)
-                    Text(template?.name ?? patternName).font(.reference(13, .medium)).lineLimit(1)
-                        .padding(.top, 17)
+                    Text(template?.name ?? patternName).font(.reference(12)).lineLimit(1)
+                        .padding(.top, 16)
                     if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8) }
                 }.frame(width: 244)
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
                     VStack(spacing: 0) {
                         HStack(spacing: 16) {
                             Text("Name")
@@ -135,7 +135,7 @@ struct WhiteboardCreationView: View {
                                 Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice }
                             }
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 7) {
                                 Text("Sprache")
                                 Spacer()
                                 Text(CreationAccessibility.localizedLanguageLabel(for: language))
@@ -152,9 +152,10 @@ struct WhiteboardCreationView: View {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(.white.opacity(0.06), lineWidth: 0.5)
                     }
+                    .padding(.top, 0.75)
                     VStack(alignment: .leading, spacing: 9) {
                         Text("HINTERGRUND")
-                            .font(.reference(11, .medium))
+                            .font(.reference(11))
                             .tracking(0.3)
                             .foregroundStyle(Theme.secondary)
                             .padding(.leading, 16)
@@ -162,13 +163,16 @@ struct WhiteboardCreationView: View {
                             Menu {
                                 ForEach(patterns, id: \.0) { value, label in Button(label) { withAnimation(.easeInOut(duration: 0.15)) { paper = value; template = nil } } }
                             } label: {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 7) {
                                     Text("Muster")
                                     Spacer()
-                                    Text(patternName).foregroundStyle(Theme.secondary)
+                                    Text(patternName).foregroundStyle(Theme.secondary).padding(.trailing, 4)
                                     Image(systemName: "chevron.up.chevron.down")
-                                        .font(.system(size: 15, weight: .medium))
+                                        .resizable()
+                                        .fontWeight(.medium)
+                                        .frame(width: 11, height: 17.5)
                                         .foregroundStyle(Color(referenceHex: "#626364"))
+                                        .padding(.trailing, 6.5)
                                 }
                                 .frame(height: 44)
                                 .padding(.horizontal, 16)
@@ -179,16 +183,18 @@ struct WhiteboardCreationView: View {
                                 Button("Weiß") { withAnimation(.easeInOut(duration: 0.15)) { color = "#FFFFFF" } }
                                 Button("Dunkel") { withAnimation(.easeInOut(duration: 0.15)) { color = "#1B1C1C" } }
                             } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: 7) {
                                     Text("Farbe")
                                     Spacer()
-                                    Circle()
-                                        .fill(Color(hex: color))
-                                        .frame(width: 23, height: 23)
-                                        .overlay {
-                                            Circle().stroke(.white.opacity(0.18), lineWidth: 0.75)
-                                        }
-                                    Text(PaperColorNaming.localizedName(for: color)).foregroundStyle(Theme.secondary)
+                                    HStack(spacing: 4.5) {
+                                        Circle()
+                                            .fill(Color(hex: color))
+                                            .frame(width: 23, height: 23)
+                                            .overlay {
+                                                Circle().stroke(.white.opacity(0.18), lineWidth: 0.75)
+                                            }
+                                        Text(PaperColorNaming.localizedName(for: color)).foregroundStyle(Theme.secondary)
+                                    }
                                     chevron
                                 }
                                 .frame(height: 44)
@@ -203,7 +209,7 @@ struct WhiteboardCreationView: View {
                         }
                     }
                 }.font(.reference(15)).frame(width: 340)
-            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 38).padding(.bottom, 37)
+            }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 38).padding(.bottom, 38)
             Rectangle().fill(cardDividerColor).frame(height: 0.5)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -216,7 +222,7 @@ struct WhiteboardCreationView: View {
                                     ForEach(entries) { entry in
                                         let isSelected = template?.id == entry.id
                                         Button { withAnimation(.easeInOut(duration: 0.15)) { template = entry } } label: {
-                                            VStack(spacing: 14) {
+                                            VStack(spacing: 12) {
                                                 templateCard(entry, isSelected: isSelected)
                                                 Text(entry.name).font(.reference(12))
                                             }.frame(width: 205)
@@ -259,8 +265,11 @@ struct WhiteboardCreationView: View {
     }
     private var chevron: some View {
         Image(systemName: "chevron.down")
-            .font(.system(size: 12, weight: .medium))
+            .resizable()
+            .scaledToFit()
+            .frame(width: 13, height: 7.5)
             .foregroundStyle(Color(referenceHex: "#626364"))
+            .padding(.trailing, 2.5)
     }
 }
 

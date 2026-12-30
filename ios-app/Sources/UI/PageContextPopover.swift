@@ -45,8 +45,8 @@ struct PageContextPopover: View {
 
     var body: some View {
         actionCard(PageMenuAction.allCases)
-            .padding(14)
-            .frame(width: 278)
+            .padding(16)
+            .frame(width: 280)
             .background(popoverSurface)
             .presentationBackground(popoverSurface)
             .presentationCompactAdaptation(.popover)

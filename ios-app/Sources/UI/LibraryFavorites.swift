@@ -39,6 +39,7 @@ struct FavoritePageCard: View {
             Button(action: open) {
                 artwork
                     .frame(width: 146, height: 160, alignment: .bottom)
+                    .offset(y: -3.5)
                     .contentShape(Rectangle())
             }
             .accessibilityLabel(entry.title)

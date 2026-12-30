@@ -315,9 +315,9 @@ struct FolderCreationView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 HStack {
-                    roundButton("xmark", color: Color(referenceHex: "#191919"), strokeOpacity: 0.12, weight: .light, size: 20, label: CreationAccessibility.cancelLabel) { close() }
+                    roundButton("xmark", color: Color(referenceHex: "#191919"), strokeOpacity: 0.12, weight: .regular, size: 22, label: CreationAccessibility.cancelLabel) { close() }
                     Spacer(); Text("Neuer Ordner").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
-                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), strokeOpacity: 0, weight: .regular, size: 21, label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
+                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), strokeOpacity: 0, weight: .medium, size: 22.5, glyph: Color(referenceHex: "#9FFCFE"), label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
                 }.padding(.horizontal, 10)
                 Spacer(minLength: 20)
                 FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: 12).padding(.bottom, 42)
@@ -343,11 +343,11 @@ struct FolderCreationView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)
     }
-    private func roundButton(_ symbol: String, color: Color, strokeOpacity: Double = 0.10, weight: Font.Weight = .light, size: CGFloat = 20, label: String, action: @escaping () -> Void) -> some View {
+    private func roundButton(_ symbol: String, color: Color, strokeOpacity: Double = 0.10, weight: Font.Weight = .light, size: CGFloat = 20, glyph: Color = Color(referenceHex: "#F3F4F5"), label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: weight))
-                .foregroundStyle(.white)
+                .foregroundStyle(glyph)
                 .frame(width: 44, height: 44)
                 .background(color, in: Circle())
                 .overlay {
@@ -385,7 +385,13 @@ struct NotebookCreationView: View {
         Rectangle().fill(Color(referenceHex: "#434446")).frame(height: 0.5).padding(.leading, 16)
     }
     private var chevron: some View {
-        Image(systemName: "chevron.down").font(.system(size: 12)).foregroundStyle(Color(referenceHex: "#626364"))
+        Image(systemName: "chevron.down")
+            .resizable()
+            .scaledToFit()
+            .frame(width: 13, height: 7.5)
+            .foregroundStyle(Color(referenceHex: "#626364"))
+            .padding(.leading, 6.5)
+            .padding(.trailing, 2.25)
     }
     /// Blue disc with a thin check and a faint 2 pt blue halo.
     private var selectionBadge: some View {
@@ -401,8 +407,8 @@ struct NotebookCreationView: View {
             HStack {
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 20, weight: .light))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(Color(referenceHex: "#F3F4F5"))
                         .frame(width: 44, height: 44)
                         .background(Color(hex: "#2C2C2E"), in: Circle())
                         .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
@@ -414,8 +420,8 @@ struct NotebookCreationView: View {
                     dismiss()
                 } label: {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 21, weight: .regular))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 22.5, weight: .medium))
+                        .foregroundStyle(Color(referenceHex: "#CDFEFF"))
                         .frame(width: 44, height: 44)
                         .background(Color(hex: "#6BB8F7"), in: Circle())
                 }
@@ -423,7 +429,7 @@ struct NotebookCreationView: View {
             }.padding(.leading, 9).padding(.trailing, 10.5).padding(.top, 9.5).padding(.bottom, 8)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
-                    Text("PAPIER").font(.reference(11)).foregroundStyle(Theme.secondary).frame(height: 13)
+                    Text("PAPIER").font(.reference(11)).foregroundStyle(Theme.secondary).frame(height: 13).offset(y: 0.75)
                     PaperTemplatePreview(paper: paper, color: paperColor, notebookCorners: true).frame(width: 126, height: 178).padding(.top, 14)
                     Text(papers.first(where: { $0.0 == paper })?.1 ?? "").font(.reference(14)).frame(height: 17).padding(.top, 8)
                 }.padding(.top, 11).padding(.bottom, 12).frame(width: 160).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
@@ -432,7 +438,7 @@ struct NotebookCreationView: View {
                     VStack(spacing: 0) {
                         HStack(spacing: 16) { Text("Titel"); TextField("Unbenanntes Notizbuch", text: $title).accessibilityLabel("Titel") }.frame(height: 44).padding(.horizontal, 16)
                         cardDivider
-                        Menu { ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice } } } label: { HStack { Text("Sprache"); Spacer(); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
+                        Menu { ForEach(CreationAccessibility.languageChoices, id: \.self) { choice in Button(CreationAccessibility.localizedLanguageLabel(for: choice)) { language = choice } } } label: { HStack(spacing: 0) { Text("Sprache"); Spacer(minLength: 8); Text(CreationAccessibility.localizedLanguageLabel(for: language)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16).contentShape(Rectangle()) }
                         cardDivider
                         Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2)))
                             .toggleStyle(.reference)
@@ -455,18 +461,18 @@ struct NotebookCreationView: View {
                     }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                     Text("PAPIER-VORLAGEN").font(.reference(11.75)).tracking(0.2).foregroundStyle(Theme.secondary).padding(.leading, 16).offset(y: 5)
                     VStack(spacing: 0) {
-                        Menu { ForEach(NotebookPaperSize.allCases, id: \.self) { choice in Button(choice.rawValue) { paperSize = choice } } } label: { HStack { Text("Größe"); Spacer(); Text(paperSize.rawValue).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16) }
+                        Menu { ForEach(NotebookPaperSize.allCases, id: \.self) { choice in Button(choice.rawValue) { paperSize = choice } } } label: { HStack(spacing: 0) { Text("Größe"); Spacer(minLength: 8); Text(paperSize.rawValue).foregroundStyle(Theme.secondary).padding(.trailing, 3.5); chevron }.frame(height: 44).padding(.horizontal, 16) }
                         cardDivider
                         Menu {
                             Button("Weiß") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = "#FFFFFF" } }
                             Button("Gelb") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = yellowPaper } }
                             Button("Dunkel") { withAnimation(.easeInOut(duration: 0.15)) { paperColor = darkPaper } }
                         } label: {
-                            HStack { Text("Farbe"); Spacer(); Circle().fill(Color(hex: paperColor)).frame(width: 20, height: 20); Text(PaperColorNaming.localizedName(for: paperColor)).foregroundStyle(Theme.secondary); chevron }.frame(height: 44).padding(.horizontal, 16)
+                            HStack(spacing: 0) { Text("Farbe"); Spacer(minLength: 8); HStack(spacing: 4.5) { Circle().fill(Color(hex: paperColor)).frame(width: 22, height: 22); Text(PaperColorNaming.localizedName(for: paperColor)).foregroundStyle(Theme.secondary) }; chevron.padding(.leading, 0.5) }.frame(height: 44).padding(.horizontal, 16)
                         }
                     }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                 }.frame(width: 340).padding(.top, -4)
-            }.padding(.horizontal, 16).padding(.top, 22.5).padding(.bottom, 17)
+            }.padding(.horizontal, 16).padding(.top, 22.5).padding(.bottom, 16.25)
             Rectangle().fill(Color(referenceHex: "#434446")).frame(height: 0.5)
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
@@ -529,16 +535,18 @@ struct PaperTemplatePreview: View {
                 var lines = Path()
                 let scale = size.width / 595
                 let grid = paper == "grid" || paper == "grid5mm"
+                // Thumbnails spread each dot over a few pixels; sub-pixel dots rasterise as hard specks.
+                let dot: CGFloat = scale < 0.5 ? max(scale, 0.75) : scale
                 let spacing: CGFloat = paper == "grid5mm" ? 72 * 5 / 25.4 : (paper == "wide" ? 25 : 16)
                 let gap = spacing * scale
                 let top: CGFloat = grid ? 8 * scale : (paper == "dotted" ? 15 * scale : 50 * scale)
                 let bottom: CGFloat = grid || paper == "dotted" ? size.height : min(size.height, top + size.height * 0.8)
                 for y in stride(from: top, to: bottom, by: gap) {
-                    if paper == "dotted" { for x in stride(from: CGFloat(10) * scale, to: size.width, by: gap) { lines.addEllipse(in: CGRect(x: x, y: y, width: scale, height: scale)) } }
+                    if paper == "dotted" { for x in stride(from: CGFloat(10) * scale, to: size.width, by: gap) { lines.addEllipse(in: CGRect(x: x - (dot - scale) / 2, y: y - (dot - scale) / 2, width: dot, height: dot)) } }
                     else { lines.move(to: CGPoint(x: 0, y: y)); lines.addLine(to: CGPoint(x: size.width, y: y)) }
                 }
                 if grid { for x in stride(from: CGFloat(8) * scale, to: size.width, by: gap) { lines.move(to: CGPoint(x: x, y: 0)); lines.addLine(to: CGPoint(x: x, y: size.height)) } }
-                if paper == "dotted" { context.fill(lines, with: .color(.gray.opacity(0.4))) } else { context.stroke(lines, with: .color(Color(hex: "#D0D2D3")), lineWidth: 0.5 * scale) }
+                if paper == "dotted" { context.fill(lines, with: .color(.gray.opacity(scale < 0.5 ? 0.04 : 0.4))) } else { context.stroke(lines, with: .color(Color(hex: "#D0D2D3")), lineWidth: 0.5 * scale) }
             }
         }.clipShape(UnevenRoundedRectangle(topLeadingRadius: notebookCorners ? 2 : 3, bottomLeadingRadius: notebookCorners ? 2 : 3, bottomTrailingRadius: notebookCorners ? 8 : 3, topTrailingRadius: notebookCorners ? 8 : 3))
     }
