@@ -159,11 +159,11 @@ import PDFKit
         ToolSettingsStore.save(ToolSettings())
         for item in store.items { store.trash(item.id) }
 
-        var notebook: LibraryItem = try XCTUnwrap(store.add(title: "Q3 5", color: "#FFFFFF"))
+        var notebook: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q3 5", color: "#FFFFFF"))
         for _ in 0..<5 { notebook.pages.append(NotebookPage()) }
         store.update(notebook)
         _ = try XCTUnwrap(store.add(title: "Schule", folder: true))
-        var board: LibraryItem = try XCTUnwrap(store.add(title: "Unbenanntes Whiteboard", color: "#FFFFFF"))
+        var board: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Unbenanntes Whiteboard", color: "#FFFFFF"))
         board.kind = .whiteboard
         board.pages[0].width = 1122
         board.pages[0].height = 842
@@ -174,8 +174,8 @@ import PDFKit
         XCTAssertEqual(store.item(board.id)?.kind, .whiteboard)
         await capture("ref-library-stacked", view: LibraryView().environmentObject(store), size: screen, topInset: 32)
 
-        let first: LibraryItem = try XCTUnwrap(store.add(title: "Unbenannt", color: "#FFFFFF"))
-        let second: LibraryItem = try XCTUnwrap(store.add(title: "Q3 Allg.", color: "#FFFFFF"))
+        let first: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Unbenannt", color: "#FFFFFF"))
+        let second: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q3 Allg.", color: "#FFFFFF"))
         store.open(first.id)
 
         ToolSettingsStore.save(ToolSettings())
@@ -249,7 +249,7 @@ import PDFKit
         }
         XCTAssertEqual(image.size, size, name)
         let attachment = XCTAttachment(image: image); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
-        if wholeWindow { host.dismiss(animated: false) }
+        if wholeWindow { host.dismiss(animated: false, completion: nil) }
         window.isHidden = true
     }
 
