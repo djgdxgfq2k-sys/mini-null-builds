@@ -115,9 +115,9 @@ final class GoodnotesPopoverBackground: UIPopoverBackgroundView {
         surface = Self.nextSurface
         shape.fillColor = surface.cgColor
         shape.shadowColor = UIColor.black.cgColor
-        shape.shadowOpacity = 0.35
-        shape.shadowRadius = 32
-        shape.shadowOffset = CGSize(width: 0, height: 8)
+        shape.shadowOpacity = 0.175
+        shape.shadowRadius = 58
+        shape.shadowOffset = .zero
         layer.addSublayer(shape)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

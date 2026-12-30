@@ -107,6 +107,29 @@ struct PageShape: Identifiable, Codable, Equatable {
         }
     }
 
+    /// Corners other shapes may meet. Round outlines offer the ends of their two axes instead.
+    var snapCorners: [CGPoint] {
+        let pts = cgPoints
+        switch kind {
+        case .ellipse, .roundedRectangle:
+            guard pts.count == 4 else { return [] }
+            return (0..<4).map { i in CGPoint(x: (pts[i].x + pts[(i + 1) % 4].x) / 2, y: (pts[i].y + pts[(i + 1) % 4].y) / 2) }
+        case .curve where pts.count == 3:
+            // The middle vertex is a control point off the curve.
+            let middle = CGPoint(x: (pts[0].x + 2 * pts[1].x + pts[2].x) / 4, y: (pts[0].y + 2 * pts[1].y + pts[2].y) / 4)
+            return [pts[0], middle, pts[2]]
+        case .freehand where !closed && arrowTips == nil && pts.count > 6:
+            return [pts[0], pts[pts.count - 1]]
+        default:
+            return pts
+        }
+    }
+    var snapCentre: CGPoint? {
+        guard closed, !cgPoints.isEmpty else { return nil }
+        let r = rawBounds
+        return CGPoint(x: r.midX, y: r.midY)
+    }
+
     private var rawBounds: CGRect {
         cgPoints.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
     }

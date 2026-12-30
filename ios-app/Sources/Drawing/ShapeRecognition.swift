@@ -42,20 +42,44 @@ struct RecognizedShape {
         }
         return copy
     }
-    func snapped(to anchors: [CGPoint], tolerance: CGFloat = 8) -> RecognizedShape {
+    /// The points another shape may meet: true corners and the centre; circles and ellipses offer their centre
+    /// and four extreme points, not their outline.
+    var snapPoints: [CGPoint] {
+        guard let first = points.first else { return [] }
+        let xs = points.map(\.x), ys = points.map(\.y)
+        let minX = xs.min() ?? 0, maxX = xs.max() ?? 0, minY = ys.min() ?? 0, maxY = ys.max() ?? 0
+        let middle = CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+        let extremes = [CGPoint(x: middle.x, y: minY), CGPoint(x: maxX, y: middle.y), CGPoint(x: middle.x, y: maxY), CGPoint(x: minX, y: middle.y)]
+        switch kind {
+        case .circle?: return [middle] + extremes
+        case .ellipse?: return points.count == 97 ? [middle, points[0], points[24], points[48], points[72]] : [middle] + extremes
+        case .parabola?: return [first, points[points.count / 2], points[points.count - 1]]
+        case .axes2D?, .axes3D?, .line?: return points
+        case nil where !closed: return [first, points[points.count - 1]]
+        case nil where points.count > 12: return [middle] + extremes
+        default: return points + [middle]
+        }
+    }
+    /// Aligns with what is on the page. Lines bend their ends to `corners` and `strokeEnds`. Every other shape
+    /// moves as a whole and only meets `corners` and `centres` of other shapes, never handwriting.
+    func snapped(to corners: [CGPoint], centres: [CGPoint] = [], strokeEnds: [CGPoint] = [], tolerance: CGFloat = 8) -> RecognizedShape {
         guard !points.isEmpty else { return self }
-        func target(_ p: CGPoint) -> CGPoint? { anchors.filter { hypot($0.x - p.x, $0.y - p.y) <= tolerance }.min { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) } }
         var copy = self
-        // Standard shapes only move as a whole; lines and free point lists may bend to meet their ends.
         if closed || (kind != nil && kind != .line) {
-            for point in points {
-                if let other = target(point) {
-                    copy.points = points.map { CGPoint(x: $0.x + other.x - point.x, y: $0.y + other.y - point.y) }
-                    return copy
+            let targets: [CGPoint] = corners + centres
+            var best: (distance: CGFloat, dx: CGFloat, dy: CGFloat)?
+            for point in snapPoints {
+                for other in targets {
+                    let d: CGFloat = hypot(other.x - point.x, other.y - point.y)
+                    if d <= tolerance, d < (best?.distance ?? .infinity) { best = (d, other.x - point.x, other.y - point.y) }
                 }
             }
-            return self
+            guard let best else { return self }
+            copy.points = points.map { CGPoint(x: $0.x + best.dx, y: $0.y + best.dy) }
+            return copy
         }
+        let anchors: [CGPoint] = corners + strokeEnds
+        func target(_ p: CGPoint) -> CGPoint? { anchors.filter { hypot($0.x - p.x, $0.y - p.y) <= tolerance }.min { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) } }
         let first = points[0], last = points[points.count - 1], start = target(first) ?? first, end = target(last) ?? last
         copy.points = points.enumerated().map { i, point -> CGPoint in
             let t: CGFloat = CGFloat(i) / CGFloat(max(1, points.count - 1))

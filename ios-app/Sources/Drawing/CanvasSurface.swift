@@ -333,8 +333,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         private(set) var drawing = PKDrawing() { didSet { needsSave = true; drawingGeneration += 1 } }
         private var needsSave = false
         private var drawingGeneration = 0
-        private var snapAnchorGeneration = -1
-        private var snapAnchors: [CGPoint] = []
+        private var strokeEndsKey = (generation: -1, strokes: -1)
+        private var strokeEnds: [CGPoint] = []
         private var saveGeneration = 0
         private let persistenceQueue = DispatchQueue(label: "studio.nullmini.page-save", qos: .utility)
         private(set) var usingTool = false
@@ -453,18 +453,15 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             view.holdPreview.onSnap = { [weak self] in self?.takeOverStrokeForHeldShape() ?? false }
             view.holdPreview.onCommit = { [weak self] shape in self?.commitHeldShape(shape) }
             view.holdPreview.onCancel = { [weak self] in self?.cancelHeldShape() }
+            // The stroke being written or held never counts: its own ends would pull the shape off its place.
             let snapHandler: (RecognizedShape) -> RecognizedShape = { [weak self] shape in
                 guard let self else { return shape }
-                if self.snapAnchorGeneration != self.drawingGeneration {
-                    self.snapAnchors = self.drawing.strokes.flatMap { stroke -> [CGPoint] in
-                        [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
-                    } + (self.viewport?.pageShapes.flatMap(\PageShape.cgPoints) ?? [])
-                    self.snapAnchorGeneration = self.drawingGeneration
-                }
-                return shape.snapped(to: self.snapAnchors)
+                return self.aligned(shape, among: self.heldStart ?? self.toolStart ?? self.drawing)
             }
             view.inkInput.snapShape = snapHandler
-            view.holdPreview.snapShape = snapHandler
+            view.holdPreview.snapShape = { [weak self] shape in
+                self?.currentSettings?.roundedShapes == true ? snapHandler(shape) : shape
+            }
             view.onErase = { [weak self] points in
                 guard let self, let settings = self.currentSettings, settings.tool == .eraser, !settings.readOnly else { return }
                 guard let canvas = self.canvas, self.writable else { return }
@@ -509,6 +506,18 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     }
                 }
             }
+        }
+        /// `shape` aligned with the page's shapes and, for lines, with the stroke ends of `source`.
+        private func aligned(_ shape: RecognizedShape, among source: PKDrawing) -> RecognizedShape {
+            let key = (generation: drawingGeneration, strokes: source.strokes.count)
+            if key != strokeEndsKey {
+                strokeEnds = source.strokes.flatMap { stroke -> [CGPoint] in
+                    [stroke.path.first, stroke.path.last].compactMap { $0?.location.applying(stroke.transform) }
+                }
+                strokeEndsKey = key
+            }
+            let shapes: [PageShape] = viewport?.pageShapes ?? []
+            return shape.snapped(to: shapes.flatMap(\PageShape.snapCorners), centres: shapes.compactMap(\PageShape.snapCentre), strokeEnds: strokeEnds)
         }
         /// Strokes laid along the ruler's edge come out straight.
         private func rulerAligned(_ strokes: [PKStroke]) -> [PKStroke] {
@@ -683,7 +692,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                     let still = lifted.timeIntervalSince(stroke.path.creationDate.addingTimeInterval(end.time))
                     let held = still >= 0.45 || (rest.first?.time ?? 0) - (rest.last?.time ?? 0) >= 0.5
                     if held || (settings.tool == .shapes && !settings.holdForShapes) {
-                        shape = ShapeRecognition.recognize(samples.map(\InkSample.point)).map { settings.roundedShapes ? (viewport?.inkInput.snapShape?($0) ?? $0) : $0 }
+                        shape = ShapeRecognition.recognize(samples.map(\InkSample.point)).map { settings.roundedShapes ? aligned($0, among: start) : $0 }
                     }
                 }
                 if let shape, added.count == 1, settings.tool == .shapes || liveHeldShape != nil,

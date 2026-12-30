@@ -128,6 +128,35 @@ import UIKit
         XCTAssertEqual(outline[24].x, 60, accuracy: 0.001); XCTAssertEqual(outline[24].y, 80, accuracy: 0.001)
     }
 
+    func testShapesAlignWithShapesAndNeverWithHandwriting() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let page = NotebookPage(), commands = CanvasCommands(), coordinator = CanvasSurface.Coordinator(page: page, directory: root, commands: commands)
+        let view = PageViewport(page: page, directory: root); coordinator.attach(view)
+        var settings = ToolSettings(); settings.tool = .pen; settings.drawAndHold = true
+        coordinator.configure(settings)
+        coordinator.append([StrokeFactory.stroke(points: [CGPoint(x: 100, y: 203), CGPoint(x: 150, y: 203)], color: .black, width: 2)])
+        let outline = (0...96).map { i -> CGPoint in
+            let a = CGFloat(i) * .pi / 48
+            return CGPoint(x: 200 + 50 * cos(a), y: 200 + 50 * sin(a))
+        }
+        let circle = RecognizedShape(points: outline, closed: true, kind: .circle)
+        let snap = try XCTUnwrap(view.holdPreview.snapShape)
+        XCTAssertEqual(snap(circle).points, outline, "a stroke end beside the circle does not move it")
+        let line = RecognizedShape(points: [CGPoint(x: 152, y: 205), CGPoint(x: 152, y: 300)], closed: false, kind: .line)
+        XCTAssertEqual(snap(line).points[0].x, 150, accuracy: 0.5, "a line still meets the stroke end")
+        XCTAssertEqual(snap(line).points[0].y, 203, accuracy: 0.5)
+        let box = [CGPoint(x: 255, y: 195), CGPoint(x: 355, y: 195), CGPoint(x: 355, y: 255), CGPoint(x: 255, y: 255), CGPoint(x: 255, y: 195)]
+        view.addShape(try XCTUnwrap(PageShape.fromRecognized(RecognizedShape(points: box, closed: true, kind: .rectangle), settings: settings)), select: false)
+        let moved = snap(circle)
+        XCTAssertEqual(moved.points[0].x, 255, accuracy: 0.001, "the rightmost point meets the near corner")
+        XCTAssertEqual(moved.points[0].y, 195, accuracy: 0.001)
+        settings.roundedShapes = false
+        coordinator.configure(settings)
+        XCTAssertEqual(snap(circle).points, outline, "nothing moves with the option off")
+    }
+
     func testHeldShapeReplacesTheLiveStrokeAsOneUndoStep() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
