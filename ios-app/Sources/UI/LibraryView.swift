@@ -281,7 +281,7 @@ import PhotosUI
                 VStack(alignment: .leading, spacing: 0) {
                     topChrome
                     if folder == nil {
-                        Text(heading).font(.reference(32, .medium, fallback: .system(size: 32, weight: .bold))).referenceTracking(32).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
+                        Text(heading).font(.reference(32, .medium, fallback: .system(size: 32, weight: .bold))).referenceTracking(32, .medium).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
                     }
                     libraryToolbar.padding(.top, folder == nil ? 0 : 22)
                     if searchShown {
@@ -315,15 +315,33 @@ import PhotosUI
                 .onDisappear { contentSearchTask?.cancel() }
         }.coordinateSpace(name: "library").background(Theme.library.ignoresSafeArea())
     }
-    /// Flat #0F0F0F panel with the faint glow the original shows at its right edge, 300 pt down the screen.
+    /// Flat #0F0F0F panel with the faint glow the original shows at its right edge: 300 pt down the screen,
+    /// and in the favourites growing towards the bottom.
     private var sidebarBackground: some View {
         let shape = RoundedRectangle(cornerRadius: 26)
         return shape.fill(Theme.sidebar)
             .overlay {
-                RadialGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0)], center: UnitPoint(x: 1, y: 0.4), startRadius: 0, endRadius: 190)
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
+                Group {
+                    if favorites {
+                        favoritesGlow
+                    } else {
+                        RadialGradient(colors: [Color.white.opacity(0.055), Color.white.opacity(0)], center: UnitPoint(x: 1, y: 0.4), startRadius: 0, endRadius: 190)
+                    }
+                }
+                .clipShape(shape)
+                .allowsHitTesting(false)
             }
+    }
+    private func glowStop(_ opacity: Double, at location: CGFloat) -> Gradient.Stop {
+        Gradient.Stop(color: Color.white.opacity(opacity), location: location)
+    }
+    private var favoritesGlow: some View {
+        let across: [Gradient.Stop] = [glowStop(0, at: 0), glowStop(0.013, at: 0.19), glowStop(0.021, at: 0.39), glowStop(0.029, at: 0.58), glowStop(0.05, at: 0.77), glowStop(0.06, at: 0.87), glowStop(0.075, at: 0.94), glowStop(0.092, at: 1)]
+        let down: [Gradient.Stop] = [glowStop(0.1, at: 0), glowStop(0.27, at: 0.11), glowStop(0.55, at: 0.24), glowStop(0.73, at: 0.37), glowStop(0.86, at: 0.6), glowStop(1, at: 1)]
+        return LinearGradient(stops: across, startPoint: .leading, endPoint: .trailing)
+            .frame(width: 210)
+            .mask { LinearGradient(stops: down, startPoint: .top, endPoint: .bottom) }
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
     private var topChrome: some View {
         HStack(spacing: 12) {
@@ -337,7 +355,7 @@ import PhotosUI
                         if searchShown { query = ""; searchShown = false } else { searchShown = true }
                     } label: { OriginalIcon(name: "general/search-lg", catalog: OriginalAssets.icons, size: 24).frame(width: 46, height: 44) }.accessibilityLabel("Suchen")
                 }
-                Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22)) }.frame(width: 62, height: 44) }.accessibilityLabel("Benachrichtigungen")
+                Button { notifications.toggle() } label: { CatalogIcon(name: "alertsAndFeedback/bell-01") { Image(systemName: "bell").font(.system(size: 22, weight: .medium)) }.offset(x: favorites ? -4 : 0).frame(width: favorites ? 54 : 62, height: 44) }.accessibilityLabel("Benachrichtigungen")
                     .goodnotesPopover(isPresented: $notifications) {
                         NotificationsSheetView(store: .shared) { notifications = false }
                     }
@@ -354,10 +372,10 @@ import PhotosUI
         .overlay { headerTitle }
     }
     @ViewBuilder private var headerTitle: some View {
-        if folder != nil { Text(heading).font(.reference(17, .semibold)).referenceTracking(17).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
+        if folder != nil { Text(heading).font(.reference(17, .semibold)).referenceTracking(17, .semibold).lineLimit(1).padding(.horizontal, 180).allowsHitTesting(false) }
     }
     private var sidebarToggleIcon: some View {
-        CatalogIcon(name: "navbar/sidebar", catalog: OriginalAssets.toolbar) { Image(systemName: "sidebar.left").font(.system(size: 19.5)) }
+        CatalogIcon(name: "navbar/sidebar", catalog: OriginalAssets.toolbar) { Image(systemName: "sidebar.left").font(.system(size: 19.5, weight: .medium)) }
     }
     private func roundChromeLabel(_ symbol: String) -> some View {
         Image(systemName: symbol).frame(width: 44, height: 44).background(Color(hex: "#181818"), in: Circle())
@@ -391,7 +409,7 @@ import PhotosUI
         .anchorPreference(key: LibraryMenuAnchorKey.self, value: .bounds) { [.filter: $0] }
     }
     private var filterIcon: some View {
-        CatalogIcon(name: "general/filter-lines") { Image(systemName: "line.3.horizontal.decrease").resizable().scaledToFit().frame(width: 20, height: 20) }
+        CatalogIcon(name: "general/filter-lines") { Image(systemName: "line.3.horizontal.decrease").resizable().scaledToFit().fontWeight(.medium).frame(width: 20, height: 20) }
     }
     private var emptyTrashButton: some View {
         Button { confirmingEmptyTrash = true } label: {
@@ -425,10 +443,10 @@ import PhotosUI
     }
     @ViewBuilder private var layoutIcon: some View {
         if listLayout { Image(systemName: "list.bullet").resizable().scaledToFit().frame(width: 18, height: 18) }
-        else { CatalogIcon(name: "layout/grid-01") { Image(systemName: "square.grid.2x2").resizable().scaledToFit().frame(width: 18, height: 18) } }
+        else { CatalogIcon(name: "layout/grid-01") { Image(systemName: "square.grid.2x2").resizable().scaledToFit().fontWeight(.medium).frame(width: 18, height: 18) } }
     }
     @ViewBuilder private var syncIcon: some View {
-        let symbol = Image(systemName: syncIconName).resizable().scaledToFit().frame(width: 22, height: 22)
+        let symbol = Image(systemName: syncIconName).resizable().scaledToFit().fontWeight(.medium).frame(width: 22, height: 22)
         // The catalog cloud fills its canvas; 20.5 pt draws it 22 pt wide.
         if syncIconName == "icloud" { CatalogIcon(name: "general/cloud-blank-01", size: 20.5) { symbol } }
         else { symbol }
@@ -500,8 +518,8 @@ import PhotosUI
                     // The tint only reaches the system-symbol fallback; catalog art keeps its own colours.
                     sidebarIcon(title, asset: "tabbar/" + asset + (selected ? "-active" : ""), selected: selected)
                         .foregroundStyle(selected ? Self.sidebarTint(title) : Color.white)
-                } else { Image(systemName: symbol).font(.system(size: 22)).frame(width: 23) }
-                Text(title).font(.reference(15, selected ? .medium : .regular)).referenceTracking(15); Spacer()
+                } else { Image(systemName: symbol).font(.system(size: 22, weight: .medium)).frame(width: 23) }
+                Text(title).font(.reference(15, selected ? .medium : .regular)).referenceTracking(15, selected ? .medium : .regular); Spacer()
             }.padding(.horizontal, 17).frame(height: 48).foregroundStyle(.white).background(selected ? Theme.selectedRow : .clear, in: Capsule())
         }.padding(.horizontal, 16)
     }

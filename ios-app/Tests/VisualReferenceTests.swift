@@ -200,8 +200,14 @@ import PDFKit
         store.open(first.id)
         XCTAssertEqual(store.opened.count, 2)
         await capture("ref-editor-two-tabs", view: EditorView(bookID: first.id).environmentObject(store), size: screen, topInset: 32)
-        // Search opens beside the page and narrows the third row.
-        await capture("ref-editor-search", view: EditorView(bookID: first.id, startSidebar: .search).environmentObject(store), size: screen, topInset: 32)
+        // Search opens beside the page and narrows the third row. Six tabs, so the strip scrolls to the last one.
+        var latest: String = first.id
+        for title in ["Beispiel Whiteboard", "Schwerpunkte Muster", "Einstieg Beispiel", "Verlauf Beispielreihe"] {
+            let extra: NullMini.LibraryItem = try XCTUnwrap(store.add(title: title, color: "#FFFFFF"))
+            store.open(extra.id)
+            latest = extra.id
+        }
+        await capture("ref-editor-search", view: EditorView(bookID: latest, startSidebar: .search).environmentObject(store), size: screen, topInset: 32)
     }
 
     func testReferenceParityPopovers() async throws {
@@ -243,14 +249,25 @@ import PDFKit
         let store = LibraryStore(root: root)
         let screen = CGSize(width: 1180, height: 820)
 
+        for item in store.items { store.trash(item.id) }
+
+        // Synthetic stand-ins for the reference content: a cyan notebook with seven bookmarked pages and a red folder.
         var notebook: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q2", color: "#FFFFFF"))
-        for _ in 0..<2 { notebook.pages.append(NotebookPage()) }
-        notebook.pages[1].bookmarked = true
-        notebook.pages[2].bookmarked = true
+        try writeTextPage(to: store.directory(notebook.id).appendingPathComponent("text.pdf"), size: CGSize(width: 595, height: 842))
+        for _ in 0..<20 { notebook.pages.append(NotebookPage()) }
+        for index in 14..<21 {
+            notebook.pages[index].bookmarked = true
+            notebook.pages[index].pdf = "text.pdf"
+        }
+        let cover: Data = try XCTUnwrap(NotebookCover.make(color: "#52D8F5"))
+        try cover.write(to: NotebookCover.url(store.directory(notebook.id)), options: .atomic)
+        notebook.modified = try localDate(month: 3, day: 17, hour: 8, minute: 51)
         store.update(notebook)
-        let subject: NullMini.LibraryItem = try XCTUnwrap(store.items.first(where: { $0.folder }))
-        store.toggleFavorite(subject.id)
-        XCTAssertEqual(FavoritePage.list(in: store.items).map(\.title), ["Q2 - P.3", "Q2 - P.2"])
+        var subject: NullMini.LibraryItem = try XCTUnwrap(store.add(title: "Q3", folder: true, color: "#FF5F68"))
+        subject.favorite = true
+        subject.modified = try localDate(month: 2, day: 14, hour: 19, minute: 40)
+        store.update(subject)
+        XCTAssertEqual(FavoritePage.list(in: store.items).map(\.title), ["Q2 - P.21", "Q2 - P.20", "Q2 - P.19", "Q2 - P.18", "Q2 - P.17", "Q2 - P.16", "Q2 - P.15"])
         await capture("ref-library-favourites", view: LibraryView(showFavorites: true).environmentObject(store), size: screen, topInset: 32)
 
         let suite: String = "nullmini-notification-capture-" + UUID().uuidString
@@ -263,15 +280,77 @@ import PDFKit
         let notifications = NotificationStore(defaults: defaults, initialItems: [note])
         await capture("ref-library-notifications", view: NotificationsSheetView(store: notifications), size: CGSize(width: 375, height: 667))
 
-        await capture("ref-library-new-folder", view: LibraryView(showFolderCreation: true).environmentObject(store), size: screen, topInset: 32)
-        await capture("ref-page-sidebar", view: DocumentSidebar(item: notebook, directory: store.directory(notebook.id), mode: .pages, pageIndex: .constant(0), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
+        // Behind the folder sheet: light and dim items in the places of the reference's blurred library.
+        let blurRoot: URL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: blurRoot) }
+        let blurStore = LibraryStore(root: blurRoot)
+        for item in blurStore.items { blurStore.trash(item.id) }
+        let covered: NullMini.LibraryItem = try XCTUnwrap(blurStore.add(title: "A", color: "#FFFFFF"))
+        let greyCover: Data = try XCTUnwrap(NotebookCover.make(color: "#B7B9A8"))
+        try greyCover.write(to: NotebookCover.url(blurStore.directory(covered.id)), options: .atomic)
+        _ = try XCTUnwrap(blurStore.add(title: "B", folder: true, color: "#535353"))
+        _ = try XCTUnwrap(blurStore.add(title: "C", color: "#FFFFFF"))
+        _ = try XCTUnwrap(blurStore.addWhiteboard(title: "D", paper: "blank"))
+        _ = try XCTUnwrap(blurStore.addWhiteboard(title: "E", paper: "blank"))
+        await capture("ref-library-new-folder", view: LibraryView(showFolderCreation: true, sidebarShown: false).environmentObject(blurStore), size: screen, topInset: 32)
+
+        // Green cover with a darker spine, a wider scanned-looking sheet and a selected squared page.
+        var sheets: NullMini.LibraryItem = try XCTUnwrap(blurStore.add(title: "F", color: "#FFFFFF"))
+        let sheetsDirectory: URL = blurStore.directory(sheets.id)
+        try writeCoverPage(to: sheetsDirectory.appendingPathComponent("cover.pdf"))
+        try writeTextPage(to: sheetsDirectory.appendingPathComponent("scan.pdf"), size: CGSize(width: 595, height: 769))
+        sheets.pages[0].pdf = "cover.pdf"
+        var scan = NotebookPage()
+        scan.height = 769
+        scan.pdf = "scan.pdf"
+        var squared = NotebookPage()
+        squared.paper = "grid"
+        sheets.pages.append(scan)
+        sheets.pages.append(squared)
+        blurStore.update(sheets)
+        await capture("ref-page-sidebar", view: DocumentSidebar(item: sheets, directory: sheetsDirectory, mode: .pages, pageIndex: .constant(2), close: {}, addPage: {}, flush: {}), size: CGSize(width: 375, height: 706))
         await capture("ref-popover-export", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}), size: CGSize(width: 338.5, height: 666))
         await capture("ref-popover-export-bottom", view: ExportPopover(exportPage: {}, exportAll: {}, exportNative: {}, exportOriginal: nil, printDocument: {}, startsAtBottom: true), size: CGSize(width: 338.5, height: 666))
-        await capture("ref-popover-add-page", view: PageAddPopover { _, _ in }, size: CGSize(width: 390, height: 650))
+        await capture("ref-popover-add-page", view: PageAddPopover(canScan: true, canUseCamera: true) { _, _ in }, size: CGSize(width: 390, height: 650))
         await capture("ref-popover-page-menu", view: PageContextPopover { _ in }, size: CGSize(width: 280, height: 618))
         await capture("ref-popover-more", view: DocumentMorePopover(pageNumber: 3, bookmarked: false, bookmark: {}, rename: {}, changeTemplate: { _ in }, readOnly: .constant(false), finger: .constant(true), report: {}, pageCount: 3), size: CGSize(width: 325, height: 667))
         await capture("ref-sheet-notebook", view: NotebookCreationView { _, _, _, _, _ in }, size: CGSize(width: 712, height: 726))
+        let savedLanguage: String? = UserDefaults.standard.string(forKey: "nullmini.language")
+        defer { UserDefaults.standard.set(savedLanguage, forKey: "nullmini.language") }
+        UserDefaults.standard.set("Deutsch", forKey: "nullmini.language")
         await capture("ref-sheet-whiteboard", view: WhiteboardCreationView { _, _, _, _ in }, size: CGSize(width: 712, height: 726))
+    }
+
+    private func localDate(month: Int, day: Int, hour: Int, minute: Int) throws -> Date {
+        let parts = DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute)
+        return try XCTUnwrap(Calendar(identifier: .gregorian).date(from: parts))
+    }
+
+    /// A white sheet with grey bars where a scanned worksheet has its lines of text.
+    private func writeTextPage(to url: URL, size: CGSize) throws {
+        let bounds = CGRect(origin: .zero, size: size)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+            context.beginPage()
+            UIColor.white.setFill()
+            context.fill(bounds)
+            UIColor(white: 0.3, alpha: 1).setFill()
+            context.fill(CGRect(x: 120, y: 40, width: 270, height: 9))
+            for line in 0..<22 {
+                let width: CGFloat = 240 + CGFloat((line * 67) % 190)
+                context.fill(CGRect(x: 70, y: 80 + CGFloat(line) * 16, width: width, height: 5))
+            }
+        }
+    }
+
+    private func writeCoverPage(to url: URL) throws {
+        let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+        try UIGraphicsPDFRenderer(bounds: bounds).writePDF(to: url) { context in
+            context.beginPage()
+            UIColor(displayP3Red: 113.0 / 255.0, green: 224.0 / 255.0, blue: 166.0 / 255.0, alpha: 1).setFill()
+            context.fill(bounds)
+            UIColor(displayP3Red: 75.0 / 255.0, green: 166.0 / 255.0, blue: 115.0 / 255.0, alpha: 1).setFill()
+            context.fill(CGRect(x: 505, y: 0, width: 32, height: 842))
+        }
     }
 
     private func capture<V: View>(_ name: String, view: V, size: CGSize, topInset: CGFloat = 0, wholeWindow: Bool = false, wait: UInt64 = 400_000_000) async {

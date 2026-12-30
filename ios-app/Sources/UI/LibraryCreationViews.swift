@@ -315,15 +315,15 @@ struct FolderCreationView: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 HStack {
-                    roundButton("xmark", color: Color(referenceHex: "#191919"), strokeOpacity: 0.12, weight: .regular, size: 22, label: CreationAccessibility.cancelLabel) { close() }
-                    Spacer(); Text("Neuer Ordner").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
-                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), strokeOpacity: 0, weight: .medium, size: 22.5, glyph: Color(referenceHex: "#9FFCFE"), label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
+                    roundButton("xmark", color: Color(referenceHex: "#191919"), ring: Color(referenceHex: "#3B3B3B"), ringDim: Color(referenceHex: "#1A1A1A"), weight: .regular, size: 22, label: CreationAccessibility.cancelLabel) { close() }
+                    Spacer(); Text("Neuer Ordner").font(.reference(17, .semibold)).referenceTracking(17, .semibold); Spacer()
+                    roundButton("checkmark", color: Color(referenceHex: "#3F8EF7"), ring: Color(referenceHex: "#64DAFB"), ringDim: Color(referenceHex: "#3F8EF7"), weight: .medium, size: 22.5, glyph: Color(referenceHex: "#9FFCFE"), label: CreationAccessibility.createLabel) { let name = title.trimmingCharacters(in: .whitespacesAndNewlines); let subject = color == ReferenceLayout.folderPalette[13] ? Theme.subjects.firstIndex(of: name) : nil; create(name.isEmpty ? "Unbenannt" : title, subject.map { Theme.folders[$0] } ?? color, symbol); close() }
                 }.padding(.horizontal, 10)
                 Spacer(minLength: 20)
                 FolderArtwork(color: color, symbol: symbol).frame(width: 202, height: 174).frame(width: 180, height: 155).offset(y: 12).padding(.bottom, 42)
                 TextField("Unbenannt", text: $title).font(.system(size: 24)).multilineTextAlignment(.center)
-                    .frame(height: 30).background(Color(hex: "#404040"), in: Capsule()).overlay { Capsule().stroke(.white.opacity(0.12), lineWidth: 1) }
-                    .frame(maxWidth: min(geometry.size.width * 0.7, 826)).padding(.bottom, 16).offset(y: 2.5)
+                    .frame(height: 30).background(Color(hex: "#404040"), in: Capsule()).overlay { Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 1) }
+                    .frame(maxWidth: min(geometry.size.width * 0.7, 826)).padding(.bottom, 16).offset(y: 3)
                     .accessibilityLabel("Ordnername")
                 ReferenceSegmentedControl(titles: ["Farbe", "Icon"], selection: $tab, height: 31, track: Color(referenceHex: "#2B2B2E"), pill: Color(referenceHex: "#656569")).frame(width: 358).padding(.bottom, 7).offset(y: 3.5)
                 Group {
@@ -343,18 +343,14 @@ struct FolderCreationView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(.white).background(Color(hex: "#1C1C1C").opacity(0.7).ignoresSafeArea()).preferredColorScheme(.dark)
     }
-    private func roundButton(_ symbol: String, color: Color, strokeOpacity: Double = 0.10, weight: Font.Weight = .light, size: CGFloat = 20, glyph: Color = Color(referenceHex: "#F3F4F5"), label: String, action: @escaping () -> Void) -> some View {
+    private func roundButton(_ symbol: String, color: Color, ring: Color, ringDim: Color, weight: Font.Weight = .light, size: CGFloat = 20, glyph: Color = Color(referenceHex: "#F3F4F5"), label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: weight))
                 .foregroundStyle(glyph)
                 .frame(width: 44, height: 44)
                 .background(color, in: Circle())
-                .overlay {
-                    if strokeOpacity > 0 {
-                        Circle().stroke(.white.opacity(strokeOpacity), lineWidth: 0.75)
-                    }
-                }
+                .overlay { ReferenceButtonRing(bright: ring, dim: ringDim) }
         }
         .accessibilityLabel(label)
     }
@@ -410,11 +406,11 @@ struct NotebookCreationView: View {
                         .font(.system(size: 22, weight: .regular))
                         .foregroundStyle(Color(referenceHex: "#F3F4F5"))
                         .frame(width: 44, height: 44)
-                        .background(Color(hex: "#2C2C2E"), in: Circle())
-                        .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
+                        .background(Color(referenceHex: "#232525"), in: Circle())
+                        .overlay { ReferenceButtonRing(bright: Color(referenceHex: "#484A4D"), dim: Color(referenceHex: "#252627")) }
                 }
                 .accessibilityLabel(CreationAccessibility.cancelLabel)
-                Spacer(); Text("Neues Notizbuch").font(.reference(17, .semibold)).referenceTracking(17); Spacer()
+                Spacer(); Text("Neues Notizbuch").font(.reference(17, .semibold)).referenceTracking(17, .semibold); Spacer()
                 Button {
                     create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Notizbuch" : title, paper, paperColor, paperSize.size, coverOn ? coverColor : nil)
                     dismiss()
@@ -423,10 +419,11 @@ struct NotebookCreationView: View {
                         .font(.system(size: 22.5, weight: .medium))
                         .foregroundStyle(Color(referenceHex: "#CDFEFF"))
                         .frame(width: 44, height: 44)
-                        .background(Color(hex: "#6BB8F7"), in: Circle())
+                        .background(Color(referenceHex: "#7CAFE7"), in: Circle())
+                        .overlay { ReferenceButtonRing(bright: Color(referenceHex: "#84E4F7"), dim: Color(referenceHex: "#7CAFE7")) }
                 }
                 .accessibilityLabel(CreationAccessibility.createLabel)
-            }.padding(.leading, 9).padding(.trailing, 10.5).padding(.top, 9.5).padding(.bottom, 8)
+            }.padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 7.5)
             HStack(alignment: .top, spacing: 28) {
                 VStack(spacing: 0) {
                     Text("PAPIER").font(.reference(11)).foregroundStyle(Theme.secondary).frame(height: 13).offset(y: 0.75)
@@ -443,7 +440,8 @@ struct NotebookCreationView: View {
                         Toggle("Umschlag", isOn: $coverOn.animation(.easeInOut(duration: 0.2)))
                             .toggleStyle(.reference)
                             .frame(height: 44)
-                            .padding(.horizontal, 16)
+                            .padding(.leading, 16)
+                            .padding(.trailing, 14)
                         if coverOn {
                             cardDivider
                             HStack(spacing: 10) {
@@ -472,16 +470,16 @@ struct NotebookCreationView: View {
                         }
                     }.font(.reference(15)).background(Theme.pill, in: RoundedRectangle(cornerRadius: 24))
                 }.frame(width: 340).padding(.top, -4)
-            }.padding(.horizontal, 16).padding(.top, 22.5).padding(.bottom, 16.25)
-            Rectangle().fill(Color(referenceHex: "#434446")).frame(height: 0.5)
+            }.padding(.horizontal, 16).padding(.top, 22.5).padding(.bottom, 15.75)
+            Rectangle().fill(Color(referenceHex: "#4B4D50")).frame(height: 0.5)
             VStack(alignment: .leading, spacing: 20) {
                 HStack {
-                    Text("Papier-Vorlagen").font(.reference(19.5, .semibold)).referenceTracking(19.5); Spacer()
+                    Text("Papier-Vorlagen").font(.reference(19.5, .semibold)).referenceTracking(19.5, .semibold); Spacer()
                     if editingTemplates { Button("Als Standard") { UserDefaults.standard.set(paper, forKey: "nullmini.defaultPaper"); editingTemplates = false }.font(.reference(15, .medium)).foregroundStyle(Theme.accent) }
                     Button(editingTemplates ? "Fertig" : "Bearbeiten") { withAnimation(.easeInOut(duration: 0.2)) { editingTemplates.toggle() } }.font(.reference(15, .medium)).foregroundStyle(Theme.accent)
                 }
                 if editingTemplates { Text("Wähle eine Vorlage und tippe auf „Als Standard“: neue Notizbücher beginnen dann damit.").font(.reference(13)).foregroundStyle(Theme.secondary) }
-                Text("Herkömmlich").font(.reference(18, .semibold)).referenceTracking(18)
+                Text("Herkömmlich").font(.reference(18, .semibold)).referenceTracking(18, .semibold)
                 HStack(spacing: 34) {
                     ForEach(papers, id: \.0) { value, label in
                         VStack(spacing: 12) {
@@ -507,7 +505,7 @@ struct NotebookCreationView: View {
                         }.frame(width: 108)
                     }
                 }.padding(.leading, 5).frame(width: 672, alignment: .leading).padding(.top, 3)
-                Text("Weitere Vorlagen").font(.reference(15, .semibold)).referenceTracking(15).padding(.top, -4)
+                Text("Weitere Vorlagen").font(.reference(15, .semibold)).referenceTracking(15, .semibold).padding(.top, -4)
             }.padding(.horizontal, 20).padding(.top, 24)
             Spacer(minLength: 12)
         }.foregroundStyle(.white).background(Theme.popover).presentationBackground(Theme.popover).presentationCornerRadius(34).preferredColorScheme(.dark).modifier(ReferenceFormSizing())

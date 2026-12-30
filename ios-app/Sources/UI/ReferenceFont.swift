@@ -41,11 +41,15 @@ enum ReferenceFont {
     }
 
     /// Tracking that brings the system font's run widths closer to Roobert's; zero with Roobert.
-    /// Roobert runs wider than SF around 15 pt and narrower at heading sizes; line metrics match.
-    static func tracking(for size: CGFloat, available: Bool) -> CGFloat {
+    /// Fitted per size and weight to the run widths in the references; line metrics match.
+    static func tracking(for size: CGFloat, available: Bool, weight: Font.Weight = .regular) -> CGFloat {
         if available { return 0 }
-        if size >= 14 && size < 18 { return 0.15 }
-        if size >= 28 { return -0.18 }
+        let heavy: Bool = weight == .medium || weight == .semibold || weight == .bold
+        if size >= 28 { return -0.28 }
+        if size >= 18 { return 0 }
+        if size >= 16.5 { return heavy ? -0.1 : 0.02 }
+        if size >= 14 { return heavy ? -0.22 : 0.02 }
+        if size >= 11 { return -0.15 }
         return 0
     }
 }
@@ -73,7 +77,7 @@ extension UIFont {
 
 extension View {
     /// Only for the strings measured against the reference photos.
-    func referenceTracking(_ size: CGFloat) -> some View {
-        tracking(ReferenceFont.tracking(for: size, available: ReferenceFont.isAvailable))
+    func referenceTracking(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View {
+        tracking(ReferenceFont.tracking(for: size, available: ReferenceFont.isAvailable, weight: weight))
     }
 }

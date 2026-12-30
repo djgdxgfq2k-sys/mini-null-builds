@@ -45,6 +45,7 @@ import UniformTypeIdentifiers
     private static let filterPillBackground = Color(referenceHex: "#354554")
     private static let filterPillAccent = Color(referenceHex: "#6DB6F9")
     private static let activePageBlue = Color(referenceHex: "#3F8EF7")
+    private static let addPageBlue = Color(referenceHex: "#3F8AEB")
     private static let secondaryLabel = Color(hex: "#AEAEB2")
     private static let searchPlaceholder = Color(hex: "#A6A4A3")
     static let searchHint = "Suche nach handschriftlichen und\neingetippten Notizen, PDF-Text, sowie\nDokumente und Ordner-Namen."
@@ -69,12 +70,12 @@ import UniformTypeIdentifiers
                 SearchEmptyArtwork()
                     .padding(.top, 89)
                 Text("Finde alles, was du brauchst")
-                    .font(.reference(15, .semibold)).referenceTracking(15)
+                    .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                     .foregroundStyle(.white)
                     .frame(height: 18)
                     .padding(.top, 40.5)
                 Text(Self.searchHint)
-                    .font(.reference(13.75))
+                    .font(.reference(13.75)).referenceTracking(13.75)
                     .lineSpacing(1.2)
                     .foregroundStyle(Self.searchPlaceholder)
                     .multilineTextAlignment(.center)
@@ -91,7 +92,7 @@ import UniformTypeIdentifiers
         VStack(spacing: 12) {
             ZStack {
                 Text(headerTitle)
-                    .font(.reference(15, .semibold)).referenceTracking(15)
+                    .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                     .foregroundStyle(.white)
                 HStack {
                     Menu {
@@ -126,7 +127,7 @@ import UniformTypeIdentifiers
                     .accessibilityLabel(Self.closeSidebarLabel)
                 }
                 .padding(.leading, 14)
-                .padding(.trailing, 17.5)
+                .padding(.trailing, 16.5)
             }
             .frame(height: 44)
             .padding(.top, 10.5)
@@ -176,7 +177,6 @@ import UniformTypeIdentifiers
             } else {
                 segmentedTabBar
                     .padding(.top, 7.5)
-                    .padding(.leading, 1.5)
                 if selectedTab == 1 {
                     ScrollView {
                         VStack(spacing: 0) {
@@ -236,12 +236,13 @@ import UniformTypeIdentifiers
                                                 Text("\(index + 1)")
                                                     .font(.reference(10))
                                                     .foregroundStyle(.white)
-                                                    .padding(.leading, 0.5)
+                                                    .padding(.leading, -0.5)
                                                 Spacer()
                                                 Button { flush(); contextPage = page.id } label: {
                                                     Image(systemName: "chevron.down")
-                                                        .font(.system(size: 12, weight: .medium))
+                                                        .font(.system(size: 11, weight: .semibold))
                                                         .foregroundStyle(.white)
+                                                        .padding(.trailing, 1.5)
                                                         .frame(width: 17, height: 18, alignment: .trailing)
                                                         .contentShape(Rectangle())
                                                 }
@@ -272,14 +273,15 @@ import UniformTypeIdentifiers
                                     }
                                 }
                                 Button(action: addPage) {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(Self.activePageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                                        .frame(width: 131, height: 176)
+                                    DashStartOutline(radius: 7)
+                                        .stroke(Self.addPageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4.35, 3.8]))
+                                        .frame(width: 130, height: 175)
                                         .overlay {
                                             Image(systemName: "plus")
-                                                .font(.system(size: 19, weight: .light))
-                                                .foregroundStyle(Self.activePageBlue)
+                                                .font(.system(size: 19, weight: .regular))
+                                                .foregroundStyle(Self.addPageBlue)
                                         }
+                                        .offset(x: 0.5)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Seite hinzufügen")
@@ -315,7 +317,7 @@ import UniformTypeIdentifiers
     }
 
     private var segmentedTabBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             segmentButton(asset: "segmentedControl/file-04", label: "Seiten", isSelected: selectedTab == 0) {
                 selectedTab = 0
             }
@@ -324,7 +326,6 @@ import UniformTypeIdentifiers
             }
             segmentButton(asset: "segmentedControl/Transcripts", label: "Aufnahmen", isSelected: false, action: showRecordings)
         }
-        .padding(2)
         .frame(height: 32)
         .background(Self.segmentedBackground, in: Capsule())
     }
@@ -342,7 +343,8 @@ import UniformTypeIdentifiers
                             .fill(Self.segmentedActivePill)
                     }
                 }
-                .contentShape(Capsule())
+                .padding(2)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -404,12 +406,12 @@ import UniformTypeIdentifiers
         .foregroundStyle(filled ? Self.activePageBlue : Color(hex: "#8E8E93"))
     }
 
-    /// The selection frame has square corners and reaches 3 pt past the page.
+    /// The selection frame has square corners and reaches 2.5 pt past the page.
     @ViewBuilder private func pageFrame(shape: RoundedRectangle, active: Bool) -> some View {
         if active {
             Rectangle()
                 .strokeBorder(Self.activePageBlue, lineWidth: 2)
-                .padding(-3)
+                .padding(-2.5)
                 .allowsHitTesting(false)
         } else {
             shape.stroke(Color.white.opacity(0.08), lineWidth: 0.5)
@@ -429,6 +431,21 @@ import UniformTypeIdentifiers
                 searching = false
             }
         }
+    }
+}
+
+/// Rounded outline that starts after the top-left corner and runs clockwise, so a dash pattern begins there.
+private struct DashStartOutline: Shape {
+    let radius: CGFloat
+    func path(in rect: CGRect) -> Path {
+        var path: Path = Path()
+        path.move(to: CGPoint(x: rect.minX + radius, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: radius)
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY), radius: radius)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.minY), radius: radius)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: radius)
+        path.closeSubpath()
+        return path
     }
 }
 

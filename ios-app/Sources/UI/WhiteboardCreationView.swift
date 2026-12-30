@@ -74,13 +74,13 @@ struct WhiteboardCreationView: View {
                         .font(.system(size: 22, weight: .regular))
                         .foregroundStyle(Color(referenceHex: "#F3F4F5"))
                         .frame(width: 44, height: 44)
-                        .background(Color(hex: "#2C2C2E"), in: Circle())
-                        .overlay { Circle().stroke(.white.opacity(0.10), lineWidth: 0.75) }
+                        .background(Color(referenceHex: "#232525"), in: Circle())
+                        .overlay { ReferenceButtonRing(bright: Color(referenceHex: "#484A4D"), dim: Color(referenceHex: "#252627")) }
                 }
                 .accessibilityLabel(CreationAccessibility.cancelLabel)
                 Spacer()
                 Text("Neues Whiteboard")
-                    .font(.reference(17, .semibold)).referenceTracking(17)
+                    .font(.reference(17, .semibold)).referenceTracking(17, .semibold)
                 Spacer()
                 Button {
                     create(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unbenanntes Whiteboard" : title, paper, color, template)
@@ -90,19 +90,18 @@ struct WhiteboardCreationView: View {
                         .font(.system(size: 22.5, weight: .medium))
                         .foregroundStyle(Color(referenceHex: "#CDFEFF"))
                         .frame(width: 44, height: 44)
-                        .background(Color(hex: "#6BB8F7"), in: Circle())
+                        .background(Color(referenceHex: "#7CAFE7"), in: Circle())
+                        .overlay { ReferenceButtonRing(bright: Color(referenceHex: "#84E4F7"), dim: Color(referenceHex: "#7CAFE7")) }
                 }
                 .accessibilityLabel(CreationAccessibility.createWhiteboardLabel)
             }
-            .padding(.leading, 9)
-            .padding(.trailing, 10.5)
-            .padding(.top, 9.5)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 7.5)
             HStack(alignment: .top, spacing: 13) {
                 VStack(spacing: 0) {
                     Text("HINTERGRUND")
-                        .font(.reference(11))
-                        .tracking(0.3)
+                        .font(.reference(12))
                         .foregroundStyle(Theme.secondary)
                         .padding(.top, 4)
                     Group {
@@ -113,10 +112,10 @@ struct WhiteboardCreationView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(.white.opacity(0.08), lineWidth: 0.75)
+                            .stroke(.white.opacity(color == "#1B1C1C" ? 0.08 : 0), lineWidth: 0.75)
                     }
                     .padding(.top, 12)
-                    Text(template?.name ?? patternName).font(.reference(12)).lineLimit(1)
+                    Text(template?.name ?? patternName).font(.reference(12.4)).lineLimit(1)
                         .padding(.top, 16)
                     if template != nil { Text("Vorlage als festes Hintergrundbild").font(.reference(10)).foregroundStyle(Theme.secondary).padding(.top, 8) }
                 }.frame(width: 244)
@@ -148,15 +147,10 @@ struct WhiteboardCreationView: View {
                         }
                     }
                     .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(.white.opacity(0.06), lineWidth: 0.5)
-                    }
-                    .padding(.top, 0.75)
+                    .padding(.top, 0.5)
                     VStack(alignment: .leading, spacing: 9) {
                         Text("HINTERGRUND")
-                            .font(.reference(11))
-                            .tracking(0.3)
+                            .font(.reference(12))
                             .foregroundStyle(Theme.secondary)
                             .padding(.leading, 16)
                         VStack(spacing: 0) {
@@ -203,20 +197,16 @@ struct WhiteboardCreationView: View {
                             }
                         }
                         .background(cardSurface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(.white.opacity(0.06), lineWidth: 0.5)
-                        }
                     }
                 }.font(.reference(15)).frame(width: 340)
             }.frame(height: 214, alignment: .top).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 46).padding(.top, 38).padding(.bottom, 38)
-            Rectangle().fill(cardDividerColor).frame(height: 0.5)
+            Rectangle().fill(Color(referenceHex: "#4B4D50")).frame(height: 0.5)
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Text("Lege mit einer Vorlage los").font(.reference(20, .semibold)).referenceTracking(20)
+                    Text("Lege mit einer Vorlage los").font(.reference(20, .semibold)).referenceTracking(20, .semibold)
                     ForEach(WhiteboardTemplate.sections, id: \.0) { title, entries in
                         VStack(alignment: .leading, spacing: 28) {
-                            Text(title).font(.reference(15, .semibold)).padding(.horizontal, 20)
+                            Text(title).font(.reference(15, .semibold)).referenceTracking(15, .semibold).padding(.horizontal, 20)
                             ScrollView(.horizontal) {
                                 HStack(alignment: .top, spacing: 16) {
                                     ForEach(entries) { entry in
@@ -224,7 +214,7 @@ struct WhiteboardCreationView: View {
                                         Button { withAnimation(.easeInOut(duration: 0.15)) { template = entry } } label: {
                                             VStack(spacing: 12) {
                                                 templateCard(entry, isSelected: isSelected)
-                                                Text(entry.name).font(.reference(12))
+                                                Text(entry.name).font(.reference(12)).referenceTracking(12)
                                             }.frame(width: 205)
                                         }
                                         .accessibilityLabel(entry.name)

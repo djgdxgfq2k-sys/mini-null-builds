@@ -323,7 +323,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text(store.allActiveSelected ? "Auswahl aufheben" : "Alle auswählen")
-                        .font(.reference(15, .medium))
+                        .font(.reference(15, .medium)).referenceTracking(15, .medium)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -344,7 +344,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
 
             if !store.isSelecting {
                 Text("Benachrichtigungen")
-                    .font(.reference(17, .semibold)).referenceTracking(17)
+                    .font(.reference(17, .semibold)).referenceTracking(17, .semibold)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.88)
@@ -360,7 +360,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text("Fertig")
-                        .font(.reference(15, .semibold))
+                        .font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -375,7 +375,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
                 } label: {
                     Text("Auswählen")
-                        .font(.reference(15, .medium)).referenceTracking(15)
+                        .font(.reference(15, .medium)).referenceTracking(15, .medium)
                         .foregroundStyle(store.activeItems.isEmpty ? Color.white.opacity(0.35) : .white)
                         .lineLimit(1)
                         .padding(.horizontal, 14)
@@ -401,7 +401,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Self.secondaryText)
                 Text("Keine weiteren Benachrichtigungen")
-                    .font(.reference(11.5))
+                    .font(.reference(11.5)).referenceTracking(11.5)
                     .foregroundStyle(Self.secondaryText)
                     .multilineTextAlignment(.center)
                 Spacer()
@@ -422,7 +422,7 @@ struct AppNotification: Identifiable, Codable, Equatable, Hashable {
                     }
 
                     Text("Keine weiteren Benachrichtigungen")
-                        .font(.reference(11.5))
+                        .font(.reference(11.5)).referenceTracking(11.5)
                         .foregroundStyle(Self.secondaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 32)

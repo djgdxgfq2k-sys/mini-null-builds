@@ -55,14 +55,15 @@ struct ReferenceSegmentedControl: View {
     var track: Color = Color(hex: "#303135")
     var pill: Color = Color(hex: "#68696F")
     var font: Font = .reference(13, .medium)
+    var tracking: CGFloat = ReferenceFont.tracking(for: 13, available: ReferenceFont.isAvailable, weight: .medium)
 
     var body: some View {
+        // The 4 pt between pills and the 2 pt rim belong to the segments, so no tap falls between them.
         HStack(spacing: 0) {
             ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
                 segment(index, title: title)
             }
         }
-        .padding(2)
         .frame(height: height)
         .background(track, in: Capsule())
     }
@@ -74,14 +75,28 @@ struct ReferenceSegmentedControl: View {
         } label: {
             Text(title)
                 .font(font)
+                .tracking(tracking)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
                 .frame(height: height - 4)
                 .background(selected ? pill : Color.clear, in: Capsule())
-                .contentShape(Capsule())
+                .padding(2)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Thin rim of the round sheet buttons: bright towards the top-left and bottom-right, dim across.
+struct ReferenceButtonRing: View {
+    let bright: Color
+    let dim: Color
+    private var stops: [Gradient.Stop] {
+        [Gradient.Stop(color: bright, location: 0.15), Gradient.Stop(color: dim, location: 0.5), Gradient.Stop(color: bright, location: 0.85)]
+    }
+    var body: some View {
+        Circle().strokeBorder(LinearGradient(stops: stops, startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.5)
     }
 }
 

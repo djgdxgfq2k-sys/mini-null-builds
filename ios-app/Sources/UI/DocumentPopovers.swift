@@ -5,18 +5,21 @@ struct PageAddPopover: View {
     let currentPaper: String
     let paperColor: String
     let importMedia: (PageMediaKind, Int) -> Void
+    /// Nil asks the device; a capture sets these to show the rows as on an iPad with a camera.
+    private let canScan: Bool?
+    private let canUseCamera: Bool?
     @State private var position = 1
-    init(currentPaper: String = "grid", paperColor: String = "#FFFFFF", importMedia: @escaping (PageMediaKind, Int) -> Void = { _, _ in }, insert: @escaping (String, Int) -> Void) { self.currentPaper = currentPaper; self.paperColor = paperColor; self.importMedia = importMedia; self.insert = insert }
+    init(currentPaper: String = "grid", paperColor: String = "#FFFFFF", importMedia: @escaping (PageMediaKind, Int) -> Void = { _, _ in }, canScan: Bool? = nil, canUseCamera: Bool? = nil, insert: @escaping (String, Int) -> Void) { self.currentPaper = currentPaper; self.paperColor = paperColor; self.importMedia = importMedia; self.canScan = canScan; self.canUseCamera = canUseCamera; self.insert = insert }
     private var papers: [(String, String)] { [(currentPaper, "Aktuelle Vorlage"), ("lined", "Liniert schmal"), ("wide", "Liniert breit")] }
     var body: some View {
         PopoverScrollScaffold(title: "Seite hinzufügen", fadeHeight: 63) {
             VStack(alignment: .leading, spacing: 0) {
-                ReferenceSegmentedControl(titles: ["Vor dieser", "Nach dieser", "Letzte Seite"], selection: $position, height: 32, font: .reference(12))
+                ReferenceSegmentedControl(titles: ["Vor dieser", "Nach dieser", "Letzte Seite"], selection: $position, height: 32, font: .reference(12), tracking: ReferenceFont.tracking(for: 12, available: ReferenceFont.isAvailable))
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15)
+                    Text("Neue Vorlagen").font(.reference(15, .semibold)).referenceTracking(15, .semibold)
                         .frame(height: 18)
                     Text("Die hier gezeigten Vorlagen übernehmen wenn möglich die Eigenschaften der aktuellen Seite.")
-                        .font(.reference(12))
+                        .font(.reference(12)).referenceTracking(12)
                         .foregroundStyle(PopoverPalette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -34,9 +37,9 @@ struct PageAddPopover: View {
                     mediaDivider
                     mediaRow(.photos, "Bild", asset: "images/image-01")
                     mediaDivider
-                    mediaRow(.scan, "Dokumente scannen", asset: "newDocumentPopover/scan-document", catalog: OriginalAssets.toolbar, enabled: DocumentMediaPDF.canScan)
+                    mediaRow(.scan, "Dokumente scannen", asset: "newDocumentPopover/scan-document", catalog: OriginalAssets.toolbar, enabled: canScan ?? DocumentMediaPDF.canScan)
                     mediaDivider
-                    mediaRow(.camera, "Foto aufnehmen", asset: "images/camera-01", enabled: DocumentMediaPDF.canUseCamera)
+                    mediaRow(.camera, "Foto aufnehmen", asset: "images/camera-01", enabled: canUseCamera ?? DocumentMediaPDF.canUseCamera)
                     mediaDivider
                     mediaRow(.pdf, "Importieren", asset: "general/download-01")
                 }
@@ -65,7 +68,7 @@ struct PageAddPopover: View {
                     .clipShape(shape)
                     .overlay { shape.stroke(Color.white.opacity(0.14), lineWidth: 0.75) }
                 Text(title)
-                    .font(.reference(12))
+                    .font(.reference(12)).referenceTracking(12)
                     .lineLimit(1)
                     .fixedSize()
                     .frame(width: 90, height: 16)
@@ -86,7 +89,8 @@ private struct PopoverDivider: View {
     var body: some View {
         Color.clear
             .frame(height: 0)
-            .overlay {
+            // The line lies above the boundary, on whole points, as in the references.
+            .overlay(alignment: .bottom) {
                 Rectangle()
                     .fill(color)
                     .frame(height: 1)
@@ -115,7 +119,7 @@ private struct PopoverScrollScaffold<Content: View>: View {
             .defaultScrollAnchor(startsAtBottom ? .bottom : .top)
             fade
             Text(title)
-                .font(.reference(17, .semibold)).referenceTracking(17)
+                .font(.reference(17, .semibold)).referenceTracking(17, .semibold)
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: headerHeight)
@@ -184,7 +188,7 @@ struct ExportPopover: View {
 
     var body: some View {
         PopoverScrollScaffold(title: Self.title, fadeHeight: 90, startsAtBottom: startsAtBottom) {
-            VStack(alignment: .leading, spacing: 27) {
+            VStack(alignment: .leading, spacing: 26.5) {
                 section(title: "Zusammenarbeit") {
                     if shareLink != nil || exportOriginal != nil || exportRange != nil {
                         Menu {
@@ -239,8 +243,9 @@ struct ExportPopover: View {
                     presentationRow(.fullPage, asset: "document/presentation-page", icon: "doc.richtext", title: "Volle Seite spiegeln", subtitle: "Publikum sieht Benutzer-\noberfläche und Zoom nicht")
                 }
             }
-            .padding(.horizontal, 15.5)
-            .padding(.top, 27)
+            .padding(.leading, 16)
+            .padding(.trailing, 14.5)
+            .padding(.top, 27.5)
             .padding(.bottom, 15)
         }
         .frame(width: PopoverPalette.width)
@@ -267,13 +272,13 @@ struct ExportPopover: View {
     }
 
     private var insetDivider: some View {
-        PopoverDivider(leading: 51.5, trailing: 15.5)
+        PopoverDivider(leading: 52, trailing: 16)
     }
 
     private func rowIcon(asset: String, fallback: String) -> some View {
         CatalogIcon(name: asset) {
             Image(systemName: fallback)
-                .font(.system(size: 19, weight: .light))
+                .font(.system(size: 19, weight: .medium))
         }
         .foregroundStyle(.white)
         .frame(width: 24, height: 24)
@@ -392,7 +397,7 @@ struct DocumentMorePopover: View {
         static let width: CGFloat = 325
         static let height: CGFloat = 667
         static let row: CGFloat = 52
-        static let pageRow: CGFloat = 67.5
+        static let pageRow: CGFloat = 68
         static let header: CGFloat = 63
         static let card: CGFloat = 24
     }
@@ -471,7 +476,7 @@ struct DocumentMorePopover: View {
                         )
                     }
                 }
-                .padding(.bottom, 1.5)
+                .padding(.bottom, 1)
                 .background(PopoverPalette.card, in: cardShape)
 
                 VStack(alignment: .leading, spacing: 11) {
@@ -588,7 +593,7 @@ struct DocumentMorePopover: View {
                     .background(PopoverPalette.card, in: cardShape)
                 }
             }
-            .padding(.horizontal, 16.25)
+            .padding(.horizontal, 16)
             .padding(.top, 17)
             .padding(.bottom, 18)
         }
@@ -644,14 +649,16 @@ struct DocumentMorePopover: View {
         .frame(width: 34, height: 48)
         .background(Color.white)
         .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        // A 1 pt grey rim outside the sheet.
         .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Color(referenceHex: "#515151"), lineWidth: 1)
+                .padding(-1)
         )
     }
 
     private func divider(full: Bool = false) -> some View {
-        PopoverDivider(leading: full ? 15.5 : 54, trailing: 16)
+        PopoverDivider(leading: full ? 15.5 : 55, trailing: 16)
     }
 
     private func sectionTitle(_ title: String) -> some View {
@@ -659,7 +666,7 @@ struct DocumentMorePopover: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(Color(referenceHex: "#98989E"))
             .frame(height: 18)
-            .padding(.leading, 14)
+            .padding(.leading, 16)
     }
 
     private func systemRow(
@@ -700,7 +707,7 @@ struct DocumentMorePopover: View {
     }
 
     @ViewBuilder private func rowIcon(_ symbol: String, asset: String?, catalog: Bundle?) -> some View {
-        let fallback = Image(systemName: symbol).font(.system(size: 19, weight: .light))
+        let fallback = Image(systemName: symbol).font(.system(size: 19, weight: .medium))
         if let asset { CatalogIcon(name: asset, catalog: catalog) { fallback } }
         else { fallback }
     }

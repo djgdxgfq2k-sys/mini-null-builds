@@ -32,7 +32,7 @@ struct OriginalIcon: View {
     var original = false
     /// System symbols for builds without the local catalogs, so no button is ever blank.
     private static let symbols: [String: String] = [
-        "navbar/home": "house", "navbar/sidebar": "square.grid.2x2", "navbar/search": "magnifyingglass", "navbar/bookmark": "bookmark",
+        "navbar/home": "house", "navbar/sidebar": "sidebar.left", "navbar/search": "magnifyingglass", "navbar/bookmark": "bookmark",
         "navbar/microphone": "mic", "navbar/addPage": "doc.badge.plus", "navbar/share": "square.and.arrow.up", "navbar/more-circle": "ellipsis.circle",
         "navbar/pen": "pencil.slash", "nexus/agent": "sparkles",
         "newToolbar/writing_tools/tools/fountain_pen": "pencil.tip", "newToolbar/writing_tools/tools/ball_pen": "pencil",
@@ -47,7 +47,7 @@ struct OriginalIcon: View {
         "toolbar/tool_undo": "arrow.uturn.backward", "toolbar/tool_redo": "arrow.uturn.forward", "general/search-lg": "magnifyingglass",
         "tabbar/documents": "folder", "tabbar/documents-active": "folder.fill", "tabbar/favorite": "bookmark", "tabbar/favorite-active": "bookmark.fill",
         "tabbar/shared-documents": "person.2", "tabbar/shared-documents-active": "person.2.fill", "tabbar/marketplace": "storefront", "tabbar/marketplace-active": "storefront.fill",
-        "segmentedControl/file-04": "doc", "files/file-04": "doc", "segmentedControl/document-outline": "list.bullet", "segmentedControl/Transcripts": "mic",
+        "segmentedControl/file-04": "doc", "files/file-04": "doc", "segmentedControl/document-outline": "list.bullet.indent", "segmentedControl/Transcripts": "mic",
         "newToolbar/toggles-some": "switch.2", "newToolbar/tool_settings": "slider.horizontal.3",
         "thumbnails/add-page-before": "arrow.up.doc", "thumbnails/add-page-after": "doc.badge.plus", "thumbnails/copy": "doc.on.doc",
         "thumbnails/duplicate": "plus.square.on.square", "thumbnails/rotate": "rotate.right", "thumbnails/move": "folder",
@@ -71,7 +71,7 @@ struct OriginalIcon: View {
             } else if let symbol = Self.symbols[name.replacingOccurrences(of: "_selected_alternate", with: "").replacingOccurrences(of: "_selected", with: "")] {
                 // Capped: a 36 or 44 pt art canvas holds a normal-sized glyph.
                 let glyph = min(size, 24) * 0.84
-                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.light).frame(width: glyph, height: glyph)
+                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.medium).frame(width: glyph, height: glyph)
             }
         }.frame(width: size, height: size).accessibilityHidden(true)
     }

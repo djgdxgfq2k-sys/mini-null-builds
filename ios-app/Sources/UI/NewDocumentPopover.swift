@@ -52,7 +52,7 @@ struct NewDocumentPopover: View {
     /// Original artwork, or a system symbol in builds without the local catalogs.
     private func icon(_ name: String, catalog: Bundle? = OriginalAssets.icons, size: CGFloat) -> some View {
         CatalogIcon(name: name, catalog: catalog, size: size) {
-            Image(systemName: Self.symbol(for: name)).font(.system(size: size * 0.8, weight: .light)).frame(width: size, height: size)
+            Image(systemName: Self.symbol(for: name)).font(.system(size: size * 0.8, weight: .medium)).frame(width: size, height: size)
         }.accessibilityHidden(true)
     }
     private static func symbol(for name: String) -> String {

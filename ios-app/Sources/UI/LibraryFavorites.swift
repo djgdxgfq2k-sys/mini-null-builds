@@ -51,7 +51,7 @@ struct FavoritePageCard: View {
                 .frame(minHeight: 16.5, alignment: .top)
                 .padding(.top, 12)
             Text(Theme.libraryDate.string(from: entry.modified))
-                .font(.reference(9.75, .regular, fallback: .system(size: 8.75)))
+                .font(.reference(10, .regular, fallback: .system(size: 8.75)))
                 .foregroundStyle(Color(hex: "#8A8989"))
                 .lineLimit(1)
                 .frame(height: 10.5)
