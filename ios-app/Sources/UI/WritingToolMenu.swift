@@ -24,6 +24,8 @@ struct WritingToolMenu: View {
 
 struct ToolbarCustomizationView: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(EditorBindings.key) private var bindingsData = Data()
+    @AppStorage("nullmini.editor.toolbarPosition") private var position = EditorToolbarPosition.top.rawValue
     @Binding var settings: ToolSettings
     private let tools: [EditorTool] = [.lasso, .pen, .eraser, .geometry, .laser]
     private let extras = [("text", "Text"), ("elements", "Elemente"), ("image", "Bilder"), ("sticky", "Notizzettel"), ("audio", "Aufnahmen"), ("accessories", "Zubehör")]
@@ -36,6 +38,8 @@ struct ToolbarCustomizationView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    NavigationLink("Reihenfolge, Position & Tastatur") { EditorKeySettings(settings: settings) }
+                        .foregroundStyle(activeBlue)
                     Text("Werkzeuge")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.secondary)
@@ -63,6 +67,8 @@ struct ToolbarCustomizationView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         Button {
+                            bindingsData = Data()
+                            position = EditorToolbarPosition.top.rawValue
                             settings.toolbarTools = Set(tools)
                             settings.hiddenToolbarItems = []
                         } label: {

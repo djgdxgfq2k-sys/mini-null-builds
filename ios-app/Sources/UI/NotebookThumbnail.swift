@@ -30,6 +30,16 @@ enum NotebookThumbnail {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         if let meta = try? encoder.encode(page) { mix(meta) }
         mix(directory.standardizedFileURL.path.utf8)
+        // Restoring a notebook swaps the directory. Sidecars may keep their
+        // timestamps even though a referenced PDF or image has changed.
+        if let number = try? FileManager.default.attributesOfItem(atPath: directory.path)[.systemFileNumber] as? NSNumber {
+            mix(number.stringValue.utf8)
+        }
+        for subpage in page.extraPages {
+            for suffix in [".drawing", ".texts.json", ".images.json", ".shapes.json"] {
+                if let date = try? directory.appendingPathComponent(subpage.id + suffix).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate { mix(String(date.timeIntervalSince1970).utf8) }
+            }
+        }
         for name in [page.id + ".drawing", page.id + ".texts.json", page.id + ".images.json", page.id + ".shapes.json", page.id + ".erased-original.json"] {
             if let date = try? directory.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate { mix(String(date.timeIntervalSince1970).utf8) }
         }
@@ -86,9 +96,12 @@ enum NotebookThumbnail {
         let bounds = CGRect(origin: .zero, size: page.nativeSize)
         let rawInk = try NotebookArchive.originalInk(page: page, directory: directory)
         let ink = rawInk.applying(mask: ErasedOriginalDisk.load(directory, page.id))
+        let layers = try page.layers.map { _ in
+            try page.stackLayers.filter(\.visible).map { try LayerContents(directory, page.layerKey($0)) }
+        }
         let pageImages = (try? PageImageDisk.load(directory, page.id)) ?? []
         let pageShapes = (try? PageShapeDisk.load(directory, page.id)) ?? []
-        let drawing = includeEditableInk ? (try DrawingDisk.load(directory, page.id)) : PKDrawing()
+        let drawing = includeEditableInk && layers == nil ? (try DrawingDisk.load(directory, page.id)) : PKDrawing()
         let textURL = directory.appendingPathComponent(page.id + ".texts.json")
         let texts = FileManager.default.fileExists(atPath: textURL.path) ? try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL)) : []
         let format = UIGraphicsImageRendererFormat(); format.scale = 2; format.opaque = true
@@ -109,6 +122,10 @@ enum NotebookThumbnail {
                 c.restoreGState()
             } else { PaperView.paint(c, bounds: bounds, paper: page.paper) }
             ink.draw(in: c)
+            if let layers {
+                for layer in layers { layer.paint(c, color: page.paperColor, ink: includeEditableInk) }
+                return
+            }
             PageImageDisk.draw(pageImages, directory: directory, in: c)
             if hasMarkers { VectorInkRenderer.draw(drawing, markersOnly: true, in: c) }
             PageShapeDisk.draw(pageShapes, in: c)
@@ -163,16 +180,24 @@ enum NotebookThumbnail {
             placeholder.overlay {
                 if let current { Image(uiImage: current).resizable().scaledToFill().transition(.opacity) }
             }.clipped()
-        } else if let current {
-            Image(uiImage: current).resizable().scaledToFit().transition(.opacity)
         } else {
-            Rectangle().fill(.white).aspectRatio(page.size.width / page.size.height, contentMode: .fit)
+            Rectangle().fill(Color(white: 0.92))
+                .aspectRatio(page.size.width / max(page.size.height, 1), contentMode: .fit)
+                .overlay {
+                    if let current {
+                        Image(uiImage: current).resizable().scaledToFit().transition(.opacity)
+                    } else {
+                        Image(systemName: "doc.text").foregroundStyle(.gray).accessibilityLabel("Vorschau wird geladen")
+                    }
+                }
         }
     }
     private struct Request: Equatable { let page: NotebookPage; let directory: URL; let cover: Bool; let revision: Int; let width: CGFloat }
     @State private var image: UIImage?
+    @State private var displayedKey: String?
+    private var previewKey: String { directory.path + "/" + page.id + (cover ? "/cover" : "/page") }
     private var current: UIImage? {
-        image ?? (sharedCache ? NotebookThumbnail.lastShown(page: page, directory: directory, cover: cover) : nil)
+        (displayedKey == previewKey ? image : nil) ?? (sharedCache ? NotebookThumbnail.lastShown(page: page, directory: directory, cover: cover) : nil)
     }
     var body: some View {
         surface.clipShape(outline)
@@ -189,13 +214,14 @@ enum NotebookThumbnail {
     private func show(_ picture: UIImage) {
         let first: Bool = current == nil
         if sharedCache { NotebookThumbnail.remember(picture, page: page, directory: directory, cover: cover) }
-        withAnimation(first ? LibraryMotion.animation(.easeOut(duration: 0.15)) : nil) { image = picture }
+        withAnimation(first ? LibraryMotion.animation(.easeOut(duration: 0.15)) : nil) { displayedKey = previewKey; image = picture }
     }
 }
 
 /// A notebook's cover, shown in the library instead of its first page like Goodnotes does: the original
 /// Goodnotes cover for imported notebooks, or a plain cloth cover chosen when a notebook is created.
 enum NotebookCover {
+    static func invalidateRestoredFiles() { memory.removeAllObjects() }
     static let fileName = "cover.jpg"
     /// Cover colours offered when creating a notebook (Goodnotes' plain covers).
     static let colors = ["#754000", "#57D9F5", "#2E4A7D", "#C0392B", "#2F7D4A", "#1D1B1B", "#E9B949", "#8E5BB5"]

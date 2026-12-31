@@ -7,6 +7,12 @@ import PencilKit
     static let duration: CFTimeInterval = 0.15
     static var enabled: Bool { !UIAccessibility.isReduceMotionEnabled }
 
+    private static let retiring = "nullmini.retiringSelection"
+    static func interrupt(in host: UIView) {
+        for view in host.subviews where view.layer.name == retiring { view.removeFromSuperview() }
+        for layer in host.layer.sublayers ?? [] where layer.name == retiring { layer.removeFromSuperlayer() }
+    }
+
     static func appear(_ layers: [CALayer], views: [UIView] = []) {
         guard enabled else { return }
         for layer in layers + views.filter({ !$0.isHidden }).map({ $0.layer }) { layer.add(opacity(from: 0, to: 1), forKey: "appear") }
@@ -14,14 +20,16 @@ import PencilKit
 
     /// Call before hiding: fading copies of what is visible stay behind for a moment.
     static func disappear(_ layers: [CALayer], views: [UIView], in host: UIView) {
+        interrupt(in: host)
         guard enabled, host.window != nil else { return }
         for layer in layers where !layer.isHidden {
-            if let copy = copy(of: layer) { fadeAway(copy, in: host.layer) }
+            if let copy = copy(of: layer) { copy.name = retiring; fadeAway(copy, in: host.layer) }
         }
         for view in views where !view.isHidden && view.alpha > 0.01 {
             guard let ghost = view.snapshotView(afterScreenUpdates: false) else { continue }
             ghost.bounds = view.bounds; ghost.center = view.center; ghost.transform = view.transform
             ghost.isUserInteractionEnabled = false
+            ghost.layer.name = retiring
             host.addSubview(ghost)
             UIView.animate(withDuration: duration, animations: { ghost.alpha = 0 }, completion: { _ in ghost.removeFromSuperview() })
         }
@@ -149,7 +157,18 @@ final class LiveStrokePreviewView: UIView {
     static func outline(_ stroke: PKStroke) -> [(point: CGPoint, width: CGFloat)] {
         var points: [PKStrokePoint] = Array(stroke.path.interpolatedPoints(by: .distance(1)))
         if let last = stroke.path.last { points.append(last) }
-        return points.map { (point: $0.location.applying(stroke.transform), width: $0.size.width) }
+        return points.indices.map { i in
+            let p = points[i]
+            var width = p.size.width
+            if stroke.ink.inkType == .fountainPen {
+                // Project the rotating elliptical nib onto the normal to the spline.
+                let a = points[max(0, i - 1)].location
+                let b = points[min(points.count - 1, i + 1)].location
+                let angle = atan2(b.y - a.y, b.x - a.x) - p.azimuth
+                width = hypot(p.size.width * sin(angle), p.size.height * cos(angle))
+            }
+            return (point: p.location.applying(stroke.transform), width: width)
+        }
     }
 
     private static func configure(_ shape: CAShapeLayer, stroke: PKStroke, scale: CGFloat) {

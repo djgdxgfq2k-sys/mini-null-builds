@@ -39,9 +39,11 @@ enum NotebookArchive {
         defer { try? FileManager.default.removeItem(at: temp) }
         let archive = try Archive(url: temp, accessMode: .create)
         for name in entries.keys.sorted() {
+            try Task.checkCancellation()
             guard let data = entries[name] else { continue }
             try archive.addEntry(with: name, type: .file, uncompressedSize: Int64(data.count), compressionMethod: .deflate) { position, size in
-                data.subdata(in: Int(position) ..< Int(position) + size)
+                try Task.checkCancellation()
+                return data.subdata(in: Int(position) ..< Int(position) + size)
             }
         }
         try Data(contentsOf: temp).write(to: url, options: .atomic)
@@ -61,9 +63,14 @@ enum NotebookArchive {
     /// any portable `.strokes.json` vectors into native PencilKit drawings.
     @MainActor static func importSynced(_ url: URL, id: String, parent: String?, into store: LibraryStore) async throws -> LibraryItem {
         let root = store.root
+        let previous = store.item(id)
         let (item, staging) = try await Task.detached(priority: .userInitiated) {
             try unpackSyncedNullMini(url, id: id, root: root, parent: parent)
         }.value
+        guard store.item(id) == previous, store.active != id else {
+            try? FileManager.default.removeItem(at: staging)
+            throw NotebookError.invalid("Geöffnetes Dokument wird nicht überschrieben.")
+        }
         let target = store.directory(id)
         let fm = FileManager.default
         let backup = root.appendingPathComponent(".sync-backup-\(UUID().uuidString)", isDirectory: true)
@@ -126,6 +133,11 @@ enum NotebookArchive {
         committed = true
         return (item, staging)
     }
+    static func restoreForVerification(_ url: URL, root: URL) throws -> LibraryItem {
+        _ = try entry("nullmini/manifest.json", in: url)
+        return try parseFile(url, root: root, parent: nil)
+    }
+
     private static func parseFile(_ url:URL,root:URL,parent:String?) throws -> LibraryItem {
         let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
         var item = LibraryItem(parent: parent, title: url.deletingPathExtension().lastPathComponent)
@@ -174,7 +186,8 @@ enum NotebookArchive {
                 // Each background PDF is stored once and shared by every page that shows one of its pages.
                 var written: [String: (name: String, document: PDFDocument?)] = [:]
                 var unsupported = 0
-                for layout in try GoodnotesLayout.pages(files) {
+                let layouts = try GoodnotesLayout.pages(files)
+                for layout in layouts {
                     var page = NotebookPage(sourceNotes: layout.notesPath, paper: "blank")
                     if let size = layout.size { page.width = size.width; page.height = size.height }
                     if let background = layout.background, let pdfData = files[background] {
@@ -193,8 +206,9 @@ enum NotebookArchive {
                     }
                     // Strokes become editable PencilKit strokes. A page whose strokes cannot all be read still
                     // imports; unreadable elements stay in the original archive and its overlay draws what it can.
-                    if let data = files[layout.notesPath], var ink = try? OriginalInk.read(data, convert: true) {
+                    if let data = files[layout.notesPath], var ink = try? OriginalInk.read(data, convert: true, vectorConnectors: true) {
                         unsupported += ink.unsupported
+                        page.importIssues = ink.issues.isEmpty ? nil : ink.issues
                         // Whiteboards have no page: bring their ink onto one instead of leaving it off-page.
                         if layout.size == nil, page.pdf == nil, let box = ink.contentBounds,
                            let fit = GoodnotesLayout.whiteboardFit(box, page: page.nativeSize) {
@@ -202,17 +216,50 @@ enum NotebookArchive {
                             page.inkShift = CGPoint(x: fit.shift.tx, y: fit.shift.ty)
                             ink = ink.shifted(by: fit.shift)
                         }
+                        if !ink.shapes.isEmpty { try PageShapeDisk.save(ink.shapes, directory: directory, pageID: page.id) }
                         if !ink.editable.isEmpty { try DrawingDisk.save(PKDrawing(strokes: ink.editable), directory: directory, page: page.id) }
                         if !ink.texts.isEmpty { try JSONEncoder().encode(ink.texts).write(to: directory.appendingPathComponent(page.id + ".texts.json"), options: .atomic) }
-                        // Pictures stay on the original layer; their files are copied once next to the notebook.
-                        for picture in ink.images {
-                            let target = directory.appendingPathComponent("attachment-" + picture.attachment)
-                            guard !FileManager.default.fileExists(atPath: target.path), let bytes = files["attachments/" + picture.attachment] else { continue }
-                            try bytes.write(to: target, options: .atomic)
+                        // Convert the entire picture layer together to retain its internal order.
+                        var pictures: [PageImage] = []
+                        for (index, picture) in ink.images.enumerated() {
+                            let name = "attachment-" + picture.attachment
+                            guard let bytes = files["attachments/" + picture.attachment] else {
+                                page.importIssues = (page.importIssues ?? []) + ["Bild \(index + 1) nicht lesbar"]
+                                unsupported += 1
+                                continue
+                            }
+                            let target = directory.appendingPathComponent(name)
+                            if !FileManager.default.fileExists(atPath: target.path) {
+                                try bytes.write(to: target, options: .atomic)
+                            }
+                            // Keep PDF stickers on the original layer where PDFKit can draw them.
+                            if bytes.starts(with: Data("%PDF".utf8)) { continue }
+                            guard UIImage(data: bytes) != nil else {
+                                page.importIssues = (page.importIssues ?? []) + ["Bildformat nicht unterstützt · \(index + 1)"]
+                                unsupported += 1
+                                continue
+                            }
+                            let size = picture.size
+                            pictures.append(PageImage(file: name, x: picture.center.x - size.width / 2,
+                                                      y: picture.center.y - size.height / 2, width: size.width,
+                                                      height: size.height, rotation: picture.rotation))
+                        }
+                        if !pictures.isEmpty, pictures.count == ink.images.count,
+                           pictures.allSatisfy({ $0.width >= 20 && $0.height >= 20 }) {
+                            try PageImageDisk.save(pictures, directory: directory, pageID: page.id)
+                            page.picturesConverted = true
                         }
                         page.inkConverted = true
-                        if ink.strokes.isEmpty && ink.images.isEmpty && ink.unsupported == 0 { page.sourceNotes = nil }
-                    } else { unsupported += 1 }
+                        if ink.strokes.isEmpty && (ink.images.isEmpty || page.picturesConverted == true) && ink.unsupported == 0 { page.sourceNotes = nil }
+                    } else { unsupported += 1; page.importIssues = ["Seitendaten nicht lesbar"] }
+                    let stem = (layout.notesPath as NSString).lastPathComponent.components(separatedBy: ".").first ?? ""
+                    let candidates = ["previews/", "thumbnails/"].flatMap { prefix in
+                        ["jpg", "png", "jpeg"].map { prefix + stem + "." + $0 }
+                    } + (layouts.count == 1 ? ["thumbnail.jpg"] : [])
+                    if let preview = candidates.compactMap({ files[$0] }).first(where: { UIImage(data: $0) != nil }) {
+                        try preview.write(to: directory.appendingPathComponent(page.id + ".import-preview"), options: .atomic)
+                        if page.importIssues == nil { page.importIssues = ["Originalvorschau"] }
+                    }
                     item.pages.append(page)
                 }
                 if unsupported > 0 { item.warnings.append("\(unsupported) besondere Elemente (z. B. Bilder oder Spezialstifte) werden noch nicht angezeigt, bleiben aber im Original erhalten.") }
@@ -229,7 +276,7 @@ enum NotebookArchive {
         guard let path = page.sourceNotes else { return OriginalInk() }
         let archive = directory.appendingPathComponent("original.goodnotes")
         let stamp = try archive.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let key = "\(archive.standardizedFileURL.path)|\(stamp.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(stamp.fileSize ?? 0)|\(path)|\(page.inkConverted == true)" as NSString
+        let key = "\(archive.standardizedFileURL.path)|\(stamp.contentModificationDate?.timeIntervalSince1970 ?? 0)|\(stamp.fileSize ?? 0)|\(path)|\(page.inkConverted == true)|\(page.picturesConverted == true)|\(String(describing: page.inkShift))" as NSString
         // An immutable source layer is shared by canvas, thumbnails and export. Serializing
         // cache misses also prevents prefetch and a preview from decoding the same archive twice.
         inkLock.lock(); defer { inkLock.unlock() }
@@ -238,6 +285,7 @@ enum NotebookArchive {
         var ink = try OriginalInk.read(entry(path, in: archive), convert: page.inkConverted == true, overlayOnly: true)
         ink.editable = []; ink.texts = []
         if let shift = page.inkShift { ink = ink.shifted(by: CGAffineTransform(translationX: shift.x, y: shift.y)) }
+        if page.picturesConverted == true { ink.images.removeAll() }
         ink.loadImages(from: directory)
         let imageCost = ink.images.reduce(0) { $0 + (($1.image?.cgImage).map { $0.bytesPerRow * $0.height } ?? 0) }
         inkCache.setObject(InkCacheEntry(ink), forKey: key, cost: max(1024, imageCost + ink.strokes.count * 1024))
@@ -259,7 +307,8 @@ enum NotebookArchive {
     static func exportNative(item: LibraryItem, directory: URL, to url: URL) throws {
         var files = ["nullmini/manifest.json": try JSONEncoder().encode(ArchiveManifest(item: item))]
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where file.lastPathComponent != "library.json" {
-            files["nullmini/files/" + file.lastPathComponent] = try Data(contentsOf: file)
+            try Task.checkCancellation()
+            files["nullmini/files/" + file.lastPathComponent] = try Data(contentsOf: file, options: .mappedIfSafe)
         }
         try write(files, to: url)
     }
@@ -291,75 +340,152 @@ enum NotebookArchive {
     }
 
     /// `includeBackground: false` leaves out the paper colour and template; `includeAnnotations: false` leaves out ink, images, shapes and text (imported PDF pages stay).
-    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true, mode: PDFExportMode = .flattened, searchableInk: [String: [PDFInkText]] = [:]) throws -> Int {
-        guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
-        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
-        var inks: [String: OriginalInk] = [:]
-        var drawings: [String: PKDrawing] = [:]
-        var texts: [String: [TextBox]] = [:]
-        var pageImages: [String: [PageImage]] = [:]
-        var pageShapes: [String: [PageShape]] = [:]
-        var pdfCache: [String: PDFDocument] = [:]
-        var skippedUnsupported = 0
-        for page in item.pages {
-            if !includeAnnotations { break }
-            let rawInk = (try? originalInk(page: page, directory: directory)) ?? OriginalInk()
-            let mask = ErasedOriginalDisk.load(directory, page.id)
-            skippedUnsupported += rawInk.unsupported
-            inks[page.id] = rawInk.applying(mask: mask)
-            drawings[page.id] = try DrawingDisk.load(directory, page.id)
-            if let loadedImages = try? PageImageDisk.load(directory, page.id), !loadedImages.isEmpty { pageImages[page.id] = loadedImages }
-            if let loadedShapes = try? PageShapeDisk.load(directory, page.id), !loadedShapes.isEmpty { pageShapes[page.id] = loadedShapes }
-            let textURL = directory.appendingPathComponent(page.id + ".texts.json")
-            if FileManager.default.fileExists(atPath: textURL.path) { texts[page.id] = try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL)) }
-        }
-        var inkAnnotations: [Int: [InkAnnotationSpec]] = [:]
-        try renderer.writePDF(to: url) { context in
-            for (pageNumber, page) in item.pages.enumerated() {
-                let bounds = CGRect(origin: .zero, size: page.nativeSize)
-                context.beginPage(withBounds: CGRect(origin: .zero, size: page.size), pageInfo: [:])
-                let c = context.cgContext; c.saveGState(); page.applyRotation(to: c)
-                if includeBackground { UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds) }
-                if let name = page.pdf {
-                    let doc = pdfCache[name] ?? PDFDocument(url: directory.appendingPathComponent(name))
-                    if let doc { pdfCache[name] = doc }
-                    if let p = doc?.page(at: page.pdfPage) {
-                        c.saveGState(); c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
-                        let originalBounds = p.bounds(for: .cropBox)
-                        if originalBounds.width > 0, originalBounds.height > 0 {
-                            c.scaleBy(x: bounds.width / originalBounds.width, y: bounds.height / originalBounds.height)
-                            c.translateBy(x: -originalBounds.minX, y: -originalBounds.minY); p.draw(with: .cropBox, to: c)
-                        }
-                        c.restoreGState()
-                    }
-                } else if includeBackground { PaperView.paint(c, bounds: bounds, paper: page.paper) }
-                inks[page.id]?.draw(in: c)
-                if let imgs = pageImages[page.id] { PageImageDisk.draw(imgs, directory: directory, in: c) }
-                if let drawing = drawings[page.id], !drawing.strokes.isEmpty {
-                    // Vector ink export: markers blend with multiply so PDF text stays crisp, followed by non-marker strokes.
-                    if PDFExportSupport.usesAnnotations(mode: mode, quarterTurns: page.quarterTurns) {
-                        // "Bearbeitbar": strokes become PDF ink annotations (added after rendering); shapes stay in the page.
-                        if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
-                        inkAnnotations[pageNumber] = PDFExportSupport.inkSpecs(for: drawing, pageHeight: bounds.height)
-                    } else {
-                        VectorInkRenderer.draw(drawing, markersOnly: true, in: c)
-                        if let shapes = pageShapes[page.id] { PageShapeDisk.draw(shapes, in: c) }
-                        VectorInkRenderer.draw(drawing, markersOnly: false, in: c)
-                    }
-                } else if let shapes = pageShapes[page.id] {
-                    PageShapeDisk.draw(shapes, in: c)
-                }
-                if includeAnnotations {
-                    for line in searchableInk[page.id] ?? [] { line.embed(in: c) }
-                }
-                for box in texts[page.id] ?? [] {
-                    box.draw(in: c, paperColor: page.paperColor)
-                }
-                c.restoreGState()
+    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true, mode: PDFExportMode = .flattened, searchableInk: [String: [PDFInkText]] = [:], stripMetadata: Bool? = nil) throws -> Int {
+        let privateExport = stripMetadata ?? GoodnotesSettingsStore.shared.state.stripMetadataOnExport
+        let job = try PDFJob(item: item, directory: directory, url: url)
+        defer { job.close() }
+        for (index, page) in item.pages.enumerated() {
+            try autoreleasepool {
+                try job.append(page, index: index, includeBackground: includeBackground, includeAnnotations: includeAnnotations,
+                               mode: mode, searchableInk: searchableInk)
             }
         }
+        try job.finish(privateExport: privateExport)
+        return job.skippedUnsupported
+    }
+
+    /// Each page owns its drawing and sidecars only until endPDFPage. UIKit's context
+    /// stack is always restored before control returns to the main run loop.
+    @MainActor private final class PDFJob {
+        let item: LibraryItem
+        let directory: URL
+        let url: URL
+        let c: CGContext
+        var pdfCache: [String: PDFDocument] = [:]
+        var inkAnnotations: [Int: [InkAnnotationSpec]] = [:]
+        var skippedUnsupported = 0
+        var closed = false
+
+        init(item: LibraryItem, directory: URL, url: URL) throws {
+            guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
+            var box = CGRect(origin: .zero, size: first.size)
+            guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else {
+                throw NotebookError.invalid("PDF konnte nicht erstellt werden.")
+            }
+            self.item = item
+            self.directory = directory
+            self.url = url
+            self.c = context
+        }
+
+        func close() {
+            if !closed { c.closePDF(); closed = true }
+        }
+
+        func append(_ page: NotebookPage, index pageNumber: Int, includeBackground: Bool, includeAnnotations: Bool,
+                    mode: PDFExportMode, searchableInk: [String: [PDFInkText]]) throws {
+            try Task.checkCancellation()
+            var visibleLayers: [LayerContents] = []
+            var inks: OriginalInk?
+            var drawings: PKDrawing?
+            var texts: [TextBox]?
+            var pageImages: [PageImage]?
+            var pageShapes: [PageShape]?
+            if includeAnnotations {
+                let rawInk = try NotebookArchive.originalInk(page: page, directory: directory)
+                skippedUnsupported += rawInk.unsupported
+                inks = rawInk.applying(mask: ErasedOriginalDisk.load(directory, page.id))
+                if page.layers != nil {
+                    visibleLayers = try page.stackLayers.filter(\.visible).map { try LayerContents(directory, page.layerKey($0)) }
+                } else {
+                    drawings = try DrawingDisk.load(directory, page.id)
+                    pageImages = try PageImageDisk.load(directory, page.id)
+                    pageShapes = try PageShapeDisk.load(directory, page.id)
+                    let textURL = directory.appendingPathComponent(page.id + ".texts.json")
+                    if FileManager.default.fileExists(atPath: textURL.path) {
+                        texts = try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: textURL))
+                    }
+                }
+            }
+            var media = CGRect(origin: .zero, size: page.size)
+            let data = Data(bytes: &media, count: MemoryLayout<CGRect>.size)
+            c.beginPDFPage([kCGPDFContextMediaBox as String: data] as CFDictionary)
+            c.saveGState()
+            c.translateBy(x: 0, y: media.height)
+            c.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(c)
+            defer { UIGraphicsPopContext(); c.restoreGState(); c.endPDFPage() }
+            let bounds = CGRect(origin: .zero, size: page.nativeSize)
+            page.applyRotation(to: c)
+            if includeBackground { UIColor(hex: page.paperColor ?? "#FFFFFF").setFill(); c.fill(bounds) }
+            if let name = page.pdf {
+                let doc = pdfCache[name] ?? PDFDocument(url: directory.appendingPathComponent(name))
+                if let doc { pdfCache[name] = doc }
+                if let p = doc?.page(at: page.pdfPage) {
+                    c.saveGState(); c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1)
+                    let originalBounds = p.bounds(for: .cropBox)
+                    if originalBounds.width > 0, originalBounds.height > 0 {
+                        c.scaleBy(x: bounds.width / originalBounds.width, y: bounds.height / originalBounds.height)
+                        c.translateBy(x: -originalBounds.minX, y: -originalBounds.minY); p.draw(with: .cropBox, to: c)
+                    }
+                    c.restoreGState()
+                }
+            } else if includeBackground { PaperView.paint(c, bounds: bounds, paper: page.paper) }
+            inks?.draw(in: c)
+            for layer in visibleLayers { layer.paint(c, color: page.paperColor) }
+            if let imgs = pageImages { PageImageDisk.draw(imgs, directory: directory, in: c) }
+            if let drawing = drawings, !drawing.strokes.isEmpty {
+                // Vector ink export: markers blend with multiply so PDF text stays crisp, followed by non-marker strokes.
+                if PDFExportSupport.usesAnnotations(mode: mode, quarterTurns: page.quarterTurns) {
+                    // "Bearbeitbar": strokes become PDF ink annotations (added after rendering); shapes stay in the page.
+                    if let shapes = pageShapes { PageShapeDisk.draw(shapes, in: c) }
+                    inkAnnotations[pageNumber] = PDFExportSupport.inkSpecs(for: drawing, pageHeight: bounds.height)
+                } else {
+                    VectorInkRenderer.draw(drawing, markersOnly: true, in: c)
+                    if let shapes = pageShapes { PageShapeDisk.draw(shapes, in: c) }
+                    VectorInkRenderer.draw(drawing, markersOnly: false, in: c)
+                }
+            } else if let shapes = pageShapes {
+                PageShapeDisk.draw(shapes, in: c)
+            }
+            if includeAnnotations && page.stackLayers.allSatisfy(\.visible) {
+                for line in searchableInk[page.id] ?? [] { line.embed(in: c) }
+            }
+            for box in texts ?? [] {
+                box.draw(in: c, paperColor: page.paperColor)
+            }
+        }
+
+        func finish(privateExport: Bool) throws {
+            close()
+            try Task.checkCancellation()
+            guard PDFDocument(url: url)?.pageCount == item.pages.count else {
+                throw NotebookError.invalid("PDF unvollständig.")
+            }
+            try NotebookArchive.finalizePDF(item: item, url: url, privateExport: privateExport, inkAnnotations: inkAnnotations)
+        }
+    }
+
+    @MainActor static func exportInSteps(item: LibraryItem, directory: URL, to url: URL, options: ExportOptions,
+                                         stripMetadata: Bool, progress: (Double) -> Void) async throws {
+        let job = try PDFJob(item: item, directory: directory, url: url)
+        defer { job.close() }
+        for (index, page) in item.pages.enumerated() {
+            try autoreleasepool {
+                try job.append(page, index: index, includeBackground: options.includeBackground,
+                               includeAnnotations: options.includeAnnotations, mode: options.format == .image ? .flattened : options.pdfMode,
+                               searchableInk: options.searchableInk)
+            }
+            progress(Double(index + 1) / Double(item.pages.count))
+            await Task.yield()
+        }
+        try job.finish(privateExport: stripMetadata)
+    }
+
+    @MainActor private static func finalizePDF(item: LibraryItem, url: URL, privateExport: Bool,
+                                                inkAnnotations: [Int: [InkAnnotationSpec]]) throws {
         // Embed PDF outline / bookmarks for pages that have an outline title or bookmark.
-        if item.pages.contains(where: { $0.bookmarked || ($0.outlineTitle?.isEmpty == false) }),
+        if !privateExport, item.pages.contains(where: { $0.bookmarked || ($0.outlineTitle?.isEmpty == false) }),
            let exportedDoc = PDFDocument(url: url) {
             let root = PDFOutline()
             for (index, page) in item.pages.enumerated() {
@@ -381,7 +507,8 @@ enum NotebookArchive {
             }
             if root.numberOfChildren > 0 {
                 exportedDoc.outlineRoot = root
-                exportedDoc.write(to: url)
+                guard let bytes = exportedDoc.dataRepresentation() else { throw NotebookError.invalid("Inhaltsverzeichnis fehlt.") }
+                try bytes.write(to: url, options: .atomic)
             }
         }
         // Editable mode: attach strokes as PDF ink annotations (separate, removable layer).
@@ -390,9 +517,24 @@ enum NotebookArchive {
                 guard let pdfPage = annotated.page(at: index) else { continue }
                 for spec in specs { pdfPage.addAnnotation(PDFExportSupport.annotation(from: spec)) }
             }
-            guard annotated.write(to: url) else { throw NotebookError.invalid("PDF-Anmerkungen konnten nicht gespeichert werden.") }
+            guard let bytes = annotated.dataRepresentation() else { throw NotebookError.invalid("PDF-Anmerkungen konnten nicht gespeichert werden.") }
+            try bytes.write(to: url, options: .atomic)
         }
-        return skippedUnsupported
+        if privateExport {
+            // Run last, after PDFKit has written editable annotations. Never edit the original.
+            guard let doc = PDFDocument(url: url) else { throw NotebookError.invalid("PDF nicht lesbar.") }
+            doc.documentAttributes = [:]
+            for index in 0..<doc.pageCount {
+                for annotation in doc.page(at: index)?.annotations ?? [] {
+                    annotation.userName = nil
+                    annotation.modificationDate = nil
+                }
+            }
+            guard let data = doc.dataRepresentation() else {
+                throw NotebookError.invalid("PDF-Metadaten konnten nicht entfernt werden.")
+            }
+            try data.write(to: url, options: .atomic)
+        }
     }
 }
 

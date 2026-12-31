@@ -89,6 +89,7 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
 }
 
 @MainActor struct EditorToolStrip: View {
+    @AppStorage(EditorBindings.key) private var bindingsData = Data()
     @Binding var settings: ToolSettings
     @Binding var optionsTool: EditorTool?
     var popoverEdge: Edge
@@ -121,8 +122,10 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
             // Borrow the existing slot, including its pill and hit target. Only
             // the artwork changes when switching between laser, text and hand.
             ForEach(ToolStripItem.displayed(settings)) { item in
+                let i = EditorBindings.read(bindingsData).slots.firstIndex(of: item) ?? 0
+                let position = ToolStripItem.allCases[i]
                 slot(info(item), select: { item.select(in: &settings) })
-                    .position(x: layout.x(item.offset), y: 22)
+                    .position(x: layout.x(position.offset), y: 22)
                     .transition(.opacity)
             }
         }
@@ -275,9 +278,19 @@ private struct ToolSlotPress<Label: View>: View {
         .frame(width: ReferenceLayout.undoWidth, height: ReferenceLayout.floatingHeight)
     }
 
+    @State private var historyPulse = ""
+    @State private var pulseCount = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceHistoryMotion
     private func historyButton(_ name: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            historyPulse = name
+            pulseCount &+= 1
+            action()
+        } label: {
             OriginalIcon(name: name, size: 36)
+                .phaseAnimator([false, true], trigger: historyPulse == name && !reduceHistoryMotion ? pulseCount : 0) { icon, active in
+                    icon.scaleEffect(active && historyPulse == name ? 0.88 : 1)
+                } animation: { _ in .easeOut(duration: 0.09) }
                 // The system symbol is square. The catalog glyph is already 20 × 15 pt.
                 .scaleEffect(x: 1, y: OriginalAssets.toolbar == nil ? 0.75 : 1)
                 .frame(width: ReferenceLayout.button, height: ReferenceLayout.floatingHeight)
@@ -339,8 +352,9 @@ struct EditorCanvas: View, Equatable {
 }
 @MainActor struct RulerHost: View {
     @ObservedObject var state: RulerState
+    let commands: CanvasCommands
     var body: some View {
-        ZStack { if state.visible { RulerOverlay(state: state) } }
+        ZStack { if state.visible { RulerOverlay(state: state, commands: commands) } }
             .editorAnimation(.easeInOut(duration: 0.2), value: state.visible)
     }
 }

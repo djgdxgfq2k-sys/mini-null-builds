@@ -10,6 +10,8 @@ struct InkSample {
     var roll: CGFloat = 0
     var estimateID: Int?
     var awaitingUpdate = false
+    /// nil for generated/legacy samples, whose neutral force is the missing-data sentinel.
+    var measuredPressure: Bool?
 }
 
 /// Local writing behavior. This is not the proprietary Goodnotes stroke engine.
@@ -42,7 +44,16 @@ enum InkBuilder {
             return inked(shape.points, clean) + arrows.flatMap { inked($0, head) }
         }
         guard [.pen, .pencil, .marker, .shapes].contains(settings.tool) else { return [] }
-        var samples = input.filter { $0.point.x.isFinite && $0.point.y.isFinite && $0.time.isFinite && $0.force.isFinite && $0.altitude.isFinite && $0.azimuth.isFinite && $0.roll.isFinite }
+        var samples = input.filter { $0.point.x.isFinite && $0.point.y.isFinite && $0.time.isFinite }
+        for i in samples.indices {
+            if !samples[i].force.isFinite || settings.pressureMode == .unavailable {
+                samples[i].force = 0.5
+                samples[i].measuredPressure = false
+            }
+            if !samples[i].altitude.isFinite { samples[i].altitude = .pi / 2 }
+            if !samples[i].azimuth.isFinite { samples[i].azimuth = 0 }
+            if !samples[i].roll.isFinite { samples[i].roll = 0 }
+        }
         guard !samples.isEmpty else { return [] }
         if samples.count == 2 && [.pen, .shapes].contains(settings.tool) && settings.penStyle != .ballpoint {
             let a = samples[0], b = samples[1]
@@ -74,6 +85,7 @@ enum InkBuilder {
         let flatPressure = Self.hasFlatPressure(smooth)
         let flatNib = [.pen, .shapes].contains(settings.tool) && settings.penStyle != .ballpoint && flatPressure
         if flatNib { Self.applySpeedPressure(&smooth) }
+        else if !flatPressure { smoothPressure(&smooth) }
         let type: PKInk.InkType
         switch settings.tool {
         case .marker: type = .marker
@@ -104,7 +116,7 @@ enum InkBuilder {
                 let minimum: CGFloat = settings.penStyle == .brush && settings.tool != .pencil ? 0.3 : 0.15
                 let sensitivity = minimum + (1 - minimum) * CGFloat(settings.pressure)
                 if flatNib {
-                    // No pressure sensor: a constant-pressure baseline so the line matches Goodnotes' width.
+                    // A passive nib derives force from speed even when speed response is off.
                     width *= PenWidthModel.flatPressureFactor(style: settings.penStyle, force: sample.force)
                 } else {
                     width *= max(0.08, 1 + sensitivity * (min(1, max(0, sample.force)) * 2 - 1))
@@ -118,8 +130,18 @@ enum InkBuilder {
                     let endDistance = min(distances[index], total - distances[index])
                     let radius = min(total / 2, max(1, base * 2) * CGFloat(settings.sharpness))
                     let minimum = 1 - CGFloat(settings.sharpness) * 0.88
-                    width *= minimum + (1 - minimum) * min(1, endDistance / max(0.01, radius))
+                    let t = min(1, endDistance / max(0.01, radius))
+                    width *= minimum + (1 - minimum) * t * t * (3 - 2 * t)
                 }
+            }
+            if settings.customNib {
+                let t = min(1, max(0, sample.force))
+                let curved = pow(t, CGFloat(min(3, max(0.35, settings.pressureExponent))))
+                width *= max(0.2, 1 + (curved - t) * 1.6)
+                let distance = distances[index]
+                let grain = (sin(distance * 1.79) + sin(distance * 0.77) + 2) / 4
+                let amount = CGFloat(min(1, max(0, settings.textureAmount))) * grain
+                return Point(sample: sample, width: width * (1 - 0.35 * amount), opacity: 1 - 0.75 * amount)
             }
             return Point(sample: sample, width: width)
         }
@@ -131,10 +153,12 @@ enum InkBuilder {
             var controls = segment.map { point -> PKStrokePoint in
                 let angle = point.sample.azimuth + (settings.barrelRoll ? point.sample.roll : 0)
                 let aspect: CGFloat = [.pen, .shapes].contains(settings.tool) && settings.penStyle == .fountain ? 0.2 + CGFloat(settings.tipRoundness) * 0.8 : 1
-                return PKStrokePoint(location: point.sample.point, timeOffset: max(0, point.sample.time - startTime), size: CGSize(width: point.width, height: point.width * aspect), opacity: point.opacity, force: max(0, point.sample.force), azimuth: angle, altitude: point.sample.altitude)
+                // Apply the visibility floor after combining pressure, nib aspect and taper.
+                let width = max(0.32, point.width)
+                return PKStrokePoint(location: point.sample.point, timeOffset: max(0, point.sample.time - startTime), size: CGSize(width: width, height: max(0.2, width * aspect)), opacity: point.opacity, force: max(0, point.sample.force), azimuth: angle, altitude: point.sample.altitude)
             }
             if controls.count == 1, let point = segment.first {
-                controls.append(PKStrokePoint(location: CGPoint(x: point.sample.point.x + 0.01, y: point.sample.point.y), timeOffset: max(0, point.sample.time - startTime) + 0.001, size: controls[0].size, opacity: 1, force: max(0, point.sample.force), azimuth: controls[0].azimuth, altitude: point.sample.altitude))
+                controls.append(PKStrokePoint(location: CGPoint(x: point.sample.point.x + 0.01, y: point.sample.point.y), timeOffset: max(0, point.sample.time - startTime) + 0.001, size: controls[0].size, opacity: point.opacity, force: max(0, point.sample.force), azimuth: controls[0].azimuth, altitude: point.sample.altitude))
             }
             return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: creationDate), randomSeed: seed &+ UInt32(index))
         }
@@ -146,9 +170,9 @@ enum InkBuilder {
         switch settings.tool {
         case .marker: return settings.tape || settings.straightHighlighter || settings.strokePattern != .solid
         case .pen:
-            // PencilKit owns the ordinary pen. A customised stabilizer or rotating nib
-            // needs our samples from the start, so the same path survives the lift.
-            return settings.strokePattern != .solid || settings.barrelRoll ||
+            // Keep native monoline. Variable nibs need the same pressure and taper
+            // model while moving as on lift, including input without a force sensor.
+            return settings.customNib || settings.penStyle != .ballpoint || settings.strokePattern != .solid || settings.barrelRoll ||
                 abs(settings.stabilization - PenWidthModel.defaultStabilization) > 0.0005
         case .shapes: return settings.strokePattern != .solid && settings.holdForShapes
         default: return false
@@ -179,8 +203,8 @@ enum InkBuilder {
         var controls: [PKStrokePoint] = []
         for (i, p) in points.enumerated() where p.location.x.isFinite && p.location.y.isFinite {
             let factor: CGFloat = factors?[i] ?? 1
-            let width = (p.size.width.isFinite ? p.size.width : fallback) * factor
-            let height = (p.size.height.isFinite ? p.size.height : fallback) * factor * (factors == nil ? 1 : aspect)
+            let width = max(0.32, (p.size.width.isFinite ? p.size.width : fallback) * factor)
+            let height = max(0.2, (p.size.height.isFinite ? p.size.height : fallback) * factor * (factors == nil ? 1 : aspect))
             controls.append(PKStrokePoint(location: p.location, timeOffset: p.timeOffset, size: CGSize(width: width, height: height), opacity: p.opacity, force: p.force, azimuth: p.azimuth, altitude: p.altitude))
         }
         guard !controls.isEmpty else { return stroke }
@@ -244,9 +268,23 @@ enum InkBuilder {
     }
     /// The thinnest line PencilKit draws for this ink.
     static func minimumWidth(_ type: PKInk.InkType) -> CGFloat { max(0.1, type.validWidthRange.lowerBound) }
-    /// `StylusInputPolicy.force` reports exactly 0.5 for input without a pressure sensor; real pressure always varies.
     static func hasFlatPressure(_ samples: [InkSample]) -> Bool {
-        samples.count > 2 && samples.allSatisfy { abs($0.force - 0.5) < 0.001 }
+        !samples.isEmpty && samples.allSatisfy { !($0.measuredPressure ?? (abs($0.force - 0.5) >= 0.001)) }
+    }
+
+    /// Time-based filter avoids pressure steps at both 120 and 240 Hz. Missing
+    /// readings inside a pressure stroke retain the last measured force.
+    private static func smoothPressure(_ samples: inout [InkSample]) {
+        guard let first = samples.first else { return }
+        var previous = first.force
+        for i in samples.indices.dropFirst() {
+            let dt = max(0.001, samples[i].time - samples[i - 1].time)
+            let alpha = CGFloat(1 - exp(-dt / 0.009))
+            if samples[i].measuredPressure != false {
+                previous += alpha * (samples[i].force - previous)
+            }
+            samples[i].force = previous
+        }
     }
     /// Replaces a constant force with one derived from smoothed writing speed (0.2 fast … 0.85 slow).
     static func applySpeedPressure(_ samples: inout [InkSample]) {
@@ -290,55 +328,22 @@ enum InkBuilder {
         }
         return path
     }
-    /// Zero-phase bidirectional stabilization + quadratic midpoint refinement.
-    /// Removes high-frequency hand jitter without introducing directional lag, while
-    /// preserving the exact sample count and start/end points.
+    /// A symmetric, one-neighbour filter. Extending a loop can only change its
+    /// previous endpoint. Wider sample spacing reduces smoothing for fast flicks.
     private static func stabilized(_ samples: [InkSample], strength: CGFloat) -> [InkSample] {
         guard strength > 0, samples.count > 2 else { return samples }
-        let count = samples.count
-        var forward = [CGPoint](repeating: .zero, count: count)
-        forward[0] = samples[0].point
-        for i in 1 ..< count {
-            let dt = max(1.0 / 1000, samples[i].time - samples[i - 1].time)
-            let distance = hypot(samples[i].point.x - samples[i - 1].point.x, samples[i].point.y - samples[i - 1].point.y)
-            let speed = Double(distance) / dt
-            let alpha = CGFloat(1 / (1 + Double(strength) * 0.035 / (dt * (1 + speed / 1200))))
-            let prev = forward[i - 1]
-            forward[i] = CGPoint(x: prev.x + alpha * (samples[i].point.x - prev.x),
-                                 y: prev.y + alpha * (samples[i].point.y - prev.y))
-        }
-        // Backward pass cancels the phase lag of the forward pass so corners stay centered.
-        var backward = [CGPoint](repeating: .zero, count: count)
-        backward[count - 1] = samples[count - 1].point
-        for i in stride(from: count - 2, through: 0, by: -1) {
-            let dt = max(1.0 / 1000, samples[i + 1].time - samples[i].time)
-            let distance = hypot(samples[i + 1].point.x - samples[i].point.x, samples[i + 1].point.y - samples[i].point.y)
-            let speed = Double(distance) / dt
-            let alpha = CGFloat(1 / (1 + Double(strength) * 0.035 / (dt * (1 + speed / 1200))))
-            let next = backward[i + 1]
-            backward[i] = CGPoint(x: next.x + alpha * (samples[i].point.x - next.x),
-                                  y: next.y + alpha * (samples[i].point.y - next.y))
-        }
-        var blended = [CGPoint](repeating: .zero, count: count)
-        blended[0] = samples[0].point
-        blended[count - 1] = samples[count - 1].point
-        for i in 1 ..< (count - 1) {
-            blended[i] = CGPoint(x: (forward[i].x + backward[i].x) * 0.5,
-                                 y: (forward[i].y + backward[i].y) * 0.5)
-        }
-        // Subtle quadratic midpoint refinement for silky curvature without collapsing corners.
-        let refineWeight = min(0.35, strength * 0.35)
         var result = samples
-        for i in 1 ..< (count - 1) {
-            let midX = (blended[i - 1].x + 2 * blended[i].x + blended[i + 1].x) * 0.25
-            let midY = (blended[i - 1].y + 2 * blended[i].y + blended[i + 1].y) * 0.25
-            result[i].point = CGPoint(
-                x: blended[i].x + (midX - blended[i].x) * refineWeight,
-                y: blended[i].y + (midY - blended[i].y) * refineWeight
-            )
+        for i in 1 ..< (samples.count - 1) {
+            let a = samples[i - 1].point, p = samples[i].point, b = samples[i + 1].point
+            let left = hypot(p.x - a.x, p.y - a.y)
+            let right = hypot(b.x - p.x, b.y - p.y)
+            let span = left + right
+            guard span > 0 else { continue }
+            let t = left / span
+            let weight = 0.5 * strength * min(1, 16 / span)
+            result[i].point.x += (a.x + (b.x - a.x) * t - p.x) * weight
+            result[i].point.y += (a.y + (b.y - a.y) * t - p.y) * weight
         }
-        result[0].point = samples[0].point
-        result[count - 1].point = samples[count - 1].point
         return result
     }
     private static func patterned(_ points: [Point], pattern: StrokePattern, width: CGFloat) -> [[Point]] {

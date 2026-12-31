@@ -16,13 +16,13 @@ enum EditorMotion {
     /// The third row slides out from under the toolbar when the tool group changes.
     static let row = Animation.easeOut(duration: 0.25)
     /// "Seiten" / "Suchen" drawers slide in from the leading edge, without bounce.
-    static let sidebar = Animation.spring(response: 0.32, dampingFraction: 1)
+    static let sidebar = SurfaceStyle.settle
     /// A detail page replacing the content of a popover.
     static let popoverPage = Animation.easeInOut(duration: 0.25)
     /// Choosing inside a popover (pen type, eraser type, pattern, segment): preview cross-fades, rows glide.
     static let options = Animation.easeInOut(duration: 0.3)
     /// Panels entering from the bottom edge.
-    static let bottomBar = Animation.spring(response: 0.38, dampingFraction: 0.9)
+    static let bottomBar = SurfaceStyle.settle
 
     /// The one Reduce Motion rule: with it on, state changes are applied at once.
     static func allowed(_ animation: Animation, reduceMotion: Bool) -> Animation? {
@@ -160,3 +160,32 @@ struct SolidPlainButtonStyle: ButtonStyle {
     }
 }
 extension ButtonStyle where Self == SolidPlainButtonStyle { static var solidPlain: SolidPlainButtonStyle { SolidPlainButtonStyle() } }
+
+/// Each request supersedes any presentation still waiting for UIKit to dismiss.
+@MainActor final class EditorPresentationQueue: ObservableObject {
+    private var waiting: Task<Void, Never>?
+    private(set) var generation: UInt = 0
+
+    func cancel() {
+        generation &+= 1
+        waiting?.cancel()
+        waiting = nil
+    }
+
+    func replace(busy: @escaping @MainActor () -> Bool, present: @escaping @MainActor () -> Void) {
+        cancel()
+        guard busy() else { present(); return }
+        let ticket = generation
+        waiting = Task { @MainActor [weak self] in
+            for _ in 0..<100 {
+                do { try await Task.sleep(for: .milliseconds(10)) } catch { return }
+                guard let self, self.generation == ticket else { return }
+                if !busy() {
+                    self.waiting = nil
+                    present()
+                    return
+                }
+            }
+        }
+    }
+}

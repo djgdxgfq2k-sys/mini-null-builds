@@ -185,11 +185,11 @@ final class InkInputView: UIView {
     }
     private func sample(_ touch: UITouch) -> InkSample {
         let p = touch.preciseLocation(in: self)
-        let force = StylusInputPolicy.force(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: active ? strokeSettings.pressureMode : settings.pressureMode)
+        let force = StylusInputPolicy.measuredForce(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: active ? strokeSettings.pressureMode : settings.pressureMode)
         var roll: CGFloat = 0
         if #available(iOS 17.5, macCatalyst 17.5, *), touch.type == .pencil { roll = touch.rollAngle }
         let altitude = touch.type == .pencil && touch.altitudeAngle > 0 ? touch.altitudeAngle : .pi / 2
-        return InkSample(point: p, time: touch.timestamp, force: force, altitude: altitude, azimuth: touch.type == .pencil ? touch.azimuthAngle(in: self) : 0, roll: roll, estimateID: touch.estimationUpdateIndex?.intValue, awaitingUpdate: !touch.estimatedPropertiesExpectingUpdates.isEmpty)
+        return InkSample(point: p, time: touch.timestamp, force: force ?? 0.5, altitude: altitude, azimuth: touch.type == .pencil ? touch.azimuthAngle(in: self) : 0, roll: roll, estimateID: touch.estimationUpdateIndex?.intValue, awaitingUpdate: !touch.estimatedPropertiesExpectingUpdates.isEmpty, measuredPressure: force != nil)
     }
     /// Returns whether a stroke is now being written with one of these touches.
     @discardableResult func inputBegan(_ touches: Set<UITouch>, with event: UIEvent?) -> Bool {
@@ -199,8 +199,10 @@ final class InkInputView: UIView {
             beginStroke(sample(pencil), source: .pencil); activeTouch = pencil; return true
         }
         // A second finger means pinch or two-finger scrolling: drop the finger stroke.
-        if let current = activeTouch, current.type == .direct, touches.contains(where: { $0.type == .direct }) { cancelStroke(); return false }
-        guard activeTouch == nil, let touch = touches.first(where: accepts) else { return active }
+        let candidates = touches.filter { accepts($0) && !CanvasTouchPolicy.rejects($0, event: event) }
+        if activeTouch?.type != .pencil, candidates.contains(where: { $0.type == .direct }),
+           activeTouch?.type == .direct || candidates.count > 1 { cancelStroke(); return false }
+        guard activeTouch == nil, let touch = candidates.first else { return active }
         beginStroke(sample(touch), source: touch.type); activeTouch = touch
         return true
     }

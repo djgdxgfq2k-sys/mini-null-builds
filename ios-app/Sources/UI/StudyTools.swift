@@ -25,11 +25,14 @@ import FoundationModels
 
     /// Vision OCR with the user's language first; shared by the page assistant and the handwriting studio.
     nonisolated static func recognizeText(_ cg: CGImage) -> [String] {
-        let request = VNRecognizeTextRequest(); request.recognitionLevel = .accurate; request.usesLanguageCorrection = true
-        let chosen = ["Deutsch": "de-DE", "English": "en-US", "Français": "fr-FR", "Español": "es-ES"][UserDefaults.standard.string(forKey: "nullmini.language") ?? ""]
-        request.recognitionLanguages = (chosen.map { [$0] } ?? []) + ["de-DE", "en-US"].filter { $0 != chosen }
+        let request = VNRecognizeTextRequest()
+        HandwritingRecognition.configure(request)
         try? VNImageRequestHandler(cgImage: cg).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        let fragments = (request.results ?? []).compactMap { observation -> HandwritingRecognition.Fragment? in
+            guard let match = observation.topCandidates(1).first else { return nil }
+            return .init(text: match.string, box: observation.boundingBox)
+        }
+        return HandwritingRecognition.lines(fragments)
     }
 
     func read(page: NotebookPage, directory: URL) async {

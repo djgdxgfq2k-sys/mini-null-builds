@@ -198,6 +198,14 @@ struct AgentSettings: Equatable {
         open()
     }
 
+    func reconnectNow() {
+        guard streams.isEmpty else { return }
+        disconnect()
+        attempts = 0
+        ServerRouter.shared.invalidate()
+        connect()
+    }
+
     func disconnect() {
         wanted = false
         reconnect?.cancel(); reconnect = nil
@@ -330,7 +338,15 @@ struct AgentSettings: Equatable {
     }
 
     private func networkChanged(online: Bool) {
-        guard wanted, online, case .waiting = state else { return }
+        guard wanted else { return }
+        if !online {
+            routing?.cancel()
+            routing = nil
+            teardown(failing: AgentSocketError.disconnected)
+            scheduleReconnect()
+            return
+        }
+        guard case .waiting = state else { return }
         reconnect?.cancel(); reconnect = nil
         open()
     }
@@ -346,6 +362,7 @@ struct AgentSettings: Equatable {
 
     private func transmit(_ request: AgentRequest) async {
         let id = request.requestID
+        guard streams[id] != nil else { return }
         connect()
         // Wait up to 6 s for the link (covers a reconnect after the iPad woke up).
         let deadline = Date().addingTimeInterval(6)

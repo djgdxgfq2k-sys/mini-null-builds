@@ -173,6 +173,7 @@ struct ExportPopover: View {
 
     let exportPage: () -> Void
     let exportAll: () -> Void
+    @ObservedObject var privacy = GoodnotesSettingsStore.shared
     let exportNative: () -> Void
     let exportOriginal: (() -> Void)?
     let printDocument: () -> Void
@@ -193,14 +194,15 @@ struct ExportPopover: View {
                     if shareLink != nil || exportOriginal != nil || exportRange != nil {
                         Menu {
                             Button("Als NullMini-Notizbuch teilen", action: exportNative)
+                                .disabled(privacy.state.stripMetadataOnExport)
                             if let shareLink {
-                                Button("Link/Kopie teilen", action: shareLink)
+                                Button("Link/Kopie teilen", action: shareLink).disabled(privacy.state.stripMetadataOnExport)
                             }
                             if let exportRange {
                                 Button("Seiten auswählen …", action: exportRange)
                             }
                             if let exportOriginal {
-                                Button("Unverändertes Goodnotes-Original", action: exportOriginal)
+                                Button("Unverändertes Goodnotes-Original", action: exportOriginal).disabled(privacy.state.stripMetadataOnExport)
                             }
                         } label: {
                             shareRow
@@ -208,7 +210,7 @@ struct ExportPopover: View {
                     } else {
                         Button(action: exportNative) {
                             shareRow
-                        }
+                        }.disabled(privacy.state.stripMetadataOnExport)
                     }
                 }
 
@@ -363,6 +365,8 @@ struct DocumentMoreTools {
 }
 
 struct DocumentMorePopover: View {
+    @AppStorage(ConstructionGuides.gridKey) private var snapGrid = false
+    @AppStorage(ConstructionGuides.angleKey) private var snapDegrees = 0
     static let title = EditorChromeLabels.more
     static let clearSectionTitle = "Seite leeren oder löschen"
     static let documentOptionsSectionTitle = EditorChromeLabels.documentOptions
@@ -390,6 +394,16 @@ struct DocumentMorePopover: View {
     var horizontalPaging: Binding<Bool>? = nil
     var snapObjects: Binding<Bool>? = nil
     var tools: DocumentMoreTools? = nil
+    var writingProfile: Binding<Bool>? = nil
+    var history: (() -> Void)? = nil
+    var paperAppearance: Binding<PaperAppearance>? = nil
+    var studio: (() -> Void)? = nil
+    var tagEditor: (() -> Void)? = nil
+    var reference: (() -> Void)? = nil
+    var sharedRooms: (() -> Void)? = nil
+    var links: (() -> Void)? = nil
+    var layers: (() -> Void)? = nil
+    var studyDesk: (() -> Void)? = nil
     @State private var goingToPage = false
     @State private var pageInput = ""
 
@@ -554,6 +568,13 @@ struct DocumentMorePopover: View {
                             .padding(.horizontal, 16)
                             .frame(height: Metrics.row)
                             .background(PopoverPalette.card, in: cardShape)
+                            if snapObjects.wrappedValue {
+                                Toggle("Am Papierraster", isOn: $snapGrid).toggleStyle(.reference).padding(.horizontal, 16)
+                                Picker("Winkelschritte", selection: $snapDegrees) {
+                                    Text("Aus").tag(0)
+                                    ForEach([5, 10, 15, 30, 45, 90], id: \.self) { value in Text("\(value)°").tag(value) }
+                                }.pickerStyle(.menu).padding(.horizontal, 16)
+                            }
                         }
                     }
                     if let tools { toolsSection(tools) }
@@ -570,6 +591,52 @@ struct DocumentMorePopover: View {
                             divider()
                             Button(action: rename) {
                                 systemRow(icon: "pencil", title: "Umbenennen")
+                            }
+                        }
+                        if let tagEditor {
+                            Divider()
+                            Button(action: tagEditor) { systemRow(icon: "tag", title: "Fach & Tags") }
+                        }
+                        if let reference {
+                            Divider()
+                            Button(action: reference) { systemRow(icon: "rectangle.on.rectangle", title: "Referenz & Ausschnitte") }
+                        }
+                        if let sharedRooms {
+                            Divider()
+                            Button(action: sharedRooms) { systemRow(icon: "person.2", title: "Gemeinsame Notizbücher") }
+                        }
+                        if let links {
+                            Divider()
+                            Button(action: links) { systemRow(icon: "link", title: "Verknüpfungen & Zurück") }
+                        }
+                        if let layers {
+                            Divider()
+                            Button(action: layers) { systemRow(icon: "square.3.layers.3d", title: "Ebenen anzeigen") }
+                        }
+                        if let studyDesk {
+                            divider()
+                            Button(action: studyDesk) { systemRow(icon: "checklist", title: "Lernplan") }
+                        }
+                        if let studio {
+                            divider()
+                            Button(action: studio) { systemRow(icon: "pencil.and.scribble", title: "Handschrift-Studio") }
+                        }
+                        if let paperAppearance {
+                            divider()
+                            Menu {
+                                Picker("Papieransicht", selection: paperAppearance) {
+                                    ForEach(PaperAppearance.allCases, id: \.self) { mode in
+                                        Text(mode.rawValue).tag(mode)
+                                    }
+                                }
+                            } label: {
+                                systemRow(icon: "circle.lefthalf.filled", title: "Papieransicht · " + paperAppearance.wrappedValue.rawValue, chevron: true)
+                            }
+                        }
+                        if let history {
+                            divider()
+                            Button(action: history) {
+                                systemRow(icon: "clock.arrow.circlepath", title: "Versionsverlauf")
                             }
                         }
                         if let study {
@@ -600,6 +667,21 @@ struct DocumentMorePopover: View {
                             .font(.reference(15))
                             .padding(.horizontal, 16)
                             .frame(height: Metrics.row)
+                        if let writingProfile {
+                            divider()
+                            Toggle("Eigenes Schreibprofil", isOn: writingProfile)
+                                .toggleStyle(.reference)
+                                .font(.reference(15))
+                                .padding(.horizontal, 16)
+                                .frame(height: Metrics.row)
+                            if writingProfile.wrappedValue {
+                                Button("Auf globale Schreibwerte zurücksetzen") {
+                                    writingProfile.wrappedValue = false
+                                }
+                                .font(.reference(14))
+                                .padding(.bottom, 12)
+                            }
+                        }
                         if let horizontalPaging {
                             divider()
                             Menu {

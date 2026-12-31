@@ -18,12 +18,14 @@ struct OriginalInk {
     var strokes: [OriginalStroke] = []
     /// Pen, fountain-pen and highlighter strokes rebuilt as PencilKit strokes, so they can be erased,
     /// lassoed and undone like anything written in NullMini. Filled only when `read(_:convert:)` converts.
+    var shapes: [PageShape] = []
     var editable: [PKStroke] = []
     /// Photos and pasted pictures: an attachment drawn at `center` with `size`, turned by `rotation` radians.
     var images: [OriginalImage] = []
     /// Text boxes and sticky notes, converted to NullMini text boxes when the page is imported.
     var texts: [TextBox] = []
     var unsupported = 0
+    var issues: [String] = []
     struct OriginalImage { let attachment: String; let center: CGPoint; let size: CGSize; let rotation: CGFloat; var image: UIImage? = nil }
 
     private static func point(_ field: WireField?) -> CGPoint? {
@@ -90,7 +92,7 @@ struct OriginalInk {
         return (points, width, ink)
     }
 
-    static func read(_ data: Data, convert: Bool = false, overlayOnly: Bool = false) throws -> OriginalInk {
+    static func read(_ data: Data, convert: Bool = false, overlayOnly: Bool = false, vectorConnectors: Bool = false) throws -> OriginalInk {
         var result = OriginalInk()
         let date = Date(timeIntervalSince1970: 0)
         let records = try WireMessage.records(data)
@@ -99,7 +101,14 @@ struct OriginalInk {
         for record in records where record[3]?.integer == 1 && record[3]?.kind == 0 {
             if let id = record[1]?.string, UUID(uuidString: id) != nil { deleted.insert(id) }
         }
-        for record in records {
+        for (index, record) in records.enumerated() {
+            let previous = result.unsupported
+            var detail = "Unlesbares Element"
+            defer {
+                if !overlayOnly && result.unsupported > previous {
+                    result.issues.append("Element \(index + 1) · " + detail)
+                }
+            }
             if let field = record[1], field.kind == 2, field.string.flatMap({ UUID(uuidString: $0) }) == nil,
                let m = try? field.message(), let picture = image(m) {
                 if let id = m[1]?.string, deleted.contains(id) { continue }
@@ -113,7 +122,12 @@ struct OriginalInk {
             if let field = record[22], let m = try? field.message() {
                 if let id = m[1]?.string, deleted.contains(id) { continue }
                 if let line = connector(m) {
-                    if convert {
+                    if convert && vectorConnectors && !overlayOnly {
+                        result.shapes.append(PageShape(kind: .freehand,
+                            vertices: line.points.map(PageShapePoint.init), closed: false,
+                            strokeColor: hex(line.color), strokeWidth: Double(line.width),
+                            strokeOpacity: Double(line.color.cgColor.alpha)))
+                    } else if convert {
                         let lines = [line.points.map { InkPoint(point: $0, radius: line.width / 2) }]
                         if !overlayOnly { result.editable += lines.compactMap { editableStroke(densified($0), offset: .identity, color: line.color, marker: false, variable: false, date: date) } }
                     } else {
@@ -128,7 +142,11 @@ struct OriginalInk {
             guard let m = try? field.message() else { result.unsupported += 1; continue }
             if let id = m[1]?.string, deleted.contains(id) { continue }
             if m[14]?.integer == 1 && m[14]?.kind == 0 { continue }
-            guard let compressed = m[2]?.data else { continue }
+            detail = "Stifttyp \(m[3]?.integer ?? 0)"
+            if let move = try? m[6]?.message(), let x = move[1]?.float, let y = move[2]?.float {
+                detail += " · Versatz (\(x.rounded()), \(y.rounded()))"
+            }
+            guard let compressed = m[2]?.data else { result.unsupported += 1; continue }
             do {
                 let raw = try AppleLZ4.decode(compressed)
                 let type = m[3]?.integer ?? 0
@@ -144,7 +162,11 @@ struct OriginalInk {
                 let marker = m[5]?.integer == 1
                 if convert, [0, 1, 4, 5].contains(type) {
                     let lines = try centerlines(raw, type: Int(type))
-                    if !overlayOnly { result.editable += lines.compactMap { editableStroke($0, offset: offset, color: c, marker: marker, variable: type == 1 || type == 4, pencil: type == 5, date: date) } }
+                    if !overlayOnly {
+                        let count = result.editable.count
+                        result.editable += lines.compactMap { editableStroke($0, offset: offset, color: c, marker: marker, variable: type == 1 || type == 4, pencil: type == 5, date: date) }
+                        if result.editable.count == count { result.unsupported += 1 }
+                    }
                     continue
                 }
                 if type == 0 { if let stroke = try constant(raw, color: c) { result.strokes.append(stroke.moved(offset)) } }
@@ -277,8 +299,8 @@ struct OriginalInk {
         guard var last = line.first else { return line }
         var out = [last]
         for p in line.dropFirst() {
-            let steps = max(1, min(400, Int(hypot(p.point.x - last.point.x, p.point.y - last.point.y) / 2)))
-            for i in 1 ... steps { let t = CGFloat(i) / CGFloat(steps); out.append(InkPoint(point: CGPoint(x: last.point.x + (p.point.x - last.point.x) * t, y: last.point.y + (p.point.y - last.point.y) * t), radius: p.radius)) }
+            let steps = max(1, Int(min(400, ceil(hypot(p.point.x - last.point.x, p.point.y - last.point.y) / 2))))
+            for i in 1 ... steps { let t = CGFloat(i) / CGFloat(steps); out.append(InkPoint(point: CGPoint(x: last.point.x + (p.point.x - last.point.x) * t, y: last.point.y + (p.point.y - last.point.y) * t), radius: last.radius + (p.radius - last.radius) * t)) }
             last = p
         }
         return out
@@ -287,10 +309,12 @@ struct OriginalInk {
         var points = line.filter { $0.point.x.isFinite && $0.point.y.isFinite && $0.radius.isFinite }
         guard let first = points.first else { return nil }
         if points.count == 1 { points.append(InkPoint(point: CGPoint(x: first.point.x + 0.01, y: first.point.y), radius: first.radius)) }
-        let ink = PKInk(marker ? .marker : (pencil ? .pencil : (variable ? .pen : .monoline)), color: color)
+        let scale = sqrt(abs(offset.a * offset.d - offset.b * offset.c))
+        let pigment = marker ? color.withAlphaComponent(min(0.45, color.cgColor.alpha)) : color
+        let ink = PKInk(marker ? .marker : (pencil ? .pencil : (variable ? .pen : .monoline)), color: pigment)
         let controls = points.enumerated().map { index, p in
-            let width = max(0.1, min(400, p.radius * 2))
-            return PKStrokePoint(location: p.point.applying(offset), timeOffset: TimeInterval(index) / 240, size: CGSize(width: width, height: width), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            let width = max(0.1, min(400, p.radius * 2 * scale))
+            return PKStrokePoint(location: p.point.applying(offset), timeOffset: TimeInterval(index) / 240, size: CGSize(width: width, height: width), opacity: pencil && !marker ? 0.82 : 1, force: pencil ? min(1, max(0.2, width / 3)) : 1, azimuth: 0, altitude: pencil ? .pi / 3 : .pi / 2)
         }
         return PKStroke(ink: ink, path: PKStrokePath(controlPoints: controls, creationDate: date))
     }
@@ -426,7 +450,17 @@ extension OriginalInk {
     var contentBounds: CGRect? {
         var boxes = editable.map { $0.renderBounds }
         boxes += strokes.map { $0.path.boundingBoxOfPath.insetBy(dx: -$0.width / 2, dy: -$0.width / 2) }
-        boxes += images.map { CGRect(x: $0.center.x - $0.size.width / 2, y: $0.center.y - $0.size.height / 2, width: $0.size.width, height: $0.size.height) }
+        boxes += shapes.map { shape in
+            let path = CGMutablePath()
+            path.addLines(between: shape.cgPoints)
+            return path.boundingBoxOfPath.insetBy(dx: -shape.strokeWidth / 2, dy: -shape.strokeWidth / 2)
+        }
+        boxes += images.map { picture in
+            let size = picture.size
+            let local = CGRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height)
+            return local.applying(CGAffineTransform(rotationAngle: picture.rotation))
+                .offsetBy(dx: picture.center.x, dy: picture.center.y)
+        }
         boxes += texts.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
         var union: CGRect?
         for box in boxes where !box.isNull && !box.isInfinite { union = union.map { $0.union(box) } ?? box }
@@ -437,6 +471,11 @@ extension OriginalInk {
         var moved = self
         moved.strokes = strokes.map { $0.moved(t) }
         moved.editable = editable.map { var stroke = $0; stroke.transform = stroke.transform.concatenating(t); return stroke }
+        moved.shapes = shapes.map { shape in
+            var copy = shape
+            copy.vertices = shape.cgPoints.map { PageShapePoint($0.applying(t)) }
+            return copy
+        }
         moved.images = images.map { OriginalImage(attachment: $0.attachment, center: $0.center.applying(t), size: $0.size, rotation: $0.rotation, image: $0.image) }
         moved.texts = texts.map { var box = $0; box.x += Double(t.tx); box.y += Double(t.ty); return box }
         return moved

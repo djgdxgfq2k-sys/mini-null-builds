@@ -62,6 +62,9 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private var pageContextTask: Task<Void, Never>?
     private var pendingInk: [ServerInkFrame] = []
     private var activeJob: String?
+    @Published var worksheetReview: WorksheetReview?
+    private var pendingReview: (id: String, review: WorksheetReview)?
+    private var reviewedTargets: [String: String] = [:]
     private var lastAnswerPageIndex = 0
     private var indicatorUpdates: AnyCancellable?
     private var diagJob: (id: String, started: Date)?
@@ -226,6 +229,43 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     var canAppendAnswerPage: Bool { appendAnswerPage != nil }
     private var answerPages = NotebookAnswerPages()
 
+    func recordPractice(_ card: SprintCard, known: Bool) throws {
+        guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        let root = source.directory.deletingLastPathComponent(), book = source.directory.lastPathComponent
+        var data = try StudyRecords.read(root, book: book)
+        data.review(question: card.q, solution: card.a, pageID: source.pages[currentPageIndex].id, known: known)
+        try data.save(root, book: book)
+    }
+
+    func reviewWorksheet() {
+        guard !inkJobRunning, let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
+        let page = source.pages[currentPageIndex], index = currentPageIndex
+        guard page.quarterTurns == 0 else { statusMessage = "Bitte die Seite vor der Bereichsauswahl zurückdrehen."; return }
+        commands?.flush()
+        statusMessage = "Antwortfelder werden gesucht …"
+        Task {
+            do {
+                let image = try await Task.detached(priority: .userInitiated) {
+                    try NotebookThumbnail.render(page: page, directory: source.directory, width: 1500)
+                }.value
+                guard !inkJobRunning, pageSource?()?.pages.firstIndex(where: { $0.id == page.id }) == index else { return }
+                await sendSolve(image: image, pageIndex: index, pageSize: page.size, prompt: "", preview: page)
+            } catch { statusMessage = error.localizedDescription }
+        }
+    }
+
+    func solveReviewed(_ review: WorksheetReview) {
+        guard let source = pageSource?(), let index = source.pages.firstIndex(of: review.page),
+              !review.fields.isEmpty, !review.overlaps else {
+            statusMessage = "Die Seite wurde geändert. Bitte erneut prüfen."
+            return
+        }
+        Task {
+            await sendSolve(image: review.image, pageIndex: index, pageSize: review.page.size,
+                            prompt: "Nur die bestätigten Felder lösen. Gib für jedes Feld die exakte cell_id an.", review: review)
+        }
+    }
+
     /// Renders the current page (background + ink) and asks the server to solve it onto the page.
     func solveCurrentPage(prompt: String = "") {
         guard let source = pageSource?(), source.pages.indices.contains(currentPageIndex) else { return }
@@ -267,7 +307,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         await sendSolve(image: image, pageIndex: pageIndex, pageSize: size, prompt: "")
     }
 
-    private func sendSolve(image: UIImage, pageIndex: Int, pageSize: CGSize, prompt: String) async {
+    private func sendSolve(image: UIImage, pageIndex: Int, pageSize: CGSize, prompt: String, preview: NotebookPage? = nil, review: WorksheetReview? = nil) async {
         // Resize + JPEG + base64 of a full scan takes ~100 ms: keep it off the main thread (Pencil latency).
         let encoded = await Task.detached(priority: .userInitiated) { CompanionController.jpegBase64(image) }.value
         guard let b64 = encoded else { statusMessage = "Bild konnte nicht kodiert werden."; return }
@@ -275,6 +315,14 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         var message: [String: Any] = ["type": "solve_page", "request_id": id, "page_index": pageIndex,
                                       "notebook_pages": canAppendAnswerPage,
                                       "page_size": [Double(pageSize.width), Double(pageSize.height)], "image_b64": b64]
+        if let preview {
+            message["mode"] = "layout_only"
+            pendingReview = (id, WorksheetReview(image: image, page: preview))
+        } else if let review {
+            message["reviewed_cells"] = review.fields.map(\.payload)
+            message["notebook_pages"] = false
+            reviewedTargets[id] = review.page.id
+        }
         if !prompt.isEmpty { message["prompt"] = prompt }
         message.merge(StudyContextDefaults.messageFields()) { current, _ in current }
         activeJob = id; inkJobRunning = true
@@ -331,6 +379,16 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         if statusMessage.hasPrefix("Warteschlange"), offline.queuedJobs == 0 { statusMessage = "" }
         switch frame["type"] as? String {
         case "duplicate": return
+        case "layout":
+            guard var pending = pendingReview, pending.id == text("request_id") else { return }
+            pendingReview = nil
+            guard frame["review_version"] as? Int == 1 else {
+                statusMessage = "Server unterstützt die Bereichsauswahl noch nicht."
+                return
+            }
+            pending.review.receive(frame)
+            worksheetReview = pending.review
+            statusMessage = ""
         case "notebook_page":
             guard let append = appendAnswerPage, answerPages.register(frame, append: append) else {
                 statusMessage = "Lösungsseite konnte nicht angelegt werden."
@@ -343,11 +401,20 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             let spoken = text("answer")
             if !spoken.isEmpty { answer = spoken }
             explanation = text("why")
+            if let check = frame["verification"] as? [String: String], let note = check["message"] {
+                let steps = frame["steps"] as? [String] ?? []
+                explanation = ([note] + steps + [explanation]).filter { !$0.isEmpty }.joined(separator: "\n")
+                statusMessage = note
+            }
             if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
         case "ink_strokes":
-            guard let local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? []) else {
+            guard var local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? []) else {
                 statusMessage = "Die Lösungsseite fehlt. Bitte erneut lösen."
                 return
+            }
+            if let pageID = reviewedTargets[text("job_id")] ?? reviewedTargets[text("request_id")] {
+                guard let index = pageSource?()?.pages.firstIndex(where: { $0.id == pageID }) else { return }
+                local["page_index"] = index
             }
             if let parsed = ServerInkDecoder.parse(local) {
                 if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
@@ -361,10 +428,14 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                 applyInk(parsed)
             }
         case "done", "cancelled":
+            reviewedTargets[text("request_id")] = nil
+            if pendingReview?.id == text("request_id") { pendingReview = nil }
             answerPages.finish(text("request_id"))
             inkJobRunning = false; activeJob = nil
             if statusMessage.hasPrefix("Seite") || statusMessage.hasSuffix("…") { statusMessage = "" }
         case "error":
+            reviewedTargets[text("request_id")] = nil
+            if pendingReview?.id == text("request_id") { pendingReview = nil }
             answerPages.finish(text("request_id"))
             inkJobRunning = false; activeJob = nil; statusMessage = text("message")
         default: break

@@ -79,6 +79,8 @@ enum PortableStrokes {
         var favorite: Bool
         var trashed: Bool
         var modified: Double
+        var revision: String?
+        var base_revision: String?
     }
 
     struct LegacyFolder: Decodable {
@@ -99,16 +101,19 @@ enum PortableStrokes {
         var modified: Double
         var updated_at: String?
         var format: String?
+        var sha256: String?
     }
 
     struct SyncIndexResponse: Decodable {
         var version: Int
         var server_time: String?
+        var capabilities: [String]?
         var folders: [RemoteFolder]
         var legacy_folders: [LegacyFolder]?
         var notebooks: [RemoteNotebook]
     }
 
+    private struct UploadResponse: Decodable { let notebook: RemoteNotebook }
     private struct SyncFoldersBody: Encodable {
         var folders: [RemoteFolder]
     }
@@ -120,6 +125,86 @@ enum PortableStrokes {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var lastSynced: Date?
+
+    @Published private(set) var ledger = SyncLedger()
+    private var ledgerURL: URL?
+    private var retry: Task<Void, Never>?
+    private var attempts = 0
+    private var connectivity: SyncConnectivity?
+    private static var running = Set<URL>()
+
+    private func prepare(_ store: LibraryStore) throws {
+        let url = SyncLedger.location(root: store.root, endpoint: AgentSettings.primary())
+        if url != ledgerURL || !isSyncing {
+            ledger = try SyncLedger.read(url)
+            ledgerURL = url
+        }
+        ledger.reconcile(store.items.filter { $0.folder || !store.isTrashed($0.id) })
+        if connectivity == nil {
+            connectivity = SyncConnectivity { [weak self, weak store] in
+                Task { @MainActor in
+                    guard let self, let store else { return }
+                    self.resume(store: store)
+                }
+            }
+        }
+    }
+
+    private func persist() throws {
+        if let ledgerURL { try ledger.write(ledgerURL) }
+    }
+
+    func restoreFolder(_ index: Int, store: LibraryStore) {
+        guard !isSyncing, var copies = ledger.folderCopies, copies.indices.contains(index) else { return }
+        var prior = copies[index]
+        guard let current = store.item(prior.id), current.folder else { return }
+        var cursor = prior.parent
+        var visited = Set([prior.id])
+        while let id = cursor {
+            guard visited.insert(id).inserted, let parent = store.item(id), parent.folder else {
+                state = .failed("Zielordner nicht verfügbar."); return
+            }
+            cursor = parent.parent
+        }
+        do {
+            prior.modified = Date()
+            try store.acceptSynced(prior)
+            copies[index] = current
+            ledger.folderCopies = copies
+            ledger.reconcile(store.items)
+            try persist()
+        } catch { state = .failed(error.localizedDescription) }
+    }
+
+    func setAutomatic(_ enabled: Bool, store: LibraryStore) {
+        guard !isSyncing else { return }
+        do {
+            try prepare(store)
+            ledger.automatic = enabled
+            if !enabled { ledger.requested = false; retry?.cancel() }
+            try persist()
+            if enabled { resume(store: store) }
+        } catch { state = .failed(error.localizedDescription) }
+    }
+
+    func resume(store: LibraryStore, delay: Double = 1.5) {
+        guard !isSyncing, !Self.running.contains(store.root) else { return }
+        do {
+            try prepare(store)
+            guard GoodnotesSettingsStore.shared.state.cloudSyncEnabled, ledger.automatic || ledger.requested else { return }
+            try persist()
+            guard store.active == nil, !ledger.pending.isEmpty || ledger.requested else { return }
+            retry?.cancel()
+            let source = ledgerURL
+            retry = Task { @MainActor [weak self, weak store] in
+                do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
+                guard let self, let store, let source, store.active == nil,
+                      source == SyncLedger.location(root: store.root, endpoint: AgentSettings.primary()),
+                      let saved = try? SyncLedger.read(source), saved.automatic || saved.requested else { return }
+                await self.sync(store: store)
+            }
+        } catch { state = .failed(error.localizedDescription) }
+    }
 
     init() {
         let ts = UserDefaults.standard.double(forKey: Self.lastSyncKey)
@@ -147,6 +232,7 @@ enum PortableStrokes {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 180
         config.httpShouldSetCookies = false
+        config.allowsCellularAccess = GoodnotesSettingsStore.shared.state.syncOverCellular
         return URLSession(configuration: config)
     }
 
@@ -162,7 +248,25 @@ enum PortableStrokes {
 
     func sync(store: LibraryStore) async {
         guard !isSyncing else { return }
+        guard GoodnotesSettingsStore.shared.state.cloudSyncEnabled else {
+            state = .failed("Server-Sync ist in den Einstellungen deaktiviert.")
+            return
+        }
+        guard store.active == nil, Self.running.insert(store.root).inserted else { return }
+        defer { Self.running.remove(store.root) }
+        retry = nil
+        do {
+            try prepare(store)
+            ledger.requested = true
+            try persist()
+            try CanvasSurface.Coordinator.flushAll(in: nil, root: store.root)
+        } catch { state = .failed(error.localizedDescription); return }
         state = .syncing("Verbinde mit Server …")
+        var background = UIBackgroundTaskIdentifier.invalid
+        background = UIApplication.shared.beginBackgroundTask(withName: "NullMini Sync") {
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background); background = .invalid }
+        }
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         _ = await ServerRouter.shared.resolve()
         let settings = AgentSettings.load()
         let session = makeSession()
@@ -176,10 +280,15 @@ enum PortableStrokes {
             try validateHTTP(indexResp, context: "Sync-Index")
             let index = try JSONDecoder().decode(SyncIndexResponse.self, from: indexData)
 
-            // 2. Sync folder tree (two-way last-write-wins).
+            let revisioned = index.capabilities?.contains("revisions") == true
+            let remoteFolders = Dictionary(index.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let startingItems = Dictionary(store.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Submit only changed folders, conditioned on the last observed revision.
             state = .syncing("Synchronisiere Ordner …")
-            let localFolders = store.items.filter(\.folder).map { folder in
-                RemoteFolder(
+            let localFolders = store.items.filter(\.folder).compactMap { folder -> RemoteFolder? in
+                if revisioned, let remote = remoteFolders[folder.id],
+                   ledger.action(folder, remote: remote.revision, modified: remote.modified) != .upload { return nil }
+                return RemoteFolder(
                     id: folder.id,
                     parent: folder.parent,
                     title: folder.title,
@@ -187,7 +296,8 @@ enum PortableStrokes {
                     symbol: folder.symbol,
                     favorite: folder.favorite,
                     trashed: folder.trashed == true,
-                    modified: folder.modified.timeIntervalSinceReferenceDate
+                    modified: folder.modified.timeIntervalSinceReferenceDate,
+                    base_revision: revisioned ? (ledger.revisions?[folder.id] ?? "new") : nil
                 )
             }
             var folderReq = authorizedRequest(url: base.appendingPathComponent("library/sync/folders"), method: "PUT", settings: settings)
@@ -199,8 +309,19 @@ enum PortableStrokes {
 
             for remote in mergedFolders {
                 let remoteDate = Date(timeIntervalSinceReferenceDate: remote.modified)
+                guard SaveRecovery.validLeaf(remote.id), startingItems[remote.id] == store.item(remote.id) else {
+                    throw URLError(.resourceUnavailable)
+                }
                 if let existing = store.item(remote.id) {
-                    if remoteDate > existing.modified.addingTimeInterval(0.5) {
+                    guard existing.folder else { throw NotebookError.invalid("Ordner-ID ist belegt.") }
+                    let divergent = existing.title != remote.title || existing.parent != remote.parent ||
+                        existing.color != remote.color || existing.symbol != remote.symbol ||
+                        existing.favorite != remote.favorite || (existing.trashed == true) != remote.trashed
+                    if divergent && ledger.confirmed[existing.id] != existing.modified {
+                        ledger.folderCopies = (ledger.folderCopies ?? []) + [existing]
+                        try persist()
+                    }
+                    if (revisioned && (divergent || remoteDate != existing.modified)) || remoteDate > existing.modified.addingTimeInterval(0.5) {
                         var updated = existing
                         updated.parent = remote.parent
                         updated.title = remote.title
@@ -228,32 +349,53 @@ enum PortableStrokes {
                     try FileManager.default.createDirectory(at: store.directory(created.id), withIntermediateDirectories: true)
                     try store.acceptSynced(created)
                 }
+                ledger.record(remote.id, revision: remote.revision)
+                if let folder = store.item(remote.id) { ledger.acknowledge(folder) }
             }
 
+            try persist()
             // Build lookup for remote notebooks.
-            let remoteByID = Dictionary(uniqueKeysWithValues: index.notebooks.map { ($0.id, $0) })
+            let remoteByID = Dictionary(index.notebooks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let legacyFolderColors = Dictionary(uniqueKeysWithValues: (index.legacy_folders ?? []).compactMap { f in
                 f.color.map { (f.path, $0) }
             })
+            var uploadedIDs = Set<String>()
             var uploaded = 0
             var downloaded = 0
 
             // 3. Upload local notebooks that are new or newer than server.
             let localBooks = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
             for book in localBooks {
+                guard store.item(book.id) == book, store.active != book.id else { throw URLError(.resourceUnavailable) }
                 let remote = remoteByID[book.id]
-                let localMod = book.modified.timeIntervalSinceReferenceDate
-                let needsUpload = remote == nil || localMod > (remote?.modified ?? -Double.greatestFiniteMagnitude) + 1.0
-                guard needsUpload else { continue }
+                if let remote {
+                    let action = ledger.action(book, remote: revisioned ? remote.sha256 : nil, modified: remote.modified)
+                    if action == .none {
+                        ledger.record(book.id, revision: remote.sha256)
+                        ledger.acknowledge(book)
+                    }
+                    guard action == .upload else { continue }
+                }
                 state = .syncing("Lade „\(book.title)“ hoch …")
                 let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("sync-up-\(book.id).nullmini")
                 defer { try? FileManager.default.removeItem(at: tempURL) }
                 let directory = store.directory(book.id)
                 let snapshot = book
+                let inventory: PageSyncInventory?
+                if index.capabilities?.contains("page-delta-v1") == true, let revision = remote?.sha256 {
+                    let endpoint = base.appendingPathComponent("library/sync/notebook/\(book.id)/inventory")
+                    let (data, response) = try await session.data(for: authorizedRequest(url: endpoint, settings: settings))
+                    try validateHTTP(response, context: "Seitenvergleich")
+                    let info = try JSONDecoder().decode(PageSyncInventory.self, from: data)
+                    guard info.revision == revision else { throw URLError(.resourceUnavailable) }
+                    inventory = info
+                } else { inventory = nil }
                 try await Task.detached(priority: .userInitiated) {
-                    try NotebookArchive.exportNative(item: snapshot, directory: directory, to: tempURL)
+                    if let inventory { try inventory.writeChanges(snapshot, from: directory, to: tempURL) }
+                    else { try NotebookArchive.exportNative(item: snapshot, directory: directory, to: tempURL) }
                 }.value
-                let payload = try Data(contentsOf: tempURL)
+                guard store.item(book.id) == snapshot, store.active != book.id else { throw URLError(.resourceUnavailable) }
+                try Task.checkCancellation()
                 var components = URLComponents(url: base.appendingPathComponent("library/sync/notebook/\(book.id)"), resolvingAgainstBaseURL: false)
                 let folderPath = self.folderPath(for: book.parent, in: store)
                 if !folderPath.isEmpty {
@@ -262,17 +404,28 @@ enum PortableStrokes {
                 guard let uploadURL = components?.url else { continue }
                 var req = authorizedRequest(url: uploadURL, method: "PUT", settings: settings)
                 req.setValue("application/zip", forHTTPHeaderField: "Content-Type")
-                let (_, resp) = try await session.upload(for: req, from: payload)
+                if inventory != nil { req.setValue("page-delta-v1", forHTTPHeaderField: "X-Sync-Format") }
+                if revisioned { req.setValue(remote?.sha256 ?? "new", forHTTPHeaderField: "X-Base-Revision") }
+                let (response, resp) = try await session.upload(for: req, fromFile: tempURL)
                 try validateHTTP(resp, context: "Upload „\(book.title)“")
+                if revisioned {
+                    let saved = try JSONDecoder().decode(UploadResponse.self, from: response)
+                    ledger.record(book.id, revision: saved.notebook.sha256)
+                }
+                uploadedIDs.insert(book.id)
+                ledger.acknowledge(book)
+                try persist()
                 uploaded += 1
             }
 
             // 4. Download remote notebooks that are missing locally or newer on server.
             for remote in index.notebooks where remote.trashed != true {
                 let local = store.item(remote.id)
-                let localMod = local?.modified.timeIntervalSinceReferenceDate ?? -Double.greatestFiniteMagnitude
-                let needsDownload = local == nil || remote.modified > localMod + 1.0
-                guard needsDownload else { continue }
+                guard local == nil || !store.isTrashed(remote.id) else { continue }
+                guard !uploadedIDs.contains(remote.id), SaveRecovery.validLeaf(remote.id) else { continue }
+                guard local == startingItems[remote.id], local?.folder != true else { throw URLError(.resourceUnavailable) }
+                let action = local.map { ledger.action($0, remote: revisioned ? remote.sha256 : nil, modified: remote.modified) } ?? .download
+                guard action == .download || action == .conflict else { continue }
                 state = .syncing("Lade „\(remote.title)“ herunter …")
                 let downloadURL = base.appendingPathComponent("library/sync/notebook/\(remote.id)")
                 let (fileURL, resp) = try await session.download(for: authorizedRequest(url: downloadURL, settings: settings))
@@ -284,18 +437,37 @@ enum PortableStrokes {
                 } else if let path = remote.folder_path, !path.isEmpty {
                     resolvedParent = ensureFolderPath(path, colors: legacyFolderColors, in: store)
                 } else {
-                    resolvedParent = local?.parent
+                    resolvedParent = revisioned && remote.format == "nullmini" ? nil : local?.parent
                 }
-                _ = try await NotebookArchive.importSynced(fileURL, id: remote.id, parent: resolvedParent, into: store)
+                guard store.active != remote.id, store.item(remote.id) == local else { throw NotebookError.invalid("Dokument wurde während des Abgleichs geändert.") }
+                if action == .conflict, let local {
+                    try NotebookHistory.capture(local, root: store.root, reason: .syncConflict)
+                }
+                let imported = try await NotebookArchive.importSynced(fileURL, id: remote.id, parent: resolvedParent, into: store)
+                ledger.record(imported.id, revision: remote.sha256)
+                ledger.acknowledge(imported)
+                try persist()
                 downloaded += 1
             }
 
+            ledger.requested = false
+            attempts = 0
+            ledger.reconcile(store.items.filter { $0.folder || !store.isTrashed($0.id) })
+            try persist()
             let now = Date()
             lastSynced = now
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.lastSyncKey)
             state = .synced(now, uploaded: uploaded, downloaded: downloaded)
         } catch {
             state = .failed(error.localizedDescription)
+            if let network = error as? URLError, network.code != .cancelled, attempts < 5 {
+                attempts += 1
+                let wait = pow(2.0, Double(attempts))
+                Task { @MainActor [weak self, weak store] in
+                    guard let self, let store else { return }
+                    self.resume(store: store, delay: wait)
+                }
+            }
         }
     }
 
@@ -303,6 +475,7 @@ enum PortableStrokes {
         guard let http = response as? HTTPURLResponse else {
             throw NotebookError.invalid("\(context): Ungültige Server-Antwort.")
         }
+        if [408, 409, 429, 502, 503, 504].contains(http.statusCode) { throw URLError(.resourceUnavailable) }
         if http.statusCode == 401 || http.statusCode == 403 {
             throw NotebookError.invalid("\(context): Zugriff verweigert (HTTP \(http.statusCode)). Bitte API-Token prüfen.")
         }
@@ -348,6 +521,7 @@ enum PortableStrokes {
     @State private var port = String(AgentSettings.primary().port)
     @State private var token = AgentSettings.load().token
     @State private var validationError: String?
+    @State private var diagnostics = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -373,6 +547,8 @@ enum PortableStrokes {
             }
 
             statusView
+            Button("Sync-Diagnose") { diagnostics = true }
+                .sheet(isPresented: $diagnostics) { SyncDiagnostics(sync: sync, store: store) }
 
             if let validationError {
                 Text(validationError).font(.system(size: 12)).foregroundStyle(.red)

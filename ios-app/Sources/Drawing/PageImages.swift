@@ -115,6 +115,7 @@ struct PageImage: Identifiable, Codable, Equatable {
 }
 
 enum PageImageDisk {
+    static func invalidateRestoredFiles() { cache.removeAllObjects() }
     private static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 48

@@ -23,14 +23,17 @@ import UIKit
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
-                        do { try store.save() } catch { store.error = error.localizedDescription }
+                        store.checkpoint()
                     }
                 }
         }
         // A second window shows one notebook on its own, e.g. next to another one in Split View.
         WindowGroup("Notizbuch", id: "notebook", for: NotebookWindowTarget.self) { $target in
             if let target, store.item(target.bookID) != nil {
-                NotebookWindow(target: target).environmentObject(store).preferredColorScheme(.dark).tint(Theme.accent)
+                DocumentPrivacyGate(bookID: target.bookID) {
+                    NotebookWindow(target: target)
+                }
+                .environmentObject(store).preferredColorScheme(.dark).tint(Theme.accent)
             }
         }
     }
@@ -43,15 +46,28 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
     @EnvironmentObject private var store: LibraryStore
     var body: some View {
         EditorView(bookID: target.bookID, separateWindow: true, initialPageID: target.pageID)
+            .id(store.restoredEditors[target.bookID])
             .alert("Hinweis", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }
 }
 
 @MainActor struct RootView: View {
     @EnvironmentObject private var store: LibraryStore
+    var body: some View {
+        // Check and render the same destination even when another scene changes the shared store.
+        let destination = store.active
+        DocumentPrivacyGate(bookID: destination, returnToLibrary: { store.active = nil }) {
+            LibraryContent(activeBookID: destination)
+        }
+    }
+}
+
+@MainActor private struct LibraryContent: View {
+    let activeBookID: String?
+    @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var opening = LibraryOpening.shared
     var body: some View {
-        let closed: Bool = store.active == nil
+        let closed: Bool = activeBookID == nil
         ZStack {
             // The library stays alive under an open notebook, so closing it returns to the same folder and scroll position.
             LibraryView()
@@ -63,13 +79,13 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
                 .animation(nil, value: closed)
                 .allowsHitTesting(false)
                 .zIndex(1)
-            if let item = store.item(store.active) {
+            if let item = store.item(activeBookID) {
                 // The editor is only faded, never scaled: the tapped cover grows above it instead.
-                EditorView(bookID:item.id).id(item.id)
+                EditorView(bookID:item.id).id(item.id + (store.restoredEditors[item.id]?.uuidString ?? ""))
                     .transition(.opacity)
                     .zIndex(2)
             }
-            if let cover = opening.cover, cover.itemID == store.active, !LibraryMotion.reducesMotion {
+            if let cover = opening.cover, (cover.closing ? closed : cover.itemID == activeBookID), !LibraryMotion.reducesMotion {
                 LibraryOpeningCoverView(cover: cover).id(cover.id)
                     .transition(.identity)
                     .zIndex(3)
@@ -77,7 +93,15 @@ struct NotebookWindowTarget: Codable, Hashable { let bookID: String; let pageID:
         }
         // Only opening and closing animate; switching tabs inside the editor is instant.
         .animation(LibraryMotion.animation(closed ? LibraryMotion.close : LibraryMotion.open), value: closed)
-        .onChange(of: store.active, initial: true) { _, id in HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages"; if id == nil { LibraryOpening.shared.end() } }
+        .onChange(of: activeBookID, initial: true) { previous, id in
+            HangMonitor.shared.context = id == nil ? "library" : "editor \(store.item(id)?.pages.count ?? 0) pages"
+            if id == nil && previous != nil && !LibraryMotion.reducesMotion && !LibraryMotion.captureRun {
+                opening.close(previous, visible: opening.frame("viewport") ?? .zero)
+            } else if id == nil || opening.cover?.itemID != id || opening.cover?.closing == true {
+                opening.forget()
+            }
+        }
+        .onDisappear { opening.forget() }
         .alert("Hinweis",isPresented:Binding(get:{ store.error != nil },set:{ if !$0 {store.error = nil} })) { Button("OK") { store.error = nil } } message: { Text(store.error ?? "") }
     }
 }

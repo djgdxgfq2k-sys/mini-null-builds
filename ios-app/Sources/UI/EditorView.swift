@@ -13,7 +13,22 @@ import Combine
     var sidebarRequests: AnyPublisher<EditorPanel?, Never> = Empty<EditorPanel?, Never>().eraseToAnyPublisher()
     /// Held without observing: see `EditorModels`.
     @StateObject private var models = EditorModels()
-    @State private var settings = ToolSettingsStore.load()
+    @State private var settings: ToolSettings
+    @State private var useWritingProfile: Bool
+    @AppStorage private var paperAppearance: PaperAppearance
+    @State private var showingHistory = false
+    @State private var showingStudio = false
+    @State private var linkArea: CGRect?
+    @State private var show_tagEditor = false
+    @State private var show_reference = false
+    @State private var searchingTools = false
+    @State private var show_sharedRooms = false
+    @State private var showingLinks = false
+    @State private var showingLayers = false
+    @AppStorage("nullmini.editor.showLayers") private var showLayers = true
+    @State private var showingDesk = false
+    @State private var capturedOpening = false
+    @Environment(\.scenePhase) private var editorScenePhase
     @State private var toolPopover: EditorTool?
     @State private var pageIndex = 0
     @State private var panel: EditorPanel?
@@ -62,7 +77,7 @@ import Combine
     @State private var rowHidden = false
     @State private var editingShape = false
     /// A popover waiting for the previous one to leave the screen.
-    @State private var pendingPopover: Task<Void, Never>?
+    @StateObject private var presentations = EditorPresentationQueue()
     @State private var accessories = false
     /// Row 3 popovers that can also be opened from outside.
     @State private var inkOptions = false
@@ -79,6 +94,9 @@ import Combine
         // Capture hook: the sidebar is there from the first frame. It is view state only and never saved.
         _sidebar = State(initialValue: startSidebar)
         _sidebarSlide = State(initialValue: SidebarSlide(startSidebar))
+        _paperAppearance = AppStorage(wrappedValue: PaperAppearance.original, PaperAppearance.key(bookID))
+        _useWritingProfile = State(initialValue: ToolSettingsStore.usesProfile(bookID))
+        _settings = State(initialValue: ToolSettingsStore.load(for: bookID))
         // Only the reference captures seed a state; the store itself always loads writable.
         if startReadOnly || startTool != nil {
             var seeded: ToolSettings = ToolSettingsStore.load()
@@ -87,6 +105,21 @@ import Combine
             _settings = State(initialValue: seeded)
         }
     }
+    private func refreshProfileMode() {
+        let enabled = ToolSettingsStore.usesProfile(bookID)
+        guard useWritingProfile != enabled else { return }
+        useWritingProfile = enabled
+        settings.applyWriting(from: ToolSettingsStore.load(for: bookID))
+    }
+
+    private var profileBinding: Binding<Bool> {
+        Binding(get: { useWritingProfile }, set: { enabled in
+            useWritingProfile = enabled
+            ToolSettingsStore.setProfile(enabled ? settings : nil, for: bookID)
+            if !enabled { settings.applyWriting(from: ToolSettingsStore.load()) }
+        })
+    }
+
     private var commands: CanvasCommands { models.commands }
     private var companion: CompanionController { models.companion }
     private var studyTimer: StudyTimer { models.studyTimer }
@@ -107,7 +140,7 @@ import Combine
     }
     /// Everything but the Pencil palette, which stays open while it switches tools.
     private func dismissToolbarPopovers() {
-        pendingPopover?.cancel()
+        presentations.cancel()
         toolPopover = nil
         moreTools = false
         accessories = false
@@ -126,13 +159,7 @@ import Combine
         guard wait else { open(); return }
         // The old popover goes at once, as in the original; only the new one grows.
         GoodnotesPopoverHost.dismissAllImmediately()
-        pendingPopover = Task {
-            for _ in 0..<100 {
-                try? await Task.sleep(for: .milliseconds(10))
-                if Task.isCancelled { return }
-                if !PopoverPassthrough.isPresenting { open(); return }
-            }
-        }
+        presentations.replace(busy: { PopoverPassthrough.isPresenting || GoodnotesPopoverHost.isAnyOnScreen }, present: open)
     }
     private func togglePopover(_ isOpen: Bool, open: @escaping () -> Void) {
         if isOpen { dismissAllPopovers() } else { openPopover(open) }
@@ -154,6 +181,7 @@ import Combine
             .statusBarHidden(!goodnotesSettings.state.statusBarVisible)
             .onChange(of: pageIndex) { _, index in UserDefaults.standard.set(index, forKey: "nullmini.lastPage." + bookID); companion.pageChanged(to: index); models.pageIndicator.poke() }
             .onChange(of: item?.pages.count) { _, count in pageIndex = min(pageIndex, max(0, (count ?? 1) - 1)) }
+            .onChange(of: item?.pages.map(\.id)) { _, _ in searchTask?.cancel(); searchResults = [] }
             .onChange(of: query) { _, _ in searchTask?.cancel(); searchResults = [] }
             .onChange(of: goodnotesSettings.state.autoLockEnabled) { _, _ in syncIdleTimer() }
             .onChange(of: goodnotesSettings.state.scrollingDirection) { _, _ in syncScrollDirectionFromSettings() }
@@ -180,12 +208,18 @@ import Combine
                     return (pages, store.directory(bookID))
                 }
                 OrphanSweep.editorAppeared()
+                if !capturedOpening && !isCapture, let current = store.item(bookID) {
+                    capturedOpening = true
+                    do { try NotebookHistory.capture(current, root: store.root, reason: .opening) }
+                    catch { store.error = "Versionsverlauf: " + error.localizedDescription }
+                }
                 syncIdleTimer()
                 syncScrollDirectionFromSettings()
             }
             .onDisappear {
                 syncIdleTimer(active: false)
                 searchTask?.cancel()
+                presentations.cancel()
                 commands.flush()
                 companion.detach()
                 OrphanSweep.editorDisappeared()
@@ -193,7 +227,74 @@ import Combine
     }
     private var mainBody: some View {
         editorContent
+        .onChange(of: editorScenePhase) { _, phase in
+            if phase == .background { store.checkpoint() }
+        }
+        .sheet(isPresented: $show_tagEditor) {
+            if let page {
+                TagsEditor(subject: item?.subject ?? "", document: item?.tags?.joined(separator: ", ") ?? "", page: page.tags?.joined(separator: ", ") ?? "") { subject, tags, pageTags in
+                    guard var book = item, let i = book.pages.firstIndex(where: { $0.id == page.id }) else { return }
+                    book.subject = subject
+                    book.tags = tags
+                    book.pages[i].tags = pageTags
+                    book.modified = Date()
+                    store.update(book)
+                }
+            }
+        }
+        .sheet(isPresented: $show_reference) {
+            ReferencePanel(store: store, shelf: store.shelf, bookID: bookID, canPaste: !settings.readOnly && page?.canDraw == true) { bundle in
+                settings.tool = .lasso
+                PopoverSwitch.afterDismissal {
+                    guard let target = commands.target, target.layerWritable else { return }
+                    target.viewport?.lasso.insertClip(bundle)
+                }
+            }
+        }
+        .sheet(isPresented: $show_sharedRooms) {
+            if let item { SharedRooms(book: item, directory: store.directory(bookID)) }
+        }
+        .sheet(isPresented: $showingLinks) {
+            if let page {
+                NoteLinkPanel(store: store, origin: NoteAddress(book: bookID, page: page.id), area: linkArea, readOnly: settings.readOnly) { target, back in
+                    follow(target, from: page.id, back: back)
+                }
+            }
+        }
+        .sheet(isPresented: $showingLayers) {
+            if let page {
+                LayerEditor(list: page.stackLayers, selected: page.selectedLayer.id) { list, active in
+                    guard var book = item, let i = book.pages.firstIndex(where: { $0.id == page.id }) else { return }
+                    book.pages[i].layers = list
+                    book.pages[i].activeLayer = active
+                    book.modified = Date()
+                    store.update(book)
+                }
+            }
+        }
+        .sheet(isPresented: $showingDesk) {
+            if let page {
+                StudyDesk(store: store, bookID: bookID, pageID: page.id, transcript: companion.transcript) { id, index in
+                    commands.flush()
+                    if id == bookID { pageIndex = index }
+                    else { store.open(id, pageIndex: index) }
+                }
+            }
+        }
+        .sheet(isPresented: $showingStudio) {
+            if let page {
+                NavigationStack {
+                    HandwritingStudio(commands: commands, pageSize: page.nativeSize, directory: store.directory(bookID),
+                                      paper: page.pdf == nil ? page.paper : "blank")
+                        .toolbar { Button("Fertig") { showingStudio = false } }
+                }
+            }
+        }
+        .sheet(isPresented: $showingHistory) {
+            NotebookHistoryView(bookID: bookID, readOnly: settings.readOnly)
+        }
         .sheet(item: $panel) { p in sheet(p) }
+        .sheet(isPresented: $searchingTools) { ToolPalette(settings: $settings) }
         .sheet(isPresented: $customizingToolbar) { ToolbarCustomizationView(settings: $settings) }
         .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { if let url = shareURL { try? FileManager.default.removeItem(at: url) }; shareURL = nil } })) {
             if let shareURL {
@@ -291,9 +392,12 @@ import Combine
                             addPage: { addPage(page.paper, position: 2) }
                         )
                         .equatable()
+                        .modifier(PaperDisplay(appearance: paperAppearance, color: page.paperColor))
                         // While the drawer slides, the laid-out canvas is shown as it was and moves into place.
                         .scaleEffect(sidebarSlide.scale, anchor: sidebarSlide.anchor)
                         .offset(x: sidebarSlide.shift)
+                        if !isCapture && !settings.readOnly { ToolShortcuts(settings: $settings, search: $searchingTools).zIndex(2) }
+                        if !isCapture && store.referencePage != nil { ReferenceWindow(store: store, bookID: bookID).zIndex(3) }
                         if !settings.readOnly { floatingControls.padding(.leading, sidebarSlide.lead).transition(.opacity) }
                         if !isInfiniteWhiteboard && showPageNumber {
                             PageIndicatorFade(state: models.pageIndicator, content: pageCounter)
@@ -313,6 +417,10 @@ import Combine
                         page: page,
                         directory: store.directory(bookID),
                         pageText: "",
+                        notebookPages: item?.pages ?? [],
+                        navigate: { id in
+                            if let i = item?.pages.firstIndex(where: { $0.id == id }) { commands.flush(); pageIndex = i }
+                        },
                         onClose: { withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen = false } }
                     )
                     .frame(width: PageDrawerLayout.assistantWidth)
@@ -339,7 +447,10 @@ import Combine
                 if enabled { settleSidebar(at: sidebar) }
             }
             .onReceive(sidebarRequests) { next in sidebar = next }
-            .onReceive(commands.shapeEditingChanged) { editingShape = $0 }
+            .onReceive(commands.shapeEditingChanged) { active in
+                if active { dismissToolbarPopovers() }
+                withAnimation(EditorMotion.allowed(EditorMotion.selection)) { editingShape = active }
+            }
             .onChange(of: pageIndex) { _, _ in
                 commands.finishShapeEditing()
                 editingShape = false
@@ -360,7 +471,7 @@ import Combine
             CompanionExtras(companion: companion, pageIndex: $pageIndex, pageSource: { [store, bookID] in store.item(bookID).map { ($0.pages, store.directory(bookID)) } })
         }
         .background { CompanionPresenter(controller: companion) }
-        .overlay { RulerHost(state: .shared) }
+        .overlay { RulerHost(state: commands.ruler, commands: commands) }
         .overlay(alignment: .bottom) {
             if zoom.visible, let page {
                 ZoomPanel(state: zoom, commands: commands, settings: settings, page: page, directory: store.directory(bookID))
@@ -385,17 +496,36 @@ import Combine
             // Errors can arrive while SwiftUI tears the editor down; publish them on the next run loop turn.
             commands.reportError = { message in DispatchQueue.main.async { store.error = message } }
             commands.didFinishErasing = { if let next = EraserAutoDeselect.next(autoDeselect: settings.eraserAutoDeselect, current: settings.tool, history: pencilHistory) { settings.tool = next } }
+            commands.rememberClip = { [weak store] bundle in store?.shelf.remember(bundle, book: bookID) }
+            commands.createLink = { id, rect in
+                guard let i = item?.pages.firstIndex(where: { $0.id == id }) else { return }
+                commands.flush()
+                pageIndex = i
+                linkArea = rect
+                showingLinks = true
+            }
+            commands.followLink = { id, to in follow(to, from: id) }
             commands.onNavigateToPDFPage = { pdfPageIdx in
                 guard let currentPDF = page?.pdf, let pages = item?.pages,
                       let targetIdx = pages.firstIndex(where: { $0.pdf == currentPDF && $0.pdfPage == pdfPageIdx }) else { return }
-                commands.flush()
-                pageIndex = targetIdx
+                if let page { follow(NoteAddress(book: bookID, page: pages[targetIdx].id), from: page.id) }
             }
         }
         .onChange(of: settings.color) { _, color in InkPaletteStore.remember(color) }
         .onChange(of: settings.tool) { old, new in rowHidden = false; pencilHistory.record(from: old, to: new); dismissToolbarPopovers() }
         .onChange(of: settings.readOnly) { _, _ in rowHidden = false; dismissAllPopovers() }
-        .onChange(of: settings) { _, value in if !isCapture { ToolSettingsStore.save(value) } }
+        .onReceive(NotificationCenter.default.publisher(for: ToolSettingsStore.profileModeChanged)) { note in
+            guard !isCapture, note.object as? String == bookID else { return }
+            refreshProfileMode()
+        }
+        .onChange(of: settings) { _, value in
+            guard !isCapture else { return }
+            guard useWritingProfile == ToolSettingsStore.usesProfile(bookID) else {
+                refreshProfileMode()
+                return
+            }
+            ToolSettingsStore.save(value, for: bookID)
+        }
         .task { await openStartOptions() }
     }
     @ViewBuilder private var sidebarDrawer: some View {
@@ -512,14 +642,13 @@ import Combine
         default: if !settings.readOnly { toolPopover = tool }
         }
     }
-    private func handlePencilAction(_ action: UIPencilPreferredAction, point: CGPoint?) {
-        guard !settings.readOnly, settings.pencilConnected else { return }
+    private func handlePencilAction(_ action: PencilGestureAction, point: CGPoint?) {
+        guard action != .disabled, !settings.readOnly, settings.pencilConnected else { return }
         commands.afterInput {
             if let tool = pencilHistory.tool(for: action, current: settings.tool) {
                 pencilPalette = nil; toolPopover = nil; settings.tool = tool
             } else {
-                guard var palette = PencilPalette.preferred(for: action) else { return }
-                if palette == .attributes && ![.pen, .pencil, .marker, .eraser, .lasso, .shapes, .laser].contains(settings.tool) { palette = .tools }
+                guard let palette = PencilPalette.preferred(for: action) else { return }
                 pencilAnchor = point
                 // A palette opened over another popover would be dropped by UIKit, leaving the flag set.
                 if pencilPalette == nil { openPopover { pencilPalette = palette } }
@@ -626,7 +755,7 @@ import Combine
                     Button("Schließen", systemImage: "xmark") { closeTab(id) }
                 } label: { tabTitle(id, active: true) }.accessibilityLabel(EditorChromeLabels.documentOptions)
             } else {
-                Button { commands.flush(); TabCrossFade.request(); store.active = id } label: { tabTitle(id, active: false) }
+                Button { commands.flush(); TabCrossFade.request(); DeviceRun.shared.opening(id); store.active = id } label: { tabTitle(id, active: false) }
             }
             Button { closeTab(id) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(active ? EditorColors.activeClose : EditorColors.inactiveTitle).frame(width: 40, height: ReferenceLayout.tabs) }.accessibilityLabel("\(store.item(id)?.title ?? "Tab") schließen")
         }
@@ -725,12 +854,43 @@ import Combine
     }
     private var shareButton: some View {
         Button { togglePopover(sharing) { sharing = true } } label: { OriginalIcon(name: "navbar/share").frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.share)
-            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; PopoverSwitch.afterDismissal { openExport(.currentPage) } }, exportAll: { sharing = false; PopoverSwitch.afterDismissal { openExport(.all) } },exportNative: { sharing = false; PopoverSwitch.afterDismissal { export(.native) } }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; PopoverSwitch.afterDismissal { export(.original) } }, printDocument: { sharing = false; PopoverSwitch.afterDismissal { printDocument() } }, exportRange: { sharing = false; PopoverSwitch.afterDismissal { openExport(.selection) } }, printPage: { sharing = false; PopoverSwitch.afterDismissal { printDocument(currentPage: true) } }) }
+            .goodnotesPopover(isPresented: $sharing, arrowEdge: toolbarPopoverEdge) { ExportPopover(exportPage: { sharing = false; PopoverSwitch.afterDismissal { openExport(.currentPage) } }, exportAll: { sharing = false; PopoverSwitch.afterDismissal { openExport(.all) } },exportNative: { sharing = false; PopoverSwitch.afterDismissal { openExport(.all, format: .native) } }, exportOriginal: item?.originalName == nil ? nil : { sharing = false; PopoverSwitch.afterDismissal { export(.original) } }, printDocument: { sharing = false; PopoverSwitch.afterDismissal { printDocument() } }, exportRange: { sharing = false; PopoverSwitch.afterDismissal { openExport(.selection) } }, printPage: { sharing = false; PopoverSwitch.afterDismissal { printDocument(currentPage: true) } }) }
     }
     private var moreButton: some View {
         Button { togglePopover(moreDocument) { moreDocument = true } } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
             .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
-                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; PopoverSwitch.afterDismissal { renaming = true } }, readOnly: readModeBinding, finger: $settings.finger, report: { moreDocument = false; PopoverSwitch.afterDismissal { panel = .report } }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; PopoverSwitch.afterDismissal { handlePageAction(action, index: pageIndex) } }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; PopoverSwitch.afterDismissal { customizingToolbar = true } }, study: studyAction, present: { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { presenting = true } }, openTemplatePicker: { moreDocument = false; PopoverSwitch.afterDismissal { changingTemplate = true } }, horizontalPaging: $settings.horizontalPaging, snapObjects: $settings.roundedShapes, tools: documentTools(for: item))
+                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; PopoverSwitch.afterDismissal { renaming = true } }, readOnly: readModeBinding, finger: $settings.finger, report: { moreDocument = false; PopoverSwitch.afterDismissal { panel = .report } }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; PopoverSwitch.afterDismissal { handlePageAction(action, index: pageIndex) } }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; PopoverSwitch.afterDismissal { customizingToolbar = true } }, study: studyAction, present: { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { presenting = true } }, openTemplatePicker: { moreDocument = false; PopoverSwitch.afterDismissal { changingTemplate = true } }, horizontalPaging: $settings.horizontalPaging, snapObjects: $settings.roundedShapes, tools: documentTools(for: item), writingProfile: isCapture ? nil : profileBinding, history: {
+                    moreDocument = false
+                    commands.flush()
+                    PopoverSwitch.afterDismissal { showingHistory = true }
+                }, paperAppearance: $paperAppearance, studio: settings.readOnly || isCapture ? nil : {
+                    moreDocument = false
+                    PopoverSwitch.afterDismissal { showingStudio = true }
+                }, tagEditor: isCapture || settings.readOnly ? nil : {
+                    moreDocument = false
+                    commands.flush()
+                    PopoverSwitch.afterDismissal { show_tagEditor = true }
+                }, reference: isCapture ? nil : {
+                    moreDocument = false
+                    commands.flush()
+                    PopoverSwitch.afterDismissal { show_reference = true }
+                }, sharedRooms: isCapture ? nil : {
+                    moreDocument = false
+                    commands.flush()
+                    PopoverSwitch.afterDismissal { show_sharedRooms = true }
+                }, links: isCapture ? nil : {
+                    moreDocument = false
+                    commands.flush()
+                    linkArea = nil
+                    PopoverSwitch.afterDismissal { showingLinks = true }
+                }, layers: isCapture || settings.readOnly || !showLayers ? nil : {
+                    moreDocument = false
+                    commands.afterInput { commands.flush(); showingLayers = true }
+                }, studyDesk: isCapture ? nil : {
+                    moreDocument = false
+                    commands.flush()
+                    PopoverSwitch.afterDismissal { showingDesk = true }
+                })
             }
     }
 
@@ -783,6 +943,7 @@ import Combine
         .buttonStyle(ToolbarPressStyle())
         .accessibilityLabel(EditorChromeLabels.moreTools)
         .contextMenu {
+            Button("Werkzeug suchen", systemImage: "magnifyingglass") { searchingTools = true }
             Button(EditorTool.hand.label, systemImage: "hand.point.up") { settings.tool = .hand }
             Button("Mathe-Assistenz", systemImage: "function") { openPopover { openMath() } }
         }
@@ -835,7 +996,7 @@ import Combine
         EditorMenuCatalog.accessories(
             recordings: { openPopover { panel = .audio } },
             zoom: { accessories = false; commands.flush(); zoom.visible.toggle() },
-            ruler: { accessories = false; RulerState.shared.visible.toggle() },
+            ruler: { accessories = false; commands.ruler.visible.toggle() },
             timer: { accessories = false; toggleTimer() })
     }
     private func toggleTimer() {
@@ -861,7 +1022,7 @@ import Combine
             training: closing { commands.flush(); training = true },
             assistant: closing { commands.flush(); withAnimation(EditorMotion.allowed(EditorMotion.subbar)) { assistantDrawerOpen.toggle() } },
             zoomWindow: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { commands.flush(); zoom.visible.toggle() },
-            ruler: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { RulerState.shared.visible.toggle() },
+            ruler: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { commands.ruler.visible.toggle() },
             timer: settings.hiddenToolbarItems.contains("accessories") ? nil : closing { if studyTimer.visible { studyTimer.close() } else { studyTimer.start() } }
         )
     }
@@ -928,6 +1089,8 @@ import Combine
             .foregroundStyle(.white)
             .floatingPill()
             .position(x: placement.center, y: ReferenceLayout.floatingHeight / 2)
+            .editorAnimation(EditorMotion.subbar, value: placement.width)
+            .editorAnimation(EditorMotion.subbar, value: placement.center)
             // Narrows and moves with the drawer.
             .editorAnimation(EditorMotion.subbar, value: sidebar != nil)
     }
@@ -1084,7 +1247,7 @@ import Combine
     }
     private func exportTempURL(name: String, ext: String) throws -> URL {
         // Clean, human file name inside a unique temp directory (no random suffix on the name itself).
-        try ExportFiles.url(name: name, ext: ext)
+        try ExportFiles.url(name: goodnotesSettings.state.stripMetadataOnExport ? "Dokument" : name, ext: ext)
     }
     private func openExport(_ scope: ExportScope, format: ExportFormat = .pdf) {
         commands.flush()
@@ -1099,8 +1262,22 @@ import Combine
         do {
             let url = try exportTempURL(name: currentPage ? ExportNaming.pageName(title: item.title, page: pageIndex + 1) : item.title, ext: "pdf")
             try NotebookArchive.exportPDF(item: item, directory: store.directory(bookID), to: url)
-            PrintPresenter.present(pdf: url, jobName: ExportNaming.sanitize(item.title)) { ExportFiles.remove(url) }
+            PrintPresenter.present(pdf: url, jobName: goodnotesSettings.state.stripMetadataOnExport ? "Dokument" : ExportNaming.sanitize(item.title)) { ExportFiles.remove(url) }
         } catch { store.error = error.localizedDescription }
+    }
+    private func follow(_ address: NoteAddress, from source: String, back: Bool = false) {
+        guard let (book, index) = address.resolve(in: store.accessibleBooks(from: bookID)) else {
+            store.error = "Ziel fehlt oder ist gesperrt."
+            return
+        }
+        commands.flush()
+        if back { _ = store.linkTrail.popLast() }
+        else {
+            store.linkTrail.append(NoteAddress(book: bookID, page: source))
+            if store.linkTrail.count > 64 { store.linkTrail.removeFirst() }
+        }
+        if book.id == bookID { pageIndex = index }
+        else { store.open(book.id, pageIndex: index) }
     }
     private func bookmark() { guard var item, item.pages.indices.contains(pageIndex) else { return }; item.pages[pageIndex].bookmarked.toggle(); store.update(item, deferred: true) }
     private func export(_ kind: ExportKind, currentPage: Bool = false, pageIndices: [Int]? = nil) {
@@ -1113,6 +1290,9 @@ import Combine
             item.pages = [page]
         }
         do {
+            if kind != .pdf {
+                try ExportRenderer.checkArchiveSharing(stripMetadata: goodnotesSettings.state.stripMetadataOnExport)
+            }
             let ext = kind == .pdf ? "pdf" : (kind == .original ? "goodnotes" : "nullmini")
             let url = try exportTempURL(name: item.title, ext: ext)
             switch kind {
@@ -1138,8 +1318,21 @@ import Combine
                         }
                     }.padding() }.background(Theme.library)
                 case .search:
-                    List { TextField("Text in PDF-Hintergründen suchen",text:$query).onSubmit { searchPDF() }; ForEach(Array(searchResults.enumerated()),id:\.offset) { _,result in Button { pageIndex = result.0; panel = nil } label: { VStack(alignment:.leading) { Text("Seite \(result.0+1)").font(.caption).foregroundStyle(.secondary); Text(result.1).lineLimit(3) } } } }
-                case .report: List(item?.warnings ?? [],id:\.self) { Text($0) }
+                    List { TextField("Text und Handschrift suchen",text:$query).onSubmit { searchPDF() }; ForEach(Array(searchResults.enumerated()),id:\.offset) { _,result in Button { pageIndex = result.0; panel = nil } label: { VStack(alignment:.leading) { Text("Seite \(result.0+1)").font(.caption).foregroundStyle(.secondary); Text(result.1).lineLimit(3) } } } }
+                case .report:
+                    List {
+                        ForEach(item?.warnings ?? [], id: \.self) { Text($0) }
+                        ForEach(Array((item?.pages ?? []).enumerated()), id: \.element.id) { index, entry in
+                            if let issues = entry.importIssues {
+                                Section("Seite \(index + 1)") {
+                                    ForEach(issues, id: \.self) { Text($0) }
+                                    if let preview = UIImage(contentsOfFile: store.directory(bookID).appendingPathComponent(entry.id + ".import-preview").path) {
+                                        Image(uiImage: preview).resizable().scaledToFit().accessibilityLabel("Originalvorschau")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 case .audio: ListenerView()
                 case .assistant, .math: AssistantPanel(page: page, directory: store.directory(bookID), math: p == .math, commands: commands)
                 }
@@ -1364,11 +1557,11 @@ struct BucketIcon: Shape {
 }
 private extension View {
     func floatingPill() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 18)
+        let shape = RoundedRectangle(cornerRadius: SurfaceStyle.radius, style: .continuous)
         return background(EditorColors.capsule, in: shape)
             .clipShape(shape)
             .contentShape(shape)
             .overlay { shape.strokeBorder(EditorColors.capsuleBorder, lineWidth: 1) }
-            .shadow(color: .black.opacity(0.28), radius: 12, y: 4)
+            .shadow(color: .black.opacity(0.28), radius: SurfaceStyle.shadowRadius, y: SurfaceStyle.shadowOffset)
     }
 }

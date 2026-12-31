@@ -180,23 +180,111 @@ enum ExportFiles {
     /// 3× Retina / high-DPI scale for crisp vector, ink, and PDF rasterization.
     private static let imageRenderScale: CGFloat = 3.0
 
-    static func render(item: LibraryItem, directory: URL, options: ExportOptions) throws -> [URL] {
+    static func checkArchiveSharing(stripMetadata: Bool) throws {
+        if stripMetadata {
+            throw NotebookError.invalid("Archive enthalten Metadaten. Bitte PDF oder Bild wählen.")
+        }
+    }
+
+    static func renderInSteps(item: LibraryItem, directory: URL, options: ExportOptions, stripMetadata: Bool, progress: (Double) -> Void) async throws -> [URL] {
+        let privateExport = stripMetadata
         let (subset, indices) = try prepareSubset(item: item, options: options)
         let custom = options.fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let base = custom.isEmpty
-            ? ExportNaming.defaultName(title: item.title, pageIndices: indices, totalPages: item.pages.count)
+            ? ExportNaming.defaultName(title: privateExport ? "Dokument" : item.title, pageIndices: indices, totalPages: item.pages.count)
+            : ExportNaming.sanitize(ExportNaming.stripExtension(custom, ext: options.format.fileExtension))
+        var outputs: [URL] = []
+        var scratch: [URL] = []
+        var complete = false
+        defer {
+            scratch.forEach(ExportFiles.remove)
+            if !complete { outputs.forEach(ExportFiles.remove) }
+        }
+        try Task.checkCancellation()
+        progress(0)
+        switch options.format {
+        case .native:
+            try checkArchiveSharing(stripMetadata: privateExport)
+            let url = try ExportFiles.url(name: base, ext: "nullmini")
+            outputs.append(url)
+            try await background {
+                try NotebookArchive.exportNative(item: item, directory: directory, to: url)
+            }
+        case .pdf:
+            let url = try ExportFiles.url(name: base, ext: "pdf")
+            outputs.append(url)
+            try await NotebookArchive.exportInSteps(item: subset, directory: directory, to: url,
+                options: options, stripMetadata: privateExport) { progress($0 * 0.95) }
+        case .image:
+            let temp = try ExportFiles.url(name: "render", ext: "pdf")
+            scratch.append(temp)
+            try await NotebookArchive.exportInSteps(item: subset, directory: directory, to: temp,
+                options: options, stripMetadata: privateExport) { progress($0 * 0.4) }
+            guard let doc = PDFDocument(url: temp), doc.pageCount == subset.pages.count else {
+                throw NotebookError.invalid("PDF unvollständig.")
+            }
+            var entries: [String: URL] = [:]
+            for i in 0..<doc.pageCount {
+                try Task.checkCancellation()
+                let number = (indices?[i] ?? i) + 1
+                let name = doc.pageCount == 1 ? base : "\(base) - Seite \(number)"
+                let file = try ExportFiles.url(name: name, ext: "png")
+                if options.zipImages { scratch.append(file) } else { outputs.append(file) }
+                try autoreleasepool {
+                    guard let page = doc.page(at: i), let bytes = pngData(page, opaque: options.includeBackground) else {
+                        throw NotebookError.invalid("Seite \(number) konnte nicht gerendert werden.")
+                    }
+                    try bytes.write(to: file, options: .atomic)
+                }
+                entries[name + ".png"] = file
+                progress(0.4 + (options.zipImages ? 0.5 : 0.6) * Double(i + 1) / Double(doc.pageCount))
+                await Task.yield()
+            }
+            if options.zipImages {
+                let url = try ExportFiles.url(name: base, ext: "zip")
+                outputs.append(url)
+                let sources = entries
+                try await background {
+                    try NotebookArchive.write(sources.mapValues { try Data(contentsOf: $0, options: .mappedIfSafe) }, to: url)
+                }
+            }
+        }
+        try Task.checkCancellation()
+        progress(1)
+        try Task.checkCancellation()
+        complete = true
+        return outputs
+    }
+
+    private static func background(_ work: @escaping @Sendable () throws -> Void) async throws {
+        let task = Task.detached(priority: .userInitiated, operation: work)
+        try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+    }
+
+    static func render(item: LibraryItem, directory: URL, options: ExportOptions, stripMetadata: Bool? = nil) throws -> [URL] {
+        let privateExport = stripMetadata ?? GoodnotesSettingsStore.shared.state.stripMetadataOnExport
+        let (subset, indices) = try prepareSubset(item: item, options: options)
+        let custom = options.fileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let base = custom.isEmpty
+            ? ExportNaming.defaultName(title: privateExport ? "Dokument" : item.title, pageIndices: indices, totalPages: item.pages.count)
             : ExportNaming.sanitize(ExportNaming.stripExtension(custom, ext: options.format.fileExtension))
         switch options.format {
         case .native:
+            try checkArchiveSharing(stripMetadata: privateExport)
             let url = try ExportFiles.url(name: base, ext: "nullmini")
             try NotebookArchive.exportNative(item: item, directory: directory, to: url)
             return [url]
         case .pdf:
             let url = try ExportFiles.url(name: base, ext: "pdf")
-            try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, mode: options.pdfMode, searchableInk: options.searchableInk)
+            do {
+                try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, mode: options.pdfMode, searchableInk: options.searchableInk, stripMetadata: privateExport)
+            } catch {
+                ExportFiles.remove(url)
+                throw error
+            }
             return [url]
         case .image:
-            return try renderImages(subset: subset, indices: indices, directory: directory, base: base, options: options)
+            return try renderImages(subset: subset, indices: indices, directory: directory, base: base, options: options, stripMetadata: privateExport)
         }
     }
 
@@ -233,10 +321,10 @@ enum ExportFiles {
         return (subset, indices)
     }
 
-    private static func renderImages(subset: LibraryItem, indices: [Int]?, directory: URL, base: String, options: ExportOptions) throws -> [URL] {
+    private static func renderImages(subset: LibraryItem, indices: [Int]?, directory: URL, base: String, options: ExportOptions, stripMetadata: Bool) throws -> [URL] {
         let temp = try ExportFiles.url(name: "render", ext: "pdf")
         defer { ExportFiles.remove(temp) }
-        try NotebookArchive.exportPDF(item: subset, directory: directory, to: temp, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations)
+        try NotebookArchive.exportPDF(item: subset, directory: directory, to: temp, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, stripMetadata: stripMetadata)
         guard let document = PDFDocument(url: temp), document.pageCount > 0 else { throw NotebookError.invalid("Bilder konnten nicht erstellt werden.") }
         var pictures: [(number: Int, data: Data)] = []
         for position in 0..<document.pageCount {
@@ -271,6 +359,7 @@ enum ExportFiles {
         let bounds = page.bounds(for: .mediaBox)
         guard bounds.width > 0, bounds.height > 0 else { return nil }
         let size = CGSize(width: ceil(bounds.width * scale), height: ceil(bounds.height * scale))
+        guard size.width.isFinite, size.height.isFinite, size.width * size.height <= 64_000_000 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = opaque

@@ -33,9 +33,7 @@ struct PDFInkText: Sendable {
         let scale = min(3, 2400 / max(crop.width, crop.height))
         guard let image = ink.image(from: crop, scale: scale).cgImage else { return [] }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.recognitionLanguages = ["de-DE", "en-US"]
-        request.usesLanguageCorrection = true
+        HandwritingRecognition.configure(request)
         do { try VNImageRequestHandler(cgImage: image).perform([request]) }
         catch { return [] }
         return (request.results ?? []).compactMap { observation in

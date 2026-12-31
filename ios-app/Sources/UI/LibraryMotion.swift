@@ -19,7 +19,7 @@ enum LibraryMotion {
     static var open: Animation { Animation.easeOut(duration: openDuration) }
     static var close: Animation { Animation.easeInOut(duration: closeDuration) }
     /// Items glide into new places after deleting, moving, sorting or filtering.
-    static var reflow: Animation { Animation.spring(response: 0.38, dampingFraction: 0.9) }
+    static var reflow: Animation { SurfaceStyle.settle }
     /// Option rows and sections that open and close.
     static var expand: Animation { Animation.easeInOut(duration: 0.3) }
     /// Small swaps: previews, checkmarks, dimming.
@@ -178,6 +178,7 @@ struct LibraryOpeningCover: Identifiable, Equatable {
     let itemID: String
     let source: CGRect
     let image: UIImage
+    var closing = false
     static func == (lhs: LibraryOpeningCover, rhs: LibraryOpeningCover) -> Bool { lhs.id == rhs.id }
 }
 
@@ -187,6 +188,27 @@ struct LibraryOpeningCover: Identifiable, Equatable {
     static let shared = LibraryOpening()
     @Published private(set) var cover: LibraryOpeningCover?
     private var frames: [String: CGRect] = [:]
+    private var origin: (item: String, key: String, image: UIImage)?
+    private let dragPrefix = UUID().uuidString + "/"
+    func dragToken(_ id: String) -> String { dragPrefix + id }
+    func draggedID(_ token: String) -> String? {
+        guard token.hasPrefix(dragPrefix), token.count > dragPrefix.count else { return nil }
+        return String(token.dropFirst(dragPrefix.count))
+    }
+    func forget() { origin = nil; cover = nil }
+
+    func close(_ item: String?, visible: CGRect) {
+        let saved = origin
+        forget()
+        guard let saved, saved.item == item,
+              let source = LibraryMotion.coverSource(frame: frames[saved.key], visible: visible) else { return }
+        let next = LibraryOpeningCover(itemID: saved.item, source: source, image: saved.image, closing: true)
+        cover = next
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.end(next.id)
+        }
+    }
 
     func record(_ key: String, _ rect: CGRect) { frames[key] = rect }
 
@@ -194,8 +216,9 @@ struct LibraryOpeningCover: Identifiable, Equatable {
 
     /// Returns false when there is nothing to grow from; opening is then a plain fade.
     @discardableResult func begin(itemID: String, sourceKey: String, image: UIImage?, visible: CGRect) -> Bool {
-        cover = nil
+        forget()
         guard let image, let source = LibraryMotion.coverSource(frame: frames[sourceKey], visible: visible) else { return false }
+        origin = (itemID, sourceKey, image)
         let next = LibraryOpeningCover(itemID: itemID, source: source, image: image)
         cover = next
         // The cover view takes itself away; this also does it if that view never gets to run.
@@ -215,7 +238,11 @@ struct LibraryOpeningCover: Identifiable, Equatable {
 /// editor nor the library is laid out again.
 struct LibraryOpeningCoverView: View {
     let cover: LibraryOpeningCover
-    @State private var grown = false
+    @State private var grown: Bool
+    init(cover: LibraryOpeningCover) {
+        self.cover = cover
+        _grown = State(initialValue: cover.closing)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -238,8 +265,8 @@ struct LibraryOpeningCoverView: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
-            withAnimation(LibraryMotion.open, completionCriteria: .removed) {
-                grown = true
+            withAnimation(cover.closing ? LibraryMotion.close : LibraryMotion.open, completionCriteria: .removed) {
+                grown = !cover.closing
             } completion: {
                 LibraryOpening.shared.end(cover.id)
             }

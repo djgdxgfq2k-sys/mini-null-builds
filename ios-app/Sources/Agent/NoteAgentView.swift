@@ -41,6 +41,7 @@ import UIKit
     func talk(commands: CanvasCommands, page: NotebookPage, directory: URL, pageText: String) {
         guard !busy else { return }
         message = ""
+        phase = .loadingModel
         job = Task {
             do {
                 let text = try await whisper.listenOnce(
@@ -61,6 +62,7 @@ import UIKit
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !text.isEmpty else { return }
         transcript = text; typed = ""; message = ""
+        phase = .waiting
         job = Task { await ask(text, commands: commands, page: page, directory: directory, pageText: pageText) }
     }
 
@@ -86,12 +88,19 @@ import UIKit
     }
 
     private func ask(_ text: String, commands: CanvasCommands, page: NotebookPage, directory: URL, pageText: String) async {
+        guard !Task.isCancelled else { return }
+        guard commands.target?.viewport?.paperView.page.id == page.id else {
+            if typed.isEmpty { typed = text }
+            phase = .idle
+            message = "Seite gewechselt. Frage wurde nicht gesendet."
+            return
+        }
         commands.flush()
         let drawing = commands.snapshot()
-        let size = page.size
+        let size = page.nativeSize
         let style = SynthInkStyle.matching(drawing)
         let anchor = PKStrokeSynthesizer.anchor(below: drawing, pageSize: size, style: style)
-        let profile = useTrainedHandwriting ? HandwritingLibrary(directory: directory).profile : nil
+        let profile = useTrainedHandwriting && FileManager.default.fileExists(atPath: directory.appendingPathComponent("handwriting-profile.json").path) ? HandwritingLibrary(directory: directory).profile : nil
         let writer = PKStrokeSynthesizer(anchor: anchor, pageSize: size, style: style, profile: profile)
         let request = AgentRequest(transcript: text,
                                    canvasImageBase64: attachPage ? Self.pageImage(drawing, size: size) : nil,
@@ -101,11 +110,12 @@ import UIKit
         phase = .waiting; answer = ""; route = ""
         var firstInk = true
         func put(_ strokes: [PKStroke]) {
-            guard !strokes.isEmpty else { return }
+            guard !Task.isCancelled, commands.target?.viewport?.paperView.page.id == page.id, !strokes.isEmpty else { return }
             commands.appendStreaming(AssistantInk.mark(strokes), startsUndoGroup: firstInk); firstInk = false
         }
         do {
             for try await event in socket.send(request) {
+                try Task.checkCancellation()
                 switch event {
                 case .status(let status): message = status
                 case .route(let r, let backend, _, let ms):
@@ -121,20 +131,27 @@ import UIKit
             }
             if writer.overflowed { message = "Die Seite ist voll. Der Rest der Antwort steht nur hier im Panel." }
         } catch is CancellationError {
-            put(writer.finish())
+            return
         } catch {
-            put(writer.finish()); message = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            put(writer.finish())
+            if typed.isEmpty { typed = text }
+            message = answer.isEmpty ? "Frage behalten. " + error.localizedDescription :
+                "Antwort unterbrochen. Vor erneutem Senden die bereits eingefügte Tinte prüfen."
         }
+        guard !Task.isCancelled else { return }
         phase = .idle
     }
 
     /// The page's ink on white as a JPEG data URL (PDF backgrounds are not included).
     static func pageImage(_ drawing: PKDrawing, size: CGSize) -> String? {
         let rect = CGRect(origin: .zero, size: size)
-        let renderer = UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1.5; return f }())
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1.5, 2000 / max(size.width, size.height))
+        let renderer = UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = scale; return f }())
         let image = renderer.image { context in
             UIColor.white.setFill(); context.fill(rect)
-            drawing.image(from: rect, scale: 1.5).draw(in: rect)
+            drawing.paperImage(from: rect, scale: scale).draw(in: rect)
         }
         return image.jpegData(compressionQuality: 0.7).map { "data:image/jpeg;base64," + $0.base64EncodedString() }
     }
@@ -145,6 +162,28 @@ import UIKit
     let page: NotebookPage
     let directory: URL
     let pageText: String
+    var notebookPages: [NotebookPage] = []
+    var navigate: ((String) -> Void)? = nil
+    @State private var localTools = false
+    @State private var editingMemory = false
+    @State private var shareContext = false
+    @AppStorage(StudyContextDefaults.subjectKey) private var subjectKey = SubjectPreset.general.rawValue
+    @AppStorage(StudyContextDefaults.memoryKey) private var memoryEnabled = true
+    private var subject: SubjectPreset { SubjectPreset(rawValue: subjectKey) ?? .general }
+    private var sourcePages: [NotebookPage] { notebookPages.isEmpty ? [page] : notebookPages }
+    private var requestContext: String {
+        var lines = ["Fach · " + subject.title, subject == .english ? "Answer in English." : "Antworte auf Deutsch. Nenne verwendete Seiten nur, wenn sie im Kontext angegeben sind."]
+        guard shareContext else { return lines.joined(separator: "\n") }
+        if let position = sourcePages.firstIndex(where: { $0.id == page.id }) {
+            lines.append("Aktuelle Seite \(position + 1)")
+        }
+        let source = pageText.isEmpty ? SubjectMemory.pageText(page, directory: directory) : pageText
+        lines.append(String(source.prefix(4000)))
+        if memoryEnabled, let memory = try? SubjectMemory.read(directory, subject: subject) {
+            lines.append(memory.context(pages: sourcePages))
+        }
+        return String(lines.joined(separator: "\n").prefix(8000))
+    }
     var onClose: (() -> Void)? = nil
     var onToggleDock: (() -> Void)? = nil
 
@@ -180,6 +219,23 @@ import UIKit
                     statusBanner
                 }
 
+                HStack {
+                    Button("Offline-Werkzeuge") { commands.flush(); localTools = true }
+                    Spacer()
+                    if agent.socket.state != .connected && !agent.busy {
+                        Button("Neu verbinden") { agent.socket.reconnectNow() }
+                    }
+                }.font(.caption)
+                HStack {
+                    Menu {
+                        Picker("Fach", selection: $subjectKey) {
+                            ForEach(SubjectPreset.allCases) { preset in Text(preset.title).tag(preset.rawValue) }
+                        }
+                        Toggle("Fachgedächtnis verwenden", isOn: $memoryEnabled)
+                        Button("Einträge bearbeiten") { editingMemory = true }
+                    } label: { Label(subject.title, systemImage: subject.symbol) }
+                    Toggle("Seitenkontext senden", isOn: $shareContext)
+                }.font(.caption).disabled(agent.busy)
                 if hasConversation {
                     conversationFeed
                 }
@@ -201,6 +257,18 @@ import UIKit
             Rectangle()
                 .fill(Palette.border)
                 .frame(width: 0.5)
+        }
+        .sheet(isPresented: $editingMemory) {
+            SubjectMemoryEditor(directory: directory, page: page, pages: sourcePages, subject: subject)
+        }
+        .onChange(of: subjectKey) { _, _ in agent.cancel(); agent.clearHistory(); shareContext = false }
+        .onChange(of: directory) { _, _ in agent.cancel(); agent.clearHistory(); shareContext = false }
+        .sheet(isPresented: $localTools) {
+            LocalNoteTools(page: page, pages: notebookPages.isEmpty ? [page] : notebookPages, directory: directory, navigate: navigate)
+        }
+        .onChange(of: page.id) { _, _ in
+            if agent.busy && agent.typed.isEmpty { agent.typed = agent.transcript }
+            agent.cancel()
         }
         .onAppear { agent.socket.connect() }
         .onDisappear { agent.cancel(); agent.socket.disconnect() }
@@ -504,16 +572,16 @@ import UIKit
     private var statusBannerText: String {
         if !agent.message.isEmpty { return agent.message }
         if agent.busy { return phaseText }
-        return "Notiz-Agent"
+        return "KI-Antworten brauchen den Dell-Server. Lesen und Suchen funktionieren offline."
     }
 
     private func sendPrompt() {
-        agent.send(commands: commands, page: page, directory: directory, pageText: pageText)
+        agent.send(commands: commands, page: page, directory: directory, pageText: requestContext)
     }
 
     private func micTapped() {
         if agent.phase == .listening { agent.stopListening() }
-        else { agent.talk(commands: commands, page: page, directory: directory, pageText: pageText) }
+        else { agent.talk(commands: commands, page: page, directory: directory, pageText: requestContext) }
     }
 
     private var phaseText: String {

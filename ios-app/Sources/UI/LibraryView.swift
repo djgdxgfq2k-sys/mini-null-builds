@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import PDFKit
 import UniformTypeIdentifiers
@@ -34,11 +35,15 @@ import PhotosUI
     @State private var color = Theme.folders[0]
     @State private var sort = LibrarySort.title
     @State private var ascending = true
+    @State private var smart: SmartFolder?
+    @State private var choosingRule = false
+    @AppStorage("nullmini.smartFolders.v1") private var savedRules = Data()
     @State private var filter = "Alle"
     @AppStorage("nullmini.library.listLayout") private var listLayout = false
     @AppStorage("nullmini.library.hidePaperSelection") private var hidePaperSelection = false
     @State private var showingPapers = false
-    @State private var layoutAnchor: String?
+    @State private var layoutAnchor: LibraryReturnPosition?
+    @State private var dropHighlight: String?
     @State private var activeMenu: LibraryMenuKind?
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
@@ -72,16 +77,32 @@ import PhotosUI
     }
     /// Selected items that are still shown; batch actions must not touch items hidden by a search or filter change.
     private var visibleSelectedIDs: Set<String> { Set(visible.map(\.id).filter { selectedIDs.contains($0) }) }
+    private func inScope(_ item: LibraryItem) -> Bool {
+        guard let folder else { return true }
+        var parent = item.parent
+        var seen = Set<String>()
+        while let id = parent, seen.insert(id).inserted {
+            if id == folder { return true }
+            parent = store.item(id)?.parent
+        }
+        return false
+    }
+    private func tagMatch(_ item: LibraryItem) -> Bool {
+        if item.subject?.localizedCaseInsensitiveContains(query) == true { return true }
+        if item.tags?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) == true { return true }
+        return item.pages.contains { $0.tags?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) == true }
+    }
     private var visible: [LibraryItem] {
         sort.ordered(store.items.filter { item in
             if librarySection != nil { return false }
-            let location = trash ? item.trashed == true : (!store.isTrashed(item.id) && (favorites ? item.favorite : (query.isEmpty ? item.parent == folder : true)))
+            let scoped = favorites || smart != nil || !query.isEmpty ? inScope(item) : item.parent == folder
+            let location = trash ? item.trashed == true : (!store.isTrashed(item.id) && scoped && (!favorites || item.favorite) && (smart?.matches(item) ?? true))
             let matchesQuery: Bool
             if query.isEmpty {
                 matchesQuery = true
             } else {
                 let path = LibraryOperations.folderPathLabel(for: item.parent, lookup: { store.item($0) })
-                matchesQuery = LibraryOperations.matchesMetadata(item: item, query: query, folderPath: path) || contentMatchSnippets[item.id] != nil
+                matchesQuery = LibraryOperations.matchesMetadata(item: item, query: query, folderPath: path) || contentMatchSnippets[item.id] != nil || tagMatch(item)
             }
             return location && matchesQuery && (filter == "Alle" || (filter == "Ordner" ? item.folder : !item.folder))
         }, ascending: ascending)
@@ -90,9 +111,12 @@ import PhotosUI
     private var favoritePages: [FavoritePage] {
         guard favorites, !trash, librarySection == nil, !selecting, filter != "Ordner" else { return [] }
         let books: [LibraryItem] = store.items.filter { !$0.folder && !store.isTrashed($0.id) }
-        let pages: [FavoritePage] = FavoritePage.list(in: books)
+        let pages = FavoritePage.list(in: books).filter { entry in
+            guard let item = store.item(entry.bookID) else { return false }
+            return inScope(item) && (smart?.matches(item, page: entry.page) ?? true)
+        }
         guard !query.isEmpty else { return pages }
-        return pages.filter { $0.title.localizedCaseInsensitiveContains(query) }
+        return pages.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.page.tags?.contains(where: { $0.localizedCaseInsensitiveContains(query) }) == true }
     }
     private func open(_ entry: FavoritePage) {
         let book: LibraryItem? = store.item(entry.bookID)
@@ -196,6 +220,7 @@ import PhotosUI
             }
         }
         .animation(LibraryMotion.animation(LibraryMotion.cross), value: importBusy)
+        .sheet(isPresented: $choosingRule) { SmartFolders(saved: $savedRules, active: $smart) }
         .sheet(isPresented: $notebookCreation) {
             NotebookCreationView { name, paper, paperColor, size, cover in
                 if var item = store.add(title: name, parent: folder, color: "#FFFFFF") {
@@ -237,11 +262,16 @@ import PhotosUI
         }
         .fullScreenCover(isPresented: $takingPhoto) { DocumentCamera { images in takingPhoto = false; Task { await importImages(images, title: "Foto") } }.ignoresSafeArea() }
         .sheet(item: $editing) { action in editSheet(action) }
-        .onAppear { AutoBackupCoordinator.shared.start() }
+        .onAppear { AutoBackupCoordinator.shared.start(); librarySync.resume(store: store) }
+        .onReceive(store.$items.debounce(for: .seconds(1), scheduler: RunLoop.main)) { _ in librarySync.resume(store: store) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            librarySync.resume(store: store)
+        }
         .onChange(of: store.active) { _, active in
             showingPapers = false
             if let landingID { finishLanding(landingID) }
             if active == nil {
+                librarySync.resume(store: store)
                 thumbnailRevision += 1
                 openingID = nil
             }
@@ -290,6 +320,39 @@ import PhotosUI
     private func favoriteRow(_ entry: FavoritePage) -> some View {
         Button { open(entry) } label: { Label(entry.title, systemImage: "bookmark.fill").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 14) }
     }
+    @ViewBuilder private func movable<Content: View>(_ item: LibraryItem, content: Content) -> some View {
+        if trash || selecting { content }
+        else if item.folder {
+            content.overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Theme.accent, lineWidth: 2)
+                    .opacity(dropHighlight == item.id ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .dropDestination(for: String.self) { tokens, _ in moveDropped(tokens, into: item.id) } isTargeted: { hovering in
+                if hovering { dropHighlight = item.id }
+                else if dropHighlight == item.id { dropHighlight = nil }
+            }
+        } else {
+            content.draggable(LibraryOpening.shared.dragToken(item.id))
+        }
+    }
+
+    private func moveDropped(_ tokens: [String], into destination: String?) -> Bool {
+        dropHighlight = nil
+        guard !trash, !selecting, !tokens.isEmpty else { return false }
+        if let destination {
+            guard store.item(destination)?.folder == true, !store.isTrashed(destination) else { return false }
+        }
+        let ids = tokens.compactMap { LibraryOpening.shared.draggedID($0) }
+        guard ids.count == tokens.count, ids.allSatisfy({ id in
+            guard let item = store.item(id) else { return false }
+            return !item.folder && !store.isTrashed(id) && item.parent != destination
+        }) else { return false }
+        withAnimation(LibraryMotion.animation(LibraryMotion.reflow)) { store.move(ids, into: destination) }
+        return ids.allSatisfy { store.item($0)?.parent == destination }
+    }
+
     private func documentRows(_ visible: [LibraryItem], favoritePages: [FavoritePage]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(favoritePages) { entry in
@@ -297,7 +360,7 @@ import PhotosUI
                 Divider().overlay(Theme.border)
             }
             ForEach(visible) { item in
-                VStack(spacing: 0) { itemRow(item); Divider().overlay(Theme.border) }
+                VStack(spacing: 0) { movable(item, content: itemRow(item)); Divider().overlay(Theme.border) }
                     .libraryFrame("cell/" + item.id)
                     .transition(.opacity)
             }
@@ -305,11 +368,11 @@ import PhotosUI
     }
     private func documentGrid(_ visible: [LibraryItem], favoritePages: [FavoritePage], docked: Bool) -> some View {
         // Columns touch: 4 x 212.5 beside the sidebar, 6 x 193.67 without. Rows repeat every 287 pt.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 0, alignment: .top)], alignment: .leading, spacing: 84) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 224), spacing: 0, alignment: .top)], alignment: .leading, spacing: 84) {
             ForEach(favoritePages) { entry in
                 FavoritePageCard(entry: entry, directory: store.directory(entry.bookID), revision: thumbnailRevision) { open(entry) }
             }
-            ForEach(visible) { item in itemCard(item) }
+            ForEach(visible) { item in movable(item, content: itemCard(item)) }
         }.padding(.horizontal, docked ? 0 : 9).padding(.top, 24).padding(.bottom, 40)
     }
     private var libraryContent: some View {
@@ -387,10 +450,12 @@ import PhotosUI
         // Keep the first visible document in view even when hundreds of rows collapse into a grid.
         let opening = LibraryOpening.shared
         if titleCollapsed || folder != nil, let viewport = opening.frame("viewport") {
-            layoutAnchor = visible.first { item in
+            if let top = visible.first(where: { item in
                 guard let frame = opening.frame("cell/" + item.id) else { return false }
                 return frame.intersects(viewport) && frame.midY >= viewport.minY + 44
-            }?.id
+            }), let rect = opening.frame("cell/" + top.id) {
+                layoutAnchor = LibraryReturnPosition(itemID: top.id, anchor: LibraryMotion.restoreAnchor(itemTop: rect.minY - viewport.minY, itemHeight: rect.height, viewport: viewport.height))
+            }
         }
         listLayout = list
     }
@@ -427,7 +492,9 @@ import PhotosUI
             .onChange(of: listLayout) { _, _ in
                 guard let id = layoutAnchor, location == locationKey else { return }
                 layoutAnchor = nil
-                reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.18))
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) { reader.scrollTo(id.itemID, anchor: UnitPoint(x: 0.5, y: id.anchor)) }
             }
             .onAppear {
                 guard location == locationKey, let target = restore else { return }
@@ -445,7 +512,7 @@ import PhotosUI
     }
     private var shouldOfferPapers: Bool {
         !hidePaperSelection && !LibraryMotion.captureRun && folder == nil && !trash && !favorites &&
-            !selecting && !searchShown && query.isEmpty && filter == "Alle"
+            smart == nil && !selecting && !searchShown && query.isEmpty && filter == "Alle"
     }
 
     private var largeTitle: some View {
@@ -520,7 +587,7 @@ import PhotosUI
                 .accessibilityLabel("Seitenleiste einblenden")
                 .transition(.opacity)
             }
-            if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.accessibilityLabel("Zurück").libraryDimmed(.back, open: openControl).transition(.opacity) }
+            if folder != nil { Button { go(to: store.item(folder)?.parent, forward: false) } label: { roundChromeLabel("chevron.left") }.dropDestination(for: String.self) { tokens, _ in moveDropped(tokens, into: store.item(folder)?.parent) }.accessibilityLabel("Zurück").libraryDimmed(.back, open: openControl).transition(.opacity) }
             Spacer()
             HStack(spacing: 0) {
                 // The reference favourites header has no search; it stays reachable under "Dokumente".
@@ -592,6 +659,12 @@ import PhotosUI
     private var browsingToolbar: some View {
         HStack(spacing: 0) {
             filterButton.libraryDimmed(.filter, open: openControl)
+            if !trash && !LibraryMotion.captureRun {
+                Button { choosingRule = true } label: {
+                    Label(smart?.name ?? "Intelligente Ordner", systemImage: smart == nil ? "folder.badge.gearshape" : "folder.fill.badge.gearshape")
+                        .labelStyle(.iconOnly).frame(width: 38, height: 36)
+                }.accessibilityLabel(smart?.name ?? "Intelligente Ordner")
+            }
             Spacer(minLength: 16)
             if trash && !visible.isEmpty { emptyTrashButton.padding(.trailing, 16) }
             if !trash && !favorites && librarySection == nil { newButton.libraryDimmed(.new, open: openControl).padding(.trailing, 12) }
@@ -807,7 +880,7 @@ import PhotosUI
 
     /// Hands the picture shown in the library to the root view, which grows it over the opening editor.
     private func prepareCover(bookID: String, page: NotebookPage?, sourceKey: String, cover: Bool) {
-        guard canFly else { LibraryOpening.shared.end(); return }
+        guard !reduceMotion, !LibraryMotion.captureRun else { LibraryOpening.shared.forget(); return }
         let image: UIImage? = page.flatMap { NotebookThumbnail.lastShown(page: $0, directory: store.directory(bookID), cover: cover) }
         LibraryOpening.shared.begin(itemID: bookID, sourceKey: sourceKey, image: image, visible: LibraryOpening.shared.frame("viewport") ?? .zero)
     }
@@ -921,7 +994,7 @@ import PhotosUI
         } else {
             targetPageIndex = nil
         }
-        prepareCover(bookID: item.id, page: item.pages.first, sourceKey: item.id, cover: item.kind != .whiteboard)
+        prepareCover(bookID: item.id, page: item.pages.first, sourceKey: listLayout ? "row/" + item.id : item.id, cover: listLayout || item.kind != .whiteboard)
         store.open(item.id, pageIndex: targetPageIndex)
     }
     private func itemCard(_ item: LibraryItem) -> some View {
@@ -1039,10 +1112,14 @@ import PhotosUI
         let favoriteAction = item.favorite ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen"
         return HStack(spacing: 4) {
             Button { open(item) } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: SurfaceStyle.gap) {
                     if item.folder {
                         FolderArtwork(color: item.color, symbol: item.symbol)
                             .frame(width: 42, height: 37).offset(y: 2)
+                    } else if let page = item.pages.first {
+                        NotebookPreview(page: page, directory: store.directory(item.id), cover: true, revision: thumbnailRevision, width: 96)
+                            .frame(width: 38, height: 50)
+                            .libraryFrame("row/" + item.id)
                     } else {
                         Image(systemName: item.kind == .whiteboard ? "rectangle.on.rectangle" : "book.closed.fill")
                             .font(.system(size: 26)).foregroundStyle(Color(hex: item.color))

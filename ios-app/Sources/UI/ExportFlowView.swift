@@ -116,6 +116,7 @@ import UIKit
     }
 
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var privacy = GoodnotesSettingsStore.shared
     @ObservedObject var store: LibraryStore
     let request: ExportRequest
     @State private var format: ExportFormat
@@ -131,6 +132,8 @@ import UIKit
     @State private var renderTask: Task<Void, Never>?
     @State private var pickingPages = false
     @State private var busy = false
+    @State private var progress = 0.0
+    @State private var committingPhotos = false
     @State private var savingToPhotos = false
     @State private var errorText: String?
     @State private var successText: String?
@@ -146,7 +149,7 @@ import UIKit
         self.close = close
         self.store = store
         self.request = request
-        _format = State(initialValue: request.format)
+        _format = State(initialValue: request.format == .native && GoodnotesSettingsStore.shared.state.stripMetadataOnExport ? .pdf : request.format)
         _scope = State(initialValue: request.scope)
         _selection = State(initialValue: request.selectedPages)
     }
@@ -245,6 +248,16 @@ import UIKit
                     .animation(LibraryMotion.animation(LibraryMotion.expand), value: includeAnnotations)
                     .animation(LibraryMotion.animation(LibraryMotion.expand), value: errorText)
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if busy || savingToPhotos {
+                HStack {
+                    ProgressView(value: progress).accessibilityLabel("Export")
+                    Text(progress, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+                    Button("Abbrechen") { renderTask?.cancel() }.disabled(committingPhotos)
+                }
+                .padding().background(.regularMaterial)
             }
         }
         .preferredColorScheme(.dark)
@@ -390,6 +403,8 @@ import UIKit
                     .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .buttonStyle(.solidPlain)
+                .disabled(candidate == .native && privacy.state.stripMetadataOnExport)
+                .opacity(candidate == .native && privacy.state.stripMetadataOnExport ? 0.4 : 1)
                 .accessibilityLabel(candidate.title)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -557,7 +572,7 @@ import UIKit
 
     @ViewBuilder private func fileNameSection(_ item: LibraryItem) -> some View {
         let indices = chosenIndices(item)
-        let automatic = ExportNaming.defaultName(title: item.title, pageIndices: indices, totalPages: item.pages.count)
+        let automatic = ExportNaming.defaultName(title: privacy.state.stripMetadataOnExport ? "Dokument" : item.title, pageIndices: indices, totalPages: item.pages.count)
         let displayedExt = (format == .image && zipImages) ? "zip" : format.fileExtension
         VStack(alignment: .leading, spacing: 8) {
             Text("Dateiname")
@@ -803,97 +818,76 @@ import UIKit
         )
     }
 
-    private func renderAllImages() throws -> [UIImage] {
-        var images: [UIImage] = []
-        for item in notebooks {
-            let options = makeOptions(for: item)
-            images += try ExportRenderer.renderUIImages(item: item, directory: store.directory(item.id), options: options)
-        }
-        guard !images.isEmpty else { throw PhotosSaveError.noImages }
-        return images
-    }
+    private func saveDirectlyToPhotos() { run(toPhotos: true) }
 
-    private func saveDirectlyToPhotos() {
-        errorText = nil
-        successText = nil
-        savingToPhotos = true
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            do {
-                let images = try renderAllImages()
-                try await saveImagesToPhotos(images)
-                savingToPhotos = false
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    successText = images.count == 1
-                        ? "Bild in Fotos gesichert"
-                        : "\(images.count) Bilder in Fotos gesichert"
-                }
-            } catch {
-                savingToPhotos = false
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    errorText = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    private func saveImagesToPhotos(_ images: [UIImage]) async throws {
-        guard !images.isEmpty else { throw PhotosSaveError.noImages }
+    private func saveImagesToPhotos(_ files: [URL]) async throws {
+        guard !files.isEmpty else { throw PhotosSaveError.noImages }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            throw PhotosSaveError.permissionDenied
-        }
+        try Task.checkCancellation()
+        guard status == .authorized || status == .limited else { throw PhotosSaveError.permissionDenied }
         let baseDate = Date()
+        committingPhotos = true
+        defer { committingPhotos = false }
         try await PHPhotoLibrary.shared().performChanges {
-            for (offset, image) in images.enumerated() {
-                let request = PHAssetChangeRequest.creationRequestForAsset(from: image)
-                // Strictly ascending timestamps preserve exact page order in the Fotos library.
-                request.creationDate = baseDate.addingTimeInterval(TimeInterval(offset - images.count))
+            for (offset, file) in files.enumerated() {
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, fileURL: file, options: nil)
+                request.creationDate = baseDate.addingTimeInterval(TimeInterval(offset - files.count))
             }
         }
     }
 
-    private func run() {
+    private func run() { run(toPhotos: false) }
+
+    private func run(toPhotos: Bool) {
+        guard canRun else { return }
         errorText = nil
         successText = nil
-        busy = true
+        progress = 0
+        busy = !toPhotos
+        savingToPhotos = toPhotos
+        let jobs = notebooks.map { ($0, makeOptions(for: $0)) }
+        let stripMetadata = privacy.state.stripMetadataOnExport
         renderTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 80_000_000)
-            guard !Task.isCancelled else { return }
-            if format == .image && !zipImages {
-                do {
-                    let images = try renderAllImages()
-                    busy = false
-                    shareURLs = []
-                    shareItems = images
-                    sharing = true
-                } catch {
-                    busy = false
-                    errorText = error.localizedDescription
-                }
-                return
-            }
-
             var urls: [URL] = []
+            defer {
+                urls.forEach(ExportFiles.remove)
+                busy = false
+                savingToPhotos = false
+                renderTask = nil
+            }
             do {
-                for item in notebooks {
-                    var options = makeOptions(for: item)
+                for (index, job) in jobs.enumerated() {
+                    let item = job.0
+                    var options = job.1
+                    if toPhotos { options.zipImages = false }
                     let directory = store.directory(item.id)
                     if options.format == .pdf, options.includeAnnotations, recognizeInk {
                         let pages = options.pageIndices?.compactMap { item.pages.indices.contains($0) ? item.pages[$0] : nil } ?? item.pages
                         options.searchableInk = try await PDFInkText.recognize(pages: pages, directory: directory)
                     }
                     try Task.checkCancellation()
-                    urls += try ExportRenderer.render(item: item, directory: directory, options: options)
+                    if stripMetadata && jobs.count > 1 { options.fileName = "Dokument \(index + 1)" }
+                    urls += try await ExportRenderer.renderInSteps(item: item, directory: directory, options: options,
+                        stripMetadata: stripMetadata) { fraction in
+                        progress = (Double(index) + fraction) / Double(jobs.count)
+                    }
+                    try Task.checkCancellation()
+                    guard privacy.state.stripMetadataOnExport == stripMetadata else {
+                        throw NotebookError.invalid("Datenschutz geändert. Bitte Export erneut starten.")
+                    }
                 }
-                busy = false
-                shareURLs = urls
-                shareItems = urls
-                sharing = true
+                if toPhotos {
+                    try await saveImagesToPhotos(urls)
+                    successText = urls.count == 1 ? "Bild in Fotos gesichert" : "\(urls.count) Bilder in Fotos gesichert"
+                } else {
+                    shareURLs = urls
+                    shareItems = urls
+                    urls = []
+                    sharing = true
+                }
             } catch {
-                for url in urls { ExportFiles.remove(url) }
-                busy = false
-                errorText = error.localizedDescription
+                if !Task.isCancelled { errorText = error.localizedDescription }
             }
         }
     }

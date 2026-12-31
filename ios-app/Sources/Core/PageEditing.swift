@@ -8,8 +8,8 @@ import UIKit
         var sourceBookID: String
         var pageID: String
     }
-    private static let sidecarSuffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"]
-    nonisolated private static let managedSidecarSuffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json", ".strokes.json"]
+    private static let sidecarSuffixes = [".drawing", ".import-preview", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"]
+    nonisolated private static let managedSidecarSuffixes = [".drawing", ".import-preview", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json", ".strokes.json"]
     private static func locate(_ pageID: String, bookID: String, store: LibraryStore) throws -> (LibraryItem, Int) {
         guard let item = store.item(bookID), let index = item.pages.firstIndex(where: { $0.id == pageID }) else { throw NotebookError.invalid("Die Seite ist nicht mehr vorhanden.") }
         return (item, index)
@@ -73,14 +73,17 @@ import UIKit
         try fm.createDirectory(at: targetDirectory, withIntermediateDirectories: true)
         var created: [URL] = []
         do {
-            for suffix in sidecarSuffixes {
-                let from = sourceDirectory.appendingPathComponent(source.id + suffix)
-                let to = targetDirectory.appendingPathComponent(page.id + suffix)
-                if fm.fileExists(atPath: from.path) {
-                    try fm.copyItem(at: from, to: to)
-                    created.append(to)
+            for layer in source.stackLayers {
+                for suffix in sidecarSuffixes {
+                    let from = sourceDirectory.appendingPathComponent(source.layerKey(layer) + suffix)
+                    let to = targetDirectory.appendingPathComponent(page.layerKey(layer) + suffix)
+                    if fm.fileExists(atPath: from.path) {
+                        try fm.copyItem(at: from, to: to)
+                        created.append(to)
+                    }
                 }
             }
+
             if sourceDirectory.standardizedFileURL != targetDirectory.standardizedFileURL {
                 if let pdfName = source.pdf {
                     let srcPDF = sourceDirectory.appendingPathComponent(pdfName)
@@ -92,7 +95,8 @@ import UIKit
                         page.pdf = copiedName
                     }
                 }
-                if let imgs = try? PageImageDisk.load(sourceDirectory, source.id), !imgs.isEmpty {
+                for layer in source.stackLayers {
+                    let imgs = try PageImageDisk.load(sourceDirectory, source.layerKey(layer))
                     for img in imgs {
                         let srcAsset = sourceDirectory.appendingPathComponent(img.file)
                         let dstAsset = targetDirectory.appendingPathComponent(img.file)

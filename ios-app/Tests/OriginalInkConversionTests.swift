@@ -135,6 +135,16 @@ final class OriginalInkConversionTests: XCTestCase {
     private func point(_ x: Float, _ y: Float) -> Data { field(1, float: x) + field(2, float: y) }
     private func record(_ body: Data) -> Data { varint(UInt64(body.count)) + body }
 
+    func testConnectorMovesWithWhiteboardAndDoesNotDuplicateInk() throws {
+        let path = field(1, field(1, point(10, 20))) + field(2, point(30, 40)) + field(3, field(1, point(60, 70)))
+        let data = record(field(22, field(20, path)))
+        let ink = try OriginalInk.read(data, convert: true, vectorConnectors: true)
+        XCTAssertTrue(ink.editable.isEmpty)
+        let moved = ink.shifted(by: CGAffineTransform(translationX: 2, y: 3))
+        XCTAssertEqual(moved.shapes.first?.cgPoints, [CGPoint(x: 12, y: 23), CGPoint(x: 32, y: 43), CGPoint(x: 62, y: 73)])
+        XCTAssertTrue(try OriginalInk.read(data, convert: true, overlayOnly: true).strokes.isEmpty)
+    }
+
     func testPicturesTextsAndStickiesAreReadAndDeletedOnesSkipped() throws {
         let live = "11111111-1111-4111-8111-111111111111", gone = "22222222-2222-4222-8222-222222222222"
         let attachment = "33333333-3333-4333-8333-333333333333"

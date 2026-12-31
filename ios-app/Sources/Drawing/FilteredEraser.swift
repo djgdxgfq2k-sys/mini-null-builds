@@ -146,9 +146,12 @@ enum FilteredEraser {
             let limit = radius + width / 2
             let contour = shape.renderPoints
             guard contour.count > 1 else { return [shape] }
-            let whole = style == .stroke || shape.hasArrowhead || shape.arrowTips != nil ||
-                (shape.fillColor != nil && shape.fillOpacity > 0)
-            if whole && points.contains(where: { shape.contains(point: $0, tolerance: radius) }) { return [] }
+            let whole = style == .stroke
+            if shape.hasArrowhead || shape.arrowTips != nil || shape.erasedAreas != nil ||
+                (shape.closed && shape.fillColor != nil && shape.fillOpacity > 0) {
+                let cut = ShapeCut(points: points.map(PageShapePoint.init), diameter: diameter)
+                return shape.erasing(cut, whole: whole)
+            }
 
             var samples = [contour[0]]
             var original: IndexSet = [0]
@@ -189,6 +192,9 @@ enum FilteredEraser {
                 var piece = shape
                 if index > 0 { piece.id = UUID().uuidString }
                 piece.kind = .freehand
+                piece.connectorAnchors = nil
+                piece.detachedVertices = nil
+                piece.junctionPolyline = nil
                 piece.closed = false
                 piece.vertices = vertices.map(PageShapePoint.init)
                 return piece

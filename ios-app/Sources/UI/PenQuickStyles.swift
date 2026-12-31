@@ -12,8 +12,18 @@ struct PenQuickStyle: Identifiable, Codable {
     var pattern: StrokePattern?
     var reactToSpeed: Bool?
     var barrelRoll: Bool?
+    var name: String?
+    var exponent: Double?
+    var grain: Double?
+    var preview: ToolSettings {
+        var settings = ToolSettings()
+        apply(to: &settings)
+        return settings
+    }
     func apply(to settings: inout ToolSettings) {
         settings.tool = .pen; settings.penStyle = style; settings.color = color; settings.width = width
+        settings.pressureExponent = exponent ?? 1
+        settings.textureAmount = grain ?? 0
         if let pressure { settings.pressure = pressure }; if let sharpness { settings.sharpness = sharpness }
         if let roundness { settings.tipRoundness = roundness }; if let stabilization { settings.stabilization = stabilization }
         if let pattern { settings.strokePattern = pattern }; if let reactToSpeed { settings.reactToSpeed = reactToSpeed }; if let barrelRoll { settings.barrelRoll = barrelRoll }
@@ -27,7 +37,13 @@ struct PenQuickStyle: Identifiable, Codable {
         self.defaults = defaults
         styles = defaults.data(forKey: "nullmini.penQuickStyles").flatMap { try? JSONDecoder().decode([PenQuickStyle].self, from: $0) } ?? []
     }
-    func add(_ settings: ToolSettings) { styles.append(PenQuickStyle(color: settings.color, width: settings.width, style: settings.penStyle, pressure: settings.pressure, sharpness: settings.sharpness, roundness: settings.tipRoundness, stabilization: settings.stabilization, pattern: settings.strokePattern, reactToSpeed: settings.reactToSpeed, barrelRoll: settings.barrelRoll)); save() }
+    func add(_ settings: ToolSettings) { put(settings, id: nil, name: nil) }
+    func put(_ settings: ToolSettings, id: String?, name: String?) {
+        let item = PenQuickStyle(id: id ?? UUID().uuidString, color: settings.color, width: settings.width, style: settings.penStyle, pressure: settings.pressure, sharpness: settings.sharpness, roundness: settings.tipRoundness, stabilization: settings.stabilization, pattern: settings.strokePattern, reactToSpeed: settings.reactToSpeed, barrelRoll: settings.barrelRoll, name: name, exponent: settings.pressureExponent, grain: settings.textureAmount)
+        if let i = styles.firstIndex(where: { $0.id == item.id }) { styles[i] = item }
+        else { styles.append(item) }
+        save()
+    }
     func remove(at offsets: IndexSet) { styles.remove(atOffsets: offsets); save() }
     private func save() { if let data = try? JSONEncoder().encode(styles) { defaults.set(data, forKey: "nullmini.penQuickStyles") } }
 }
@@ -365,20 +381,56 @@ struct FloatingSubBarDivider: View {
 }
 
 @MainActor struct QuickStyleManager: View {
+    @State private var editing: PenQuickStyle?
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: PenQuickStyleStore
     @Binding var settings: ToolSettings
     var body: some View {
         NavigationStack {
             List {
+                NavigationLink("Neuer Pinsel") {
+                    BrushEditor(draft: settings, name: "", store: store)
+                }
                 ForEach(store.styles) { style in
                     Button {
                         style.apply(to: &settings); dismiss()
-                    } label: { HStack(spacing: 20) { StrokeSample(color: Color(hex: style.color), lineWidth: 2, pattern: style.pattern ?? .solid).frame(width: 50, height: 20); Text(style.style.rawValue); Spacer(); Text(String(format: "%.2f mm", style.width / 2.83464567)).foregroundStyle(Theme.secondary) } }
+                    } label: { HStack(spacing: 20) { PenTipPreview(settings: style.preview).frame(width: 64, height: 24).background(Color.black); Text(style.name ?? style.style.rawValue); Spacer(); Text(String(format: "%.2f mm", style.width / 2.83464567)).foregroundStyle(Theme.secondary) } }
+                    .swipeActions(edge: .leading) {
+                        Button("Bearbeiten") { editing = style }
+                    }
                 }.onDelete(perform: store.remove)
                 Button("Aktuellen Stil hinzufügen") { store.add(settings) }
+            }.sheet(item: $editing) { style in
+                NavigationStack { BrushEditor(draft: style.preview, name: style.name ?? style.style.rawValue, store: store, id: style.id) }
             }.goodnotesSheet().navigationTitle("Schnellzugriffsstile").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .topBarLeading) { EditButton() }; ToolbarItem(placement: .confirmationAction) { Button("Fertig") { dismiss() } } }
         }.presentationDetents([.medium, .large])
+    }
+}
+
+private struct BrushEditor: View {
+    @State var draft: ToolSettings
+    @State var name: String
+    @ObservedObject var store: PenQuickStyleStore
+    var id: String? = nil
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Form {
+            TextField("Pinselname", text: $name)
+            PenTipPreview(settings: draft).frame(height: 75).background(Color.black)
+            Picker("Spitze", selection: $draft.penStyle) {
+                ForEach(PenStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Text("Breite")
+            Slider(value: $draft.width, in: 0.3...24)
+            Text("Druckkurve")
+            Slider(value: $draft.pressureExponent, in: 0.35...3)
+            Text("Druckempfindlichkeit")
+            Slider(value: $draft.pressure, in: 0...1)
+            Text("Körnung")
+            Slider(value: $draft.textureAmount, in: 0...1)
+            Button("Sichern") { store.put(draft, id: id, name: name); dismiss() }
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }.onAppear { draft.tool = .pen }.navigationTitle("Pinsel")
     }
 }

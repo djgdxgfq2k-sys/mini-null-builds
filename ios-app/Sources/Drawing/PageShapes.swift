@@ -1,3 +1,4 @@
+import SwiftUI
 import UIKit
 import PencilKit
 
@@ -27,6 +28,14 @@ struct PageShape: Identifiable, Codable, Equatable {
     var arrowTips: [Int]? = nil
     /// Set for highlighter shapes, which stay translucent. Nil means opaque.
     var strokeOpacity: Double? = nil
+    var groupID: String? = nil
+    var erasedAreas: [ShapeCut]? = nil
+    /// Optional fields keep pre-junction notebooks readable.
+    var detachedVertices: [Int]? = nil
+    var connectorAnchors: [ShapeConnectorAnchor]? = nil
+    var junctionPolyline: Bool? = nil
+    var compass: CompassArc? = nil
+    var graph: GraphDefinition? = nil
 
     var strokeUIColor: UIColor {
         let color = UIColor(hex: strokeColor)
@@ -44,6 +53,7 @@ struct PageShape: Identifiable, Codable, Equatable {
 
     /// Contour points used for drawing, hit-testing, and export.
     var renderPoints: [CGPoint] {
+        if let graph { return graph.paths(cgPoints).flatMap { $0 } }
         let pts = cgPoints
         guard pts.count >= 2 else { return pts }
         switch kind {
@@ -64,6 +74,7 @@ struct PageShape: Identifiable, Codable, Equatable {
             guard r.width > 0.5, r.height > 0.5 else { return pts }
             return GeometricShape.ellipse.points(from: r.origin, to: CGPoint(x: r.maxX, y: r.maxY), samples: [])
         case .roundedRectangle:
+            if let outline = Self.roundedOutline(pts) { return outline }
             let r = rawBounds
             guard r.width > 0.5, r.height > 0.5 else { return pts }
             return GeometricShape.roundedRectangle.points(from: r.origin, to: CGPoint(x: r.maxX, y: r.maxY), samples: [])
@@ -88,10 +99,12 @@ struct PageShape: Identifiable, Codable, Equatable {
 
     /// Show the point on the visible curve, never the off-curve Bézier control.
     var editableVertexHandles: [CGPoint] {
+        if let graph { return graph.paths(cgPoints).prefix(2).compactMap { $0.last } + Array(cgPoints.prefix(1)) }
+        if let compass { return compass.handles }
         switch kind {
         case .ellipse, .curve: return snapCorners
         case .roundedRectangle: return []
-        case .freehand where !closed && arrowTips == nil && vertices.count > 6: return snapCorners
+        case .freehand where isSampledPath: return snapCorners
         default:
             var pts = cgPoints
             if closed, pts.count > 2, let first = pts.first, let last = pts.last, hypot(first.x - last.x, first.y - last.y) < 1 {
@@ -109,6 +122,8 @@ struct PageShape: Identifiable, Codable, Equatable {
 
     /// Corners other shapes may meet. Round outlines offer the ends of their two axes instead.
     var snapCorners: [CGPoint] {
+        if let graph { return graph.paths(cgPoints).prefix(2).compactMap { $0.last } + Array(cgPoints.prefix(1)) }
+        if let compass { return compass.handles }
         let pts = cgPoints
         switch kind {
         case .ellipse, .roundedRectangle:
@@ -118,13 +133,14 @@ struct PageShape: Identifiable, Codable, Equatable {
             // The middle vertex is a control point off the curve.
             let middle = CGPoint(x: (pts[0].x + 2 * pts[1].x + pts[2].x) / 4, y: (pts[0].y + 2 * pts[1].y + pts[2].y) / 4)
             return [pts[0], middle, pts[2]]
-        case .freehand where !closed && arrowTips == nil && pts.count > 6:
+        case .freehand where isSampledPath:
             return [pts[0], pts[pts.count - 1]]
         default:
             return pts
         }
     }
     var snapCentre: CGPoint? {
+        if let compass { return compass.pivot }
         guard closed, !cgPoints.isEmpty else { return nil }
         let r = rawBounds
         return CGPoint(x: r.midX, y: r.midY)
@@ -135,7 +151,7 @@ struct PageShape: Identifiable, Codable, Equatable {
     }
 
     var bounds: CGRect {
-        let r = renderPoints.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        let r = (renderPoints + arrowheadPaths.flatMap { $0 }).reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
         guard !r.isNull else { return .zero }
         let pad = max(2, CGFloat(strokeWidth) / 2)
         return r.insetBy(dx: -pad, dy: -pad)
@@ -228,34 +244,57 @@ struct PageShape: Identifiable, Codable, Equatable {
     }
 
     func translated(by offset: CGPoint) -> PageShape {
-        var copy = self
-        copy.vertices = vertices.map { PageShapePoint(x: $0.x + Double(offset.x), y: $0.y + Double(offset.y)) }
-        return copy
+        transformed(CGAffineTransform(translationX: offset.x, y: offset.y))
     }
 
     func transformed(_ t: CGAffineTransform) -> PageShape {
         var copy = self
         copy.vertices = vertices.map { PageShapePoint($0.cgPoint.applying(t)) }
+        copy.compass = compass?.transformed(t)
+        copy.erasedAreas = erasedAreas?.map { cut in
+            var moved = cut
+            moved.transform = cut.transform.concatenating(t)
+            return moved
+        }
         return copy
     }
 
     func resized(from oldRect: CGRect, to newRect: CGRect) -> PageShape {
         guard oldRect.width > 0.5, oldRect.height > 0.5 else { return self }
         let sx = newRect.width / oldRect.width
-        let sy = newRect.height / oldRect.height
-        var copy = self
-        copy.vertices = vertices.map { pt in
-            let nx = newRect.minX + (CGFloat(pt.x) - oldRect.minX) * sx
-            let ny = newRect.minY + (CGFloat(pt.y) - oldRect.minY) * sy
-            return PageShapePoint(x: Double(nx), y: Double(ny))
-        }
-        return copy
+        let sy = compass == nil ? newRect.height / oldRect.height : sx
+        return transformed(CGAffineTransform(a: sx, b: 0, c: 0, d: sy,
+                                             tx: newRect.minX - oldRect.minX * sx,
+                                             ty: newRect.minY - oldRect.minY * sy))
     }
 
     func movingVertex(at index: Int, to point: CGPoint) -> PageShape {
         guard vertices.indices.contains(index) else { return self }
         var copy = self
-        if kind == .freehand, !closed, arrowTips == nil, vertices.count > 6, index == 1 {
+        if let graph, vertices.count == 3 {
+            let origin = cgPoints[0]
+            if index == 2 { return translated(by: CGPoint(x: point.x - origin.x, y: point.y - origin.y)) }
+            let units = CGFloat(index == 0 ? graph.xLimit : graph.yLimit)
+            guard units > 0 else { return self }
+            let unit = CGPoint(x: (point.x - origin.x) / units, y: (point.y - origin.y) / units)
+            guard hypot(unit.x, unit.y) > 1 else { return self }
+            let other = cgPoints[index == 0 ? 2 : 1]
+            let perpendicular = CGPoint(x: other.y - origin.y, y: origin.x - other.x)
+            let length = hypot(perpendicular.x, perpendicular.y)
+            guard length > 0 else { return self }
+            let factor = (unit.x * perpendicular.x + unit.y * perpendicular.y) / (length * length)
+            guard abs(factor) * length > 1 else { return self }
+            copy.vertices[index + 1] = PageShapePoint(x: origin.x + factor * perpendicular.x, y: origin.y + factor * perpendicular.y)
+            return copy
+        }
+        if let compass {
+            if index == 0 { return translated(by: CGPoint(x: point.x - compass.pivot.x, y: point.y - compass.pivot.y)) }
+            let updated = compass.moving(index, to: point)
+            copy.compass = updated
+            copy.vertices = updated.outline
+            return copy
+        }
+        if isSampledPath, index == 1 {
             copy.vertices[vertices.count - 1] = PageShapePoint(point)
             return copy
         }
@@ -295,10 +334,20 @@ struct PageShape: Identifiable, Codable, Equatable {
         return copy
     }
 
-    func contains(point: CGPoint, tolerance: CGFloat = 12) -> Bool {
+    func contains(point: CGPoint, tolerance: CGFloat = 12, includeFill: Bool = true) -> Bool {
         let pts = renderPoints
         guard pts.count >= 2 else { return false }
-        if closed, fillColor != nil, fillOpacity > 0.01 {
+        if graph != nil || erasedAreas?.isEmpty == false {
+            guard bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { return false }
+            for region in visibleRegions() where includeFill || !region.fill {
+                if region.path.contains(point, using: .winding) { return true }
+                if tolerance > 0, !region.fill,
+                   region.path.copy(strokingWithWidth: tolerance * 2, lineCap: .round, lineJoin: .round, miterLimit: 2)
+                    .contains(point, using: .winding) { return true }
+            }
+            return false
+        }
+        if includeFill, closed, fillColor != nil, fillOpacity > 0.01 {
             let p = CGMutablePath()
             p.addLines(between: pts); p.closeSubpath()
             if p.contains(point, using: .winding) { return true }
@@ -321,6 +370,16 @@ struct PageShape: Identifiable, Codable, Equatable {
     }
 
     func draw(in c: CGContext) {
+        if graph != nil || erasedAreas?.isEmpty == false {
+            c.saveGState()
+            for region in visibleRegions() {
+                c.setFillColor(region.color.cgColor)
+                c.addPath(region.path)
+                c.fillPath()
+            }
+            c.restoreGState()
+            return
+        }
         let pts = renderPoints
         guard pts.count >= 2 else { return }
         let path = CGMutablePath()
@@ -414,6 +473,14 @@ final class PageShapeLayerView: UIView {
     }
 
     private func add(_ shape: PageShape) {
+        if shape.graph != nil || shape.erasedAreas?.isEmpty == false {
+            for region in shape.visibleRegions() {
+                let piece = vectorLayer(region.path, shape: shape, width: 0)
+                piece.strokeColor = nil
+                piece.fillColor = region.color.cgColor
+            }
+            return
+        }
         let points = shape.renderPoints
         guard points.count >= 2 else { return }
         let width = max(0.5, CGFloat(shape.strokeWidth))
@@ -461,15 +528,28 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     var tapSelectEnabled = false
 
     var snapEnabled = true
+    var gridPaper: String?
     private(set) var selectedID: String?
+    private var singleSelection = false
+    private var lastHitPoint: CGPoint?
     private var selection = ShapeConnections([], selecting: nil)
     var selectedIDs: Set<String> { selection.ids }
+    var previewIDs: Set<String> { selection.previewIDs }
+    private let connectorHint = UILabel()
+    var pendingConnectorSourceID: String? {
+        didSet {
+            menuStack.isHidden = pendingConnectorSourceID != nil
+            connectorHint.isHidden = pendingConnectorSourceID == nil
+        }
+    }
     private var activeShape: PageShape? { selection.members.first { $0.id == selectedID } }
     private var snapshotBeforeEdit: [PageShape]?
     private var dragStart = ShapeConnections([], selecting: nil)
     private var targets: [CGPoint] = []
     private var colorButton: UIButton?
 
+    private let rotationHandle = UIImageView(image: UIImage(systemName: "rotate.right"))
+    private let scaleHandle = UIImageView(image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"))
     private let borderLayer = CAShapeLayer()
     private let activeView = PageShapeLayerView()
     var renderScale: CGFloat {
@@ -484,6 +564,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     private enum DragMode {
         case none
         case move(origin: CGPoint)
+        case transform(start: CGPoint, rotating: Bool)
         case resize(corner: Int, initialRect: CGRect, initial: PageShape)
         case vertex(CGPoint)
     }
@@ -514,6 +595,19 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
             cornerHandles.append(dot)
         }
 
+        for handle in [rotationHandle, scaleHandle] {
+            handle.bounds = CGRect(x: 0, y: 0, width: 30, height: 30)
+            handle.contentMode = .center
+            handle.tintColor = .white
+            handle.backgroundColor = Self.accent
+            handle.layer.cornerRadius = 15
+            handle.layer.borderWidth = 1.5
+            handle.layer.borderColor = UIColor.white.cgColor
+            handle.isHidden = true
+            addSubview(handle)
+        }
+        rotationHandle.accessibilityLabel = "Drehen"
+        scaleHandle.accessibilityLabel = "Proportional skalieren"
         buildMenu()
 
         pan.addTarget(self, action: #selector(handlePan(_:)))
@@ -534,16 +628,18 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         return max(0.05, unit.width)
     }
 
-    private func renderActive() { activeView.sync(selection.members) }
+    private func renderActive() { activeView.sync(selection.preview) }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled else { return nil }
+        if pendingConnectorSourceID != nil { return self }
         if !menuBackground.isHidden, menuBackground.alpha > 0.01,
            let hit = menuBackground.hitTest(convert(point, to: menuBackground), with: event) { return hit }
         if selectedID != nil {
             // Only the selected shape and its handles own touches. Anything else falls through to the ink
             // layers below and dismisses the selection, so a recognised shape never swallows the next strokes.
             let reach = 20 / screenScale
+            if transformHandle(at: point) != nil { return self }
             if selection.handles.contains(where: { hypot($0.x - point.x, $0.y - point.y) <= reach }) { return self }
             if selection.members.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) { return self }
             if activeShape?.kind == .roundedRectangle,
@@ -568,30 +664,58 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     func selectPenTap(_ stroke: PKStroke, lifted: Date) -> Bool {
         guard lifted.timeIntervalSince(stroke.path.creationDate) < 0.35,
               let point = stroke.path.first?.location.applying(stroke.transform) else { return false }
-        let radius = 4 / screenScale
+        let radius = 2 / screenScale
         for sample in stroke.path {
             let p = sample.location.applying(stroke.transform)
             if hypot(p.x - point.x, p.y - point.y) > radius { return false }
         }
-        return selectShape(at: point)
+        // The finger gets a generous target. A pen dot inside a filled shape
+        // or next to its edge is ink unless the tip actually touches the line.
+        return selectHit(at: point, tolerance: 1 / screenScale, includeFill: false, allowArrows: true, allowShapes: true)
     }
 
     @discardableResult
     func selectShape(at point: CGPoint, allowArrows: Bool = true, allowShapes: Bool = true) -> Bool {
-        guard isUserInteractionEnabled, let hit = itemsProvider?().last(where: {
-            (allowShapes || (allowArrows && $0.hasArrowhead)) && $0.contains(point: point, tolerance: 10 / self.screenScale)
-        }) else { return false }
-        select(hit.id)
+        if pendingConnectorSourceID != nil { finishConnector(at: point); return true }
+        return selectHit(at: point, tolerance: 10 / screenScale, includeFill: true, allowArrows: allowArrows, allowShapes: allowShapes)
+    }
+
+    /// Prefer a direct hit to a nearby outline. Repeating the tap at the same
+    /// location walks down the paint stack without changing document order.
+    private func selectHit(at point: CGPoint, tolerance: CGFloat, includeFill: Bool, allowArrows: Bool, allowShapes: Bool) -> Bool {
+        guard isUserInteractionEnabled, let page = itemsProvider?() else { return false }
+        var direct: [String] = [], nearby: [String] = []
+        for shape in page.reversed() {
+            guard allowShapes || (allowArrows && (shape.hasArrowhead || shape.arrowTips != nil)),
+                  shape.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { continue }
+            if shape.contains(point: point, tolerance: 0, includeFill: includeFill) { direct.append(shape.id) }
+            else if shape.contains(point: point, tolerance: tolerance, includeFill: includeFill) { nearby.append(shape.id) }
+        }
+        let hits = direct + nearby
+        guard let top = hits.first else { return false }
+        if let previous = lastHitPoint, hypot(previous.x - point.x, previous.y - point.y) <= 6 / screenScale,
+           let current = selectedID, hits.count > 1, let index = hits.firstIndex(of: current) {
+            let next = hits[(index + 1) % hits.count]
+            select(next, single: selection.ids.contains(next) && page.first(where: { $0.id == next })?.groupID == nil)
+        } else {
+            select(top)
+        }
+        lastHitPoint = point
         return true
     }
 
-    func select(_ id: String?) {
+    func select(_ id: String?) { select(id, single: false) }
+
+    func select(_ id: String?, single: Bool) {
+        pendingConnectorSourceID = nil
+        lastHitPoint = nil
+        singleSelection = single
         if snapshotBeforeEdit != nil { finishDrag(commit: false) }
         let appearing = id != nil && id != selectedID
         let previous = selection.ids
-        selection = ShapeConnections(itemsProvider?() ?? [], selecting: id)
+        selection = ShapeConnections(itemsProvider?() ?? [], selecting: id, single: single)
         selectedID = selection.members.isEmpty ? nil : id
-        if previous != selection.ids { onSelectionChange?(selection.ids) }
+        if previous != selection.ids { onSelectionChange?(selection.previewIDs) }
         if previous.isEmpty != selection.members.isEmpty {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -601,11 +725,14 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         guard selectedID != nil else { hideChrome(); return }
         refreshVisuals()
         showMenu()
-        if appearing { ChromeMotion.appear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground]) }
+        if appearing {
+            ChromeMotion.interrupt(in: self)
+            ChromeMotion.appear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground, rotationHandle, scaleHandle])
+        }
     }
 
     func refreshIfSelected() {
-        if let selectedID { select(selectedID) }
+        if let selectedID { select(selectedID, single: singleSelection) }
     }
 
     func updateZoom() {
@@ -700,9 +827,46 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
                 UIAction(title: "Einfügen und Stil anwenden", attributes: paste) { [weak self] _ in self?.pasteShapes(matchStyle: true) },
                 UIAction(title: "Duplizieren", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateSelected() }
             ]
+            if let connections = self?.connectionMenu() { actions.append(connections) }
             if let colorMenu { actions.append(colorMenu) }
+            if let self, let shape = self.activeShape {
+                if let graph = shape.graph {
+                    actions.append(UIAction(title: "Funktionen bearbeiten …", image: UIImage(systemName: "chart.xyaxis.line")) { [weak self] _ in
+                        guard let self, let presenter = ShapeEditorPresentation.presenter(for: self) else { return }
+                        let editor = GraphCalculator(graph: graph) { [weak self] updated in
+                            guard let self, self.selectedID == shape.id, self.isUserInteractionEnabled else { return }
+                            self.mutateActive { if $0.id == shape.id { $0.graph = updated } }
+                            self.select(shape.id)
+                        }
+                        presenter.present(UIHostingController(rootView: editor), animated: true)
+                    })
+                }
+                let dimensions: [UIAction] = ShapeMeasure.choices(for: shape).compactMap { measure in
+                    guard let current = measure.value(in: shape) else { return nil }
+                    let label = measure == .angle ? "Drehen …" : "\(measure.title) · \(String(format: "%.2f", current)) mm"
+                    return UIAction(title: label) { [weak self] _ in
+                        guard let self else { return }
+                        ShapeEditorPresentation.prompt(measure, current: current, in: self) { [weak self] value in
+                            guard let self, self.selectedID == shape.id, self.isUserInteractionEnabled else { return }
+                            self.applyDimension(measure, value: value)
+                        }
+                    }
+                }
+                actions.append(UIMenu(title: "Maße und Drehung", image: UIImage(systemName: "ruler"), children: dimensions))
+            }
             actions.append(styleMenu)
             if self?.selection.members.contains(where: { $0.closed }) == true { actions.append(fillMenu) }
+            if let self {
+                actions += ShapeGroups.actions(for: self.selection.members) { [weak self] grouped in
+                    self?.setGrouping(grouped)
+                }
+                if self.selection.members.count > 1 && self.activeShape?.groupID == nil {
+                    actions.append(UIAction(title: "Nur diese Form auswählen") { [weak self] _ in
+                        guard let self else { return }
+                        self.select(self.selectedID, single: true)
+                    })
+                }
+            }
             actions.append(UIAction(title: "Löschen", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.deleteSelected() })
             actions.append(UIAction(title: "Fertig", image: UIImage(systemName: "checkmark")) { [weak self] _ in self?.clearSelection() })
             completion(actions)
@@ -723,6 +887,37 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         return b
     }
 
+    func applyDimension(_ measure: ShapeMeasure, value: CGFloat) {
+        guard let id = selectedID, let before = itemsProvider?() else { return }
+        let edited = selection.setting(measure, to: value, on: id)
+        let after = edited.applying(to: before)
+        guard before != after else { return }
+        onCommit?(before, after)
+        refreshIfSelected()
+    }
+
+    private func transformHandle(at point: CGPoint) -> UIImageView? {
+        [rotationHandle, scaleHandle].first { handle in
+            !handle.isHidden && hypot(handle.center.x - point.x, handle.center.y - point.y) <= 19 / screenScale
+        }
+    }
+
+    func beginConnector() {
+        guard selectedID != nil else { return }
+        if connectorHint.superview == nil {
+            connectorHint.text = "Zielform antippen · Frei tippen zum Abbrechen"
+            connectorHint.font = .systemFont(ofSize: 13, weight: .medium)
+            connectorHint.adjustsFontSizeToFitWidth = true
+            connectorHint.textColor = .white
+            connectorHint.textAlignment = .center
+            connectorHint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            menuBackground.addSubview(connectorHint)
+        }
+        connectorHint.frame = menuBackground.bounds.insetBy(dx: 10, dy: 0)
+        pendingConnectorSourceID = selectedID
+        UIAccessibility.post(notification: .announcement, argument: "Zielform antippen. Leere Stelle zum Abbrechen.")
+    }
+
     private func showMenu() {
         guard let shape = activeShape else { menuBackground.isHidden = true; return }
         colorButton?.tintColor = shape.strokeUIColor
@@ -734,17 +929,26 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         let area = visible.isEmpty ? bounds : visible
         let box = selection.bounds
         let half = 22 / scale, margin = (menuBackground.bounds.width / 2 + 6) / scale
-        let above = box.minY - 38 / scale
-        let y = above > area.minY + half ? above : box.maxY + 38 / scale
+        let handleAbove = rotationHandle.center.y <= box.midY
+        let above = box.minY - (handleAbove ? 78 : 38) / scale
+        let below = box.maxY + (handleAbove ? 38 : 78) / scale
+        var y = min(max(above > area.minY + half ? above : below, area.minY + half), area.maxY - half)
+        // When zoom fills the page neither outside edge has room. Keep both
+        // controls accessible by docking the menu on the opposite visible edge.
+        if abs(y - rotationHandle.center.y) < 42 / scale {
+            y = rotationHandle.center.y > area.midY ? area.minY + half : area.maxY - half
+        }
         let x = area.width < 2 * margin ? area.midX : min(max(box.midX, area.minX + margin), area.maxX - margin)
-        menuBackground.center = CGPoint(x: x, y: min(max(y, area.minY + half), area.maxY - half))
+        menuBackground.center = CGPoint(x: x, y: y)
         menuBackground.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
         menuBackground.alpha = 1
         menuBackground.isHidden = false
     }
 
     private func hideChrome() {
-        ChromeMotion.disappear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground], in: self)
+        ChromeMotion.disappear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground, rotationHandle, scaleHandle], in: self)
+        rotationHandle.isHidden = true
+        scaleHandle.isHidden = true
         borderLayer.path = nil
         for h in cornerHandles { h.isHidden = true }
         for v in vertexHandles { v.removeFromSuperlayer() }
@@ -767,7 +971,18 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         borderLayer.lineWidth = 1.2 / scale
-        let boxHandles = shape.kind == .roundedRectangle
+        let box = selection.bounds
+        let visible = window.map { bounds.intersection(convert($0.bounds, from: $0)) } ?? bounds
+        let area = visible.isEmpty ? bounds : visible
+        let x = min(max(box.midX, area.minX + 42 / scale), area.maxX - 42 / scale)
+        let above = box.minY - 34 / scale
+        let y = above >= area.minY + 18 / scale ? above : min(box.maxY + 34 / scale, area.maxY - 18 / scale)
+        for handle in [rotationHandle, scaleHandle] {
+            handle.isHidden = snapshotBeforeEdit != nil
+            handle.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
+            handle.center = CGPoint(x: x + (handle === rotationHandle ? -22 : 22) / scale, y: y)
+        }
+        let boxHandles = shape.kind == .roundedRectangle && selection.members.count == 1
         borderLayer.path = boxHandles ? CGPath(rect: rect, transform: nil) : nil
 
         for (i, pt) in cornerPoints(for: rect).enumerated() {
@@ -810,6 +1025,16 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         if before != after { onCommit?(before, after) }
     }
 
+    func setGrouping(_ grouped: Bool) {
+        guard let before = itemsProvider?(), let selectedID else { return }
+        let ids = selection.ids
+        let indices = IndexSet(before.indices.filter { ids.contains(before[$0].id) })
+        let after = ShapeGroups.changing(before, indices: indices, grouped: grouped)
+        guard before != after else { return }
+        onCommit?(before, after)
+        select(selectedID)
+    }
+
     private func copySelected() -> Bool {
         guard !selection.members.isEmpty else { return false }
         let bundle = LassoClipboardBundle(shapes: selection.members)
@@ -841,9 +1066,8 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         guard !source.isNull, !destination.isNull else { return }
         let delta = CGPoint(x: destination.midX - source.midX + 20 / screenScale,
                             y: destination.midY - source.midY + 20 / screenScale)
-        let copies = shapes.map { shape -> PageShape in
-            var copy = shape.translated(by: delta)
-            copy.id = UUID().uuidString
+        let copies = ShapeCopies.make(shapes, offset: delta).map { shape -> PageShape in
+            var copy = shape
             if let style {
                 copy.strokeColor = style.strokeColor
                 copy.strokeWidth = style.strokeWidth
@@ -868,6 +1092,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if pendingConnectorSourceID != nil { return gestureRecognizer === tap }
         if gestureRecognizer === pan || gestureRecognizer === tap {
             if !menuBackground.isHidden, menuBackground.bounds.contains(gestureRecognizer.location(in: menuBackground)) { return false }
         }
@@ -876,6 +1101,18 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: self)
+        if pendingConnectorSourceID != nil { finishConnector(at: p); return }
+        if let handle = transformHandle(at: p), let activeShape {
+            let measure: ShapeMeasure = handle === rotationHandle ? .angle :
+                (ShapeMeasure.width.value(in: activeShape) == nil ? .height : .width)
+            if let value = measure.value(in: activeShape) {
+                ShapeEditorPresentation.prompt(measure, current: value, in: self) { [weak self] value in
+                    guard let self, self.selectedID == activeShape.id, self.isUserInteractionEnabled else { return }
+                    self.applyDimension(measure, value: value)
+                }
+            }
+            return
+        }
         if !selectShape(at: p) { clearSelection() }
     }
 
@@ -889,9 +1126,11 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
             guard let shape = activeShape, let page = itemsProvider?() else { return }
             let radius = 20 / screenScale
             func distance(_ point: CGPoint) -> CGFloat { hypot(point.x - down.x, point.y - down.y) }
-            if let closest = selection.handles.min(by: { distance($0) < distance($1) }), distance(closest) <= radius {
+            if let handle = transformHandle(at: down) {
+                dragMode = .transform(start: down, rotating: handle === rotationHandle)
+            } else if let closest = selection.handles.min(by: { distance($0) < distance($1) }), distance(closest) <= radius {
                 dragMode = .vertex(closest)
-            } else if shape.kind == .roundedRectangle,
+            } else if shape.kind == .roundedRectangle, selection.members.count == 1,
                       let corner = cornerPoints(for: shape.bounds).firstIndex(where: { distance($0) <= radius }) {
                 dragMode = .resize(corner: corner, initialRect: shape.bounds, initial: shape)
             } else if selection.members.contains(where: { $0.contains(point: down, tolerance: 12 / screenScale) }) {
@@ -899,7 +1138,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
             } else { return }
             snapshotBeforeEdit = page
             dragStart = selection
-            targets = snapEnabled ? page.flatMap(\.snapCorners) : []
+            targets = snapEnabled ? page.flatMap(\.visibleSnapCorners) : []
             menuBackground.isHidden = true
             onInteraction?(true)
             updateDrag(p)
@@ -920,7 +1159,14 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
             selection.members = dragStart.members.map { $0.translated(by: delta) }
         case .vertex(let handle):
             let clamped = CGPoint(x: min(max(0, p.x), bounds.width), y: min(max(0, p.y), bounds.height))
-            selection = dragStart.moving(handle, to: clamped, targets: targets, tolerance: snapEnabled ? snapRadius : 0)
+            var destination = clamped
+            if snapEnabled, let gridPaper, UserDefaults.standard.bool(forKey: ConstructionGuides.gridKey),
+               !targets.contains(where: { hypot($0.x - clamped.x, $0.y - clamped.y) <= snapRadius }),
+               let hit = ConstructionGuides.intersection(clamped, paper: gridPaper, tolerance: snapRadius),
+               bounds.contains(hit) { destination = hit }
+            selection = dragStart.moving(handle, to: destination, targets: targets, tolerance: snapEnabled ? snapRadius : 0)
+        case .transform(let start, let rotating):
+            selection = dragStart.dragged(from: start, to: p, rotating: rotating)
         case .resize(let corner, let initialRect, let initial):
             var x0 = initialRect.minX, x1 = initialRect.maxX, y0 = initialRect.minY, y1 = initialRect.maxY
             if corner == 0 || corner == 3 { x0 = min(p.x, x1 - 16) } else { x1 = max(p.x, x0 + 16) }
@@ -975,6 +1221,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     private var strokeSeed: UInt32 = 0
     private var travelled: CGFloat = 0
     private(set) var liveStrokes: [PKStroke] = []
+    private var hasPredictedTip = false
     private(set) var liveSnappedShape: RecognizedShape?
     private weak var coordinateView: UIView?
     private var samples: [CGPoint] = []
@@ -1022,21 +1269,27 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
 
     private func inkSample(of touch: UITouch) -> InkSample {
         let mode = strokeSettings?.pressureMode ?? .automatic
-        let force = StylusInputPolicy.force(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: mode)
+        let force = StylusInputPolicy.measuredForce(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: mode)
         var roll: CGFloat = 0
         if #available(iOS 17.5, macCatalyst 17.5, *), touch.type == .pencil { roll = touch.rollAngle }
         let altitude: CGFloat = touch.type == .pencil && touch.altitudeAngle > 0 ? touch.altitudeAngle : .pi / 2
         let azimuth: CGFloat = touch.type == .pencil ? touch.azimuthAngle(in: coordinateView ?? view) : 0
-        return InkSample(point: location(of: touch), time: touch.timestamp, force: force, altitude: altitude, azimuth: azimuth, roll: roll)
+        return InkSample(point: location(of: touch), time: touch.timestamp, force: force ?? 0.5, altitude: altitude, azimuth: azimuth, roll: roll, measuredPressure: force != nil)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard isHoldEnabled || liveSettings != nil, let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first else { state = .failed; return }
+        guard isHoldEnabled || liveSettings != nil else { state = .failed; return }
+        let candidates = touches.filter { !CanvasTouchPolicy.rejects($0, event: event) }
+        guard let touch = candidates.first(where: { $0.type == .pencil }) ?? candidates.first else { return }
+        if activeTouch?.type != .pencil, touch.type == .direct,
+           activeTouch?.type == .direct || candidates.count > 1 {
+            resetPreview()
+            state = state == .possible ? .failed : .cancelled
+            return
+        }
         // A palm or second finger must not steal the stroke being followed; the Pencil always may.
         if let current = activeTouch, current !== touch, current.phase != .ended, current.phase != .cancelled,
            current.type == .pencil || touch.type != .pencil {
-            // Two fingers right at the start mean scrolling: PencilKit drops its stroke, so does the preview.
-            if ownsLive, current.type == .direct, touch.type == .direct, touch.timestamp - (inkSamples.first?.time ?? 0) < 0.35 { resetPreview() }
             return
         }
         activeTouch = touch
@@ -1058,6 +1311,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         samples = [sample.point]
         inkSamples = [sample]
         liveStrokes = []
+        hasPredictedTip = false
         travelled = 0
         strokeDate = Date(); strokeSeed = UInt32.random(in: 0...UInt32.max)
         holdAnchor = nil
@@ -1089,7 +1343,20 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
 
     private func refreshLive(predicted: [InkSample]) {
         guard let settings = strokeSettings else { return }
-        let ahead = predicted.filter { $0.time > (inkSamples.last?.time ?? -.infinity) }
+        // A predicted endpoint would rotate an entire straight highlight. For writing,
+        // limit the speculative tail to one frame and a few page points.
+        var ahead: [InkSample] = []
+        if settings.tool == .pen, let last = inkSamples.last {
+            let start = coordinateView?.convert(last.point, to: nil) ?? last.point
+            for sample in predicted where sample.time > (ahead.last?.time ?? last.time) {
+                let tip = coordinateView?.convert(sample.point, to: nil) ?? sample.point
+                guard sample.time - last.time <= 1.0 / 60,
+                      hypot(tip.x - start.x, tip.y - start.y) <= 6,
+                      hypot(sample.point.x - last.point.x, sample.point.y - last.point.y) <= 6 else { break }
+                ahead.append(sample)
+            }
+        }
+        hasPredictedTip = !ahead.isEmpty
         let made = InkBuilder.liveStrokes(inkSamples + ahead, settings: settings, creationDate: strokeDate, seed: strokeSeed)
         liveStrokes = finishLive?(made) ?? made
         onLiveChanged?(liveStrokes)
@@ -1102,8 +1369,12 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         baseShape = nil
         holdAnchor = nil
         if ownsLive {
-            for sample in last where sample.time > (inkSamples.last?.time ?? -.infinity) { inkSamples.append(sample) }
-            refreshLive(predicted: [])
+            let previousCount = inkSamples.count
+            for sample in last where sample.time > (inkSamples.last?.time ?? -.infinity) {
+                // A stationary zero-force lift must not move the taper or smooth the last corner again.
+                if sample.point != inkSamples.last?.point { inkSamples.append(sample) }
+            }
+            if hasPredictedTip || previousCount != inkSamples.count { refreshLive(predicted: []) }
             ownsLive = false
             onLiveCommit?(liveStrokes)
         }
@@ -1156,6 +1427,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     /// Stops following a live stroke without waiting for the lift and hands over what the preview shows.
     func releaseLive() -> [PKStroke]? {
         guard ownsLive else { return nil }
+        if hasPredictedTip { refreshLive(predicted: []) }
         let strokes = liveStrokes
         ownsLive = false
         resetPreview()

@@ -10,6 +10,8 @@ struct NotebookPage: Identifiable, Codable, Hashable {
     var pdf: String?
     var pdfPage = 0
     var sourceNotes: String?
+    var picturesConverted: Bool?
+    var importIssues: [String]?
     /// Imported Goodnotes strokes were turned into editable PencilKit strokes; the original layer only draws what could not be.
     var inkConverted: Bool?
     /// Whiteboard ink was moved by this much onto the finite page; the original layer gets the same move.
@@ -19,6 +21,10 @@ struct NotebookPage: Identifiable, Codable, Hashable {
     var paperColor: String?
     var rotation: Int?
     var outlineTitle: String?
+    var tags: [String]?
+    var links: [NoteLink]?
+    var layers: [DrawingLayer]?
+    var activeLayer: UUID?
     var nativeSize: CGSize { CGSize(width: width, height: height) }
     var quarterTurns: Int { ((rotation ?? 0) % 4 + 4) % 4 }
     var size: CGSize { quarterTurns % 2 == 0 ? nativeSize : CGSize(width: height, height: width) }
@@ -74,6 +80,8 @@ struct LibraryItem: Identifiable, Codable, Equatable {
     var modified = Date()
     var pages: [NotebookPage] = []
     var deletedPages: [NotebookPage]?
+    var subject: String?
+    var tags: [String]?
     var originalName: String?
     var warnings: [String] = []
     var isInfiniteWhiteboard: Bool { kind == .whiteboard }
@@ -116,9 +124,13 @@ extension Notification.Name {
     }
     private var itemIndices: [String: Int] = [:]
     private var trashCache: [String: Bool] = [:]
+    private let indexRevision = SaveRecovery.IndexRevision()
     private let saveQueue = DispatchQueue(label: "studio.nullmini.library-save", qos: .utility)
     private var pendingSave: DispatchWorkItem?
     private var saveGeneration = 0
+    lazy var shelf = SelectionShelf(root: root)
+    @Published var referencePage: NoteAddress?
+    @Published var linkTrail: [NoteAddress] = []
     @Published var opened: [String] = []
     @Published var active: String?
     /// Requested 0-based page index when opening a notebook from a search result.
@@ -128,13 +140,35 @@ extension Notification.Name {
     @Published var error: String?
     let root: URL
     private var writable = true
+    @Published private(set) var restoredEditors: [String: UUID] = [:]
+    func reloadAfterRestore(_ id: String) {
+        PageImageDisk.invalidateRestoredFiles()
+        PaperView.invalidateRestoredFiles()
+        NotebookCover.invalidateRestoredFiles()
+        restoredEditors[id] = UUID()
+        if let latest = item(id) { notifyItemDidSave(latest) }
+    }
+    func flushForHistory(_ id: String) throws {
+        try CanvasSurface.Coordinator.flushAll(in: directory(id))
+        try save()
+    }
+    func checkpoint() {
+        do { try CanvasSurface.Coordinator.flushAll(in: nil, root: root) }
+        catch { self.error = error.localizedDescription }
+        do { try save() }
+        catch { self.error = error.localizedDescription }
+    }
     init(root: URL? = nil) {
         self.root = root ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Notebooks", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
+            let warnings = try SaveRecovery.recover(root: self.root)
+            if !warnings.isEmpty { self.error = warnings.joined(separator: "\n") }
             let index = self.root.appendingPathComponent("library.json")
             if FileManager.default.fileExists(atPath: index.path) {
-                items = try JSONDecoder().decode([LibraryItem].self, from: Data(contentsOf: index))
+                let data = try Data(contentsOf: index)
+                items = try JSONDecoder().decode([LibraryItem].self, from: data)
+                indexRevision.baseline = SaveRecovery.digest(data)
             } else { try seed() }
         } catch { writable = false; self.error = "Bibliothek konnte nicht geladen werden: \(error.localizedDescription)" }
         itemIndices = Dictionary(items.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
@@ -146,10 +180,10 @@ extension Notification.Name {
     func save() throws {
         guard writable else { throw NotebookError.invalid("Der gespeicherte Bibliotheksindex ist nicht lesbar und wird nicht überschrieben.") }
         pendingSave?.cancel(); pendingSave = nil; saveGeneration += 1
-        let snapshot = items, url = root.appendingPathComponent("library.json")
+        let snapshot = items, location = root, revision = indexRevision
         // A synchronous checkpoint for imports and transactional page edits. Serialize with
         // deferred UI saves so an older snapshot can never overwrite a newer checkpoint.
-        try saveQueue.sync { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }
+        try saveQueue.sync { try SaveRecovery.saveIndex(snapshot, root: location, revision: revision) }
     }
     private func notifyItemDidSave(_ item: LibraryItem) {
         NotificationCenter.default.post(
@@ -160,13 +194,13 @@ extension Notification.Name {
     }
     private func scheduleSave(savedItem: LibraryItem? = nil) {
         pendingSave?.cancel(); saveGeneration += 1
-        let generation = saveGeneration, snapshot = items, url = root.appendingPathComponent("library.json")
+        let generation = saveGeneration, snapshot = items, location = root, revision = indexRevision
         let task = DispatchWorkItem { [weak self] in
             do {
-                try JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+                try SaveRecovery.saveIndex(snapshot, root: location, revision: revision)
                 if let savedItem {
                     DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.item(savedItem.id) == savedItem else { return }
                         self.notifyItemDidSave(savedItem)
                     }
                 }
@@ -181,7 +215,7 @@ extension Notification.Name {
                 }
             }
         }
-        pendingSave = task; saveQueue.asyncAfter(deadline: .now() + 0.25, execute: task)
+        pendingSave = task; saveQueue.async(execute: task)
     }
     @discardableResult func add(title: String, parent: String? = nil, folder: Bool = false, color: String = "#34C759") -> LibraryItem? {
         guard writable else { error = "Der gespeicherte Bibliotheksindex muss zuerst wiederhergestellt werden."; return nil }
@@ -310,7 +344,7 @@ extension Notification.Name {
             pendingOpenPageIndex = nil
         }
         if !opened.contains(id) { opened.append(id) }
-        if active != id { active = id }
+        if active != id { DeviceRun.shared.opening(id); active = id }
     }
     func close(_ id: String) {
         opened.removeAll { $0 == id }
@@ -362,6 +396,12 @@ extension Notification.Name {
             try save()
             let fm = FileManager.default
             for removeID in toDelete {
+                guard SaveRecovery.validLeaf(removeID) else { continue }
+                try? fm.removeItem(at: NotebookHistory.folder(removeID, root: root))
+                try? fm.removeItem(at: StudyRecords.path(root, book: removeID))
+                try? fm.removeItem(at: root.appendingPathComponent(".subject-memory").appendingPathComponent(removeID))
+                ToolSettingsStore.setProfile(nil, for: removeID)
+                UserDefaults.standard.removeObject(forKey: PaperAppearance.key(removeID))
                 let dir = directory(removeID)
                 if fm.fileExists(atPath: dir.path) { try? fm.removeItem(at: dir) }
             }
@@ -382,6 +422,12 @@ extension Notification.Name {
             try save()
             let fm = FileManager.default
             for removeID in trashedIDs {
+                guard SaveRecovery.validLeaf(removeID) else { continue }
+                try? fm.removeItem(at: NotebookHistory.folder(removeID, root: root))
+                try? fm.removeItem(at: StudyRecords.path(root, book: removeID))
+                try? fm.removeItem(at: root.appendingPathComponent(".subject-memory").appendingPathComponent(removeID))
+                ToolSettingsStore.setProfile(nil, for: removeID)
+                UserDefaults.standard.removeObject(forKey: PaperAppearance.key(removeID))
                 let dir = directory(removeID)
                 if fm.fileExists(atPath: dir.path) { try? fm.removeItem(at: dir) }
             }

@@ -105,6 +105,10 @@ struct GoodnotesSettingsState: Codable, Equatable {
 
     // 2. Datenschutz des Dokuments
     var documentPasscodeLockEnabled: Bool = false
+    // Missing in Build 18. Optional storage keeps existing settings decodable.
+    var documentRelockPolicy: DocumentRelockPolicy?
+    var relockPolicy: DocumentRelockPolicy { documentRelockPolicy ?? .eachOpen }
+    var concealPreviews: Bool { documentPasscodeLockEnabled || hidePreviewsInAppSwitcher }
     var hidePreviewsInAppSwitcher: Bool = false
     var stripMetadataOnExport: Bool = false
 
@@ -114,6 +118,9 @@ struct GoodnotesSettingsState: Codable, Equatable {
     var pencilDoubleTapAction: PencilGestureAction = .switchToEraser
     var pencilSqueezeAction: PencilGestureAction = .showToolPalette
     var singleFingerPanning: Bool = true
+    // Missing keys in older settings use the original zoom and no long press.
+    var fingerDoubleTap: CanvasFingerAction?
+    var fingerLongPress: CanvasFingerAction?
 
     // 4. Sprache
     var handwritingLanguage: String = "de-DE"
@@ -192,11 +199,18 @@ struct GoodnotesSettingsState: Codable, Equatable {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: Self.storageKey),
-           let decoded = try? JSONDecoder().decode(GoodnotesSettingsState.self, from: data) {
+        let data = defaults.data(forKey: Self.storageKey)
+        if let data, let decoded = try? JSONDecoder().decode(GoodnotesSettingsState.self, from: data) {
             self.state = decoded
         } else {
-            self.state = GoodnotesSettingsState()
+            // A newer gesture, provider or policy value must not silently disable privacy.
+            var fallback = GoodnotesSettingsState()
+            if let data, let fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                fallback.documentPasscodeLockEnabled = fields["documentPasscodeLockEnabled"] as? Bool ?? false
+                fallback.hidePreviewsInAppSwitcher = fields["hidePreviewsInAppSwitcher"] as? Bool ?? false
+                fallback.stripMetadataOnExport = fields["stripMetadataOnExport"] as? Bool ?? false
+            }
+            self.state = fallback
         }
     }
 
@@ -208,6 +222,9 @@ struct GoodnotesSettingsState: Codable, Equatable {
 
     func resetToDefaults() {
         state = GoodnotesSettingsState()
+        for key in ["showPageNumber", "toolbarPosition", "undoRedoPosition"] {
+            defaults.removeObject(forKey: "nullmini.editor." + key)
+        }
     }
 
     // MARK: - Custom Words (Schreibhilfen -> Eigene Wörter)
@@ -449,6 +466,24 @@ struct GoodnotesNavigationRowLabel: View {
         .padding(.horizontal, 18)
         .frame(minHeight: GoodnotesModalTheme.rowHeight)
         .contentShape(Rectangle())
+    }
+}
+
+/// Keep planned settings discoverable without suggesting an effect or changing stored values.
+struct UnavailableSetting: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.reference(16))
+            Text("Noch nicht verfügbar").font(.reference(13))
+        }
+        .foregroundStyle(GoodnotesModalTheme.secondaryText)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: GoodnotesModalTheme.rowHeight, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .disabled(true)
     }
 }
 
@@ -743,6 +778,7 @@ struct GoodnotesActionRow: View {
 @MainActor struct DocumentEditingSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
+    @AppStorage("nullmini.editor.showLayers") private var showLayers = true
     @AppStorage("nullmini.editor.showPageNumber") private var showPageNumber = true
     @AppStorage("nullmini.editor.toolbarPosition") private var toolbarPositionRaw = EditorToolbarPosition.top.rawValue
     @AppStorage("nullmini.editor.undoRedoPosition") private var undoRedoPositionRaw = EditorUndoRedoPosition.leading.rawValue
@@ -777,7 +813,7 @@ struct GoodnotesActionRow: View {
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(title: "Seitenzahl anzeigen", isOn: $showPageNumber)
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "Ebenen anzeigen", isOn: $settings.state.showLayers)
+                GoodnotesToggleRow(title: "Ebenen anzeigen", isOn: $showLayers)
                 GoodnotesCardDivider()
                 GoodnotesMenuPickerRow(
                     title: "Scrollrichtung",
@@ -796,9 +832,9 @@ struct GoodnotesActionRow: View {
                     }
                 }
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "Strich-Vorschau bei schwebender Maus anzeigen", isOn: $settings.state.showHoverStrokePreview)
+                UnavailableSetting("Strich-Vorschau bei schwebender Maus anzeigen")
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "Dokumente als neue Tabs öffnen", isOn: $settings.state.openDocumentsAsTabs)
+                UnavailableSetting("Dokumente als neue Tabs öffnen")
             }
 
             GoodnotesModalSection(header: "Werkzeugleiste") {
@@ -857,6 +893,7 @@ struct GoodnotesActionRow: View {
 // MARK: - 2. Datenschutz des Dokuments
 
 @MainActor struct DocumentPrivacySettingsView: View {
+    @State private var unavailable = false
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var onDismissSheet: (() -> Void)? = nil
@@ -868,25 +905,65 @@ struct GoodnotesActionRow: View {
             onBack: { dismiss() },
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
-            GoodnotesModalSection(header: "Zugriffsschutz") {
-                GoodnotesToggleRow(title: "Dokumente mit Code/Face ID schützen", isOn: $settings.state.documentPasscodeLockEnabled)
+            GoodnotesModalSection(
+                header: "Zugriffsschutz",
+                footer: "Schützt die gesamte Bibliothek in jedem Fenster. Im Hintergrund wird immer gesperrt und die Vorschau ausgeblendet. Dateien in der Dateien-App, Exporte und Backups bleiben separat zugänglich."
+            ) {
+                GoodnotesToggleRow(title: "Dokumente mit Code/Face ID schützen", isOn: Binding(
+                    get: { settings.state.documentPasscodeLockEnabled },
+                    set: { enabled in
+                        guard !enabled || DocumentAccess.canAuthenticate else { unavailable = true; return }
+                        settings.state.documentPasscodeLockEnabled = enabled
+                    }
+                ))
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "Vorschau im App-Umschalter ausblenden", isOn: $settings.state.hidePreviewsInAppSwitcher)
+                GoodnotesMenuPickerRow(title: "Erneut entsperren", selectionLabel: settings.state.relockPolicy.title) {
+                    ForEach(DocumentRelockPolicy.allCases, id: \.self) { policy in
+                        Button { settings.state.documentRelockPolicy = policy } label: {
+                            if policy == settings.state.relockPolicy {
+                                Label(policy.title, systemImage: "checkmark")
+                            } else {
+                                Text(policy.title)
+                            }
+                        }
+                    }
+                }
+                GoodnotesCardDivider()
+                GoodnotesToggleRow(title: "Vorschau im App-Umschalter ausblenden", isOn: Binding(
+                    get: { settings.state.concealPreviews },
+                    set: { settings.state.hidePreviewsInAppSwitcher = $0 }
+                ))
+                .disabled(settings.state.documentPasscodeLockEnabled)
             }
 
             GoodnotesModalSection(
                 header: "Export & Teilen",
-                footer: "Alle Notizbücher werden lokal auf deinem Gerät mit iOS-Dateischutz gespeichert."
+                footer: "PDFs ohne Dokumentinformationen und Lesezeichen, Bilder ohne Quelldaten. Dateinamen und Seiteninhalte bleiben sichtbar. Notizbuch- und Originalfreigaben sind dann gesperrt. Backups und Sync bleiben vollständig."
             ) {
                 GoodnotesToggleRow(title: "Metadaten beim Export entfernen", isOn: $settings.state.stripMetadataOnExport)
             }
         }
+        .alert("Schutz nicht verfügbar", isPresented: $unavailable) {
+            Button("OK") {}
+        } message: { Text(DocumentAccess.unavailableMessage) }
     }
 }
 
 // MARK: - 3. Stylus- & Handballenerkennung
 
 @MainActor struct StylusPalmRejectionSettingsView: View {
+    private func actionPicker(_ title: String, _ selection: Binding<CanvasFingerAction>) -> some View {
+        GoodnotesMenuPickerRow(title: title, selectionLabel: selection.wrappedValue.rawValue) {
+            ForEach(CanvasFingerAction.allCases, id: \.self) { action in
+                Button { selection.wrappedValue = action } label: {
+                    if selection.wrappedValue == action {
+                        Label(action.rawValue, systemImage: "checkmark")
+                    } else { Text(action.rawValue) }
+                }
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var onDismissSheet: (() -> Void)? = nil
@@ -953,6 +1030,14 @@ struct GoodnotesActionRow: View {
                 GoodnotesToggleRow(title: "Mit einem Finger scrollen", isOn: $settings.state.singleFingerPanning)
             }
 
+            GoodnotesModalSection(header: "Fingergesten", footer: "Beim Schreiben mit dem Finger oder einem passiven Stift hat die Eingabe Vorrang. In PDFs bleibt langes Drücken für die Textauswahl reserviert.") {
+                actionPicker("Doppeltippen", $settings.state.doubleTapAction)
+                GoodnotesCardDivider()
+                actionPicker("Lange drücken", $settings.state.longPressAction)
+                GoodnotesCardDivider()
+                GoodnotesActionRow(title: "Fingergesten zurücksetzen") { settings.state.resetFingerActions() }
+            }
+
             GoodnotesModalSection(header: "Apple Pencil") {
                 GoodnotesMenuPickerRow(
                     title: "Doppeltippen",
@@ -1006,24 +1091,24 @@ struct GoodnotesActionRow: View {
             onBack: { dismiss() },
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
-            GoodnotesModalSection(header: "Sprache der Handschrifterkennung") {
+            GoodnotesModalSection(header: "Sprache der Handschrifterkennung · Noch nicht verfügbar") {
                 ForEach(Array(GoodnotesSettingsStore.supportedHandwritingLanguages.enumerated()), id: \.element.code) { index, item in
                     if index > 0 { GoodnotesCardDivider() }
                     GoodnotesCheckmarkRow(
                         title: item.label,
-                        selected: settings.state.handwritingLanguage == item.code
+                        selected: settings.state.handwritingLanguage == item.code, disabled: true
                     ) {
                         settings.state.handwritingLanguage = item.code
                     }
                 }
             }
 
-            GoodnotesModalSection(header: "KI-Antwortsprache") {
+            GoodnotesModalSection(header: "KI-Antwortsprache · Noch nicht verfügbar") {
                 ForEach(Array(GoodnotesSettingsStore.supportedAILanguages.enumerated()), id: \.element.code) { index, item in
                     if index > 0 { GoodnotesCardDivider() }
                     GoodnotesCheckmarkRow(
                         title: item.label,
-                        selected: settings.state.aiResponseLanguage == item.code
+                        selected: settings.state.aiResponseLanguage == item.code, disabled: true
                     ) {
                         settings.state.aiResponseLanguage = item.code
                     }
@@ -1048,17 +1133,17 @@ struct GoodnotesActionRow: View {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection(
-                footer: "Ermöglicht die Volltextsuche in handschriftlichen Seiten und importierten PDF-Dokumenten direkt auf dem Gerät."
+                footer: "Die Einstellungen für Indexierung und automatische Mathematikerkennung sind in Vorbereitung."
             ) {
-                GoodnotesToggleRow(title: "PDF und handschriftliche Notizen indexieren", isOn: $settings.state.indexPDFAndHandwriting)
+                UnavailableSetting("PDF und handschriftliche Notizen indexieren")
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(title: "Mathematik automatisch erkennen", isOn: $settings.state.autoConvertMath)
+                UnavailableSetting("Mathematik automatisch erkennen")
             }
 
             GoodnotesModalSection(
-                footer: "Optional: Hilf mit anonymisierten Schriftproben, die Erkennung zu verbessern. Standardmäßig deaktiviert."
+                footer: "Es werden keine Schriftproben beigetragen."
             ) {
-                GoodnotesToggleRow(title: "Handschrift beitragen", isOn: $settings.state.contributeHandwriting)
+                UnavailableSetting("Handschrift beitragen")
             }
         }
     }
@@ -1079,9 +1164,9 @@ struct GoodnotesActionRow: View {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection(
-                footer: "Unterstreicht erkannte Rechtschreibfehler in handschriftlichen und getippten Texten."
+                footer: "Die Wortliste wird lokal gespeichert. Die Rechtschreibprüfung ist noch nicht verfügbar."
             ) {
-                GoodnotesToggleRow(title: "Rechtschreibprüfung für neue Dokumente aktivieren", isOn: $settings.state.spellcheckForNewDocuments)
+                UnavailableSetting("Rechtschreibprüfung für neue Dokumente aktivieren")
             }
 
             GoodnotesModalSection(header: "Wörterbuch") {
@@ -1187,27 +1272,15 @@ struct GoodnotesActionRow: View {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection {
-                GoodnotesToggleRow(title: "Benachrichtigungen erlauben", isOn: $settings.state.notificationsEnabled)
+                UnavailableSetting("Benachrichtigungen erlauben")
             }
 
             GoodnotesModalSection(header: "Kategorien") {
-                GoodnotesToggleRow(
-                    title: "Änderungen an geteilten Dokumenten",
-                    isOn: $settings.state.sharedDocumentUpdates,
-                    disabled: !settings.state.notificationsEnabled
-                )
+                UnavailableSetting("Änderungen an geteilten Dokumenten")
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(
-                    title: "Backup- und Sync-Hinweise",
-                    isOn: $settings.state.backupAlerts,
-                    disabled: !settings.state.notificationsEnabled
-                )
+                UnavailableSetting("Backup- und Sync-Hinweise")
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(
-                    title: "Lernset-Erinnerungen",
-                    isOn: $settings.state.studyReminders,
-                    disabled: !settings.state.notificationsEnabled
-                )
+                UnavailableSetting("Lernset-Erinnerungen")
             }
         }
     }
@@ -1218,7 +1291,7 @@ struct GoodnotesActionRow: View {
 @MainActor struct FeedbackSurveysSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     var onDismissSheet: (() -> Void)? = nil
-    @State private var participateInSurveys = false
+
 
     var body: some View {
         GoodnotesModalContainer(
@@ -1228,9 +1301,9 @@ struct GoodnotesActionRow: View {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection(
-                footer: "NullMini läuft vollständig lokal. Es werden keine Nutzungsdaten oder Umfragen ohne deine Zustimmung übertragen."
+                footer: "Die Teilnahme an Umfragen ist noch nicht verfügbar."
             ) {
-                GoodnotesToggleRow(title: "An Produktumfragen teilnehmen", isOn: $participateInSurveys)
+                UnavailableSetting("An Produktumfragen teilnehmen")
             }
         }
     }
@@ -1350,6 +1423,8 @@ struct GoodnotesActionRow: View {
                     .padding(.vertical, 16)
                 }
 
+                GoodnotesModalSection(header: "Gerätetest") { DeviceRunView() }
+                GoodnotesModalSection(header: "App-Updates") { BuildCheckView() }
                 GoodnotesModalSection(
                     header: "System & Diagnose",
                     footer: "NullMini speichert Notizbücher lokal im .nullmini-Format und unterstützt Zwei-Wege-Synchronisation mit deinem eigenen Server."

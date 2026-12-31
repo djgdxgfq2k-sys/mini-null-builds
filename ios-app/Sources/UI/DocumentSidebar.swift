@@ -330,6 +330,7 @@ import UniformTypeIdentifiers
                 .fill(Self.drawerBorder)
                 .frame(width: 0.5)
         }
+        .onChange(of: item.pages.map(\.id)) { _, _ in searchTask?.cancel(); results = []; searching = false }
         .onChange(of: query) { _, _ in searchTask?.cancel(); searching = false; results = [] }
         .onDisappear { searchTask?.cancel(); searching = false }
         .confirmationDialog("\(item.deletedPages?.count ?? 0) entfernte Seiten endgültig löschen?", isPresented: $confirmingPurge, titleVisibility: .visible) {
@@ -573,6 +574,10 @@ enum NotebookTextSearch {
         if let recognizedHandwriting, recognizedHandwriting.localizedCaseInsensitiveContains(needle) {
             return LibraryOperations.excerpt(in: recognizedHandwriting, matching: needle)
         }
+        if let text = recognizedHandwriting,
+           HandwritingRecognition.searchKey(text).contains(HandwritingRecognition.searchKey(needle)) {
+            return String(text.prefix(180))
+        }
         return nil
     }
 
@@ -584,14 +589,15 @@ enum NotebookTextSearch {
             return nil
         }
         let mtime = (try? drawingURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970) ?? 0
-        let cacheKey = "\(directory.standardizedFileURL.path)|\(page.id)|\(mtime)|\(page.sourceNotes ?? "")"
+        let language = UserDefaults.standard.string(forKey: "nullmini.language") ?? "Deutsch"
+        let cacheKey = "\(directory.standardizedFileURL.path)|\(page.id)|\(mtime)|\(page.sourceNotes ?? "")|\(page.quarterTurns)|\(language)"
         ocrLock.lock()
         if let hit = ocrCache[cacheKey] {
             ocrLock.unlock()
             return hit.isEmpty ? nil : hit
         }
         ocrLock.unlock()
-        guard let image = try? NotebookThumbnail.render(page: page, directory: directory, width: 1200),
+        guard let image = try? NotebookThumbnail.render(page: page, directory: directory, width: 1800),
               let cg = image.cgImage else { return nil }
         let recognized = PageAssistant.recognizeText(cg).joined(separator: "\n")
         ocrLock.lock()

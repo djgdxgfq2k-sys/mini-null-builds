@@ -65,3 +65,84 @@ enum ToolSettingsStore {
         if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: key) }
     }
 }
+
+/// Only writing preferences are scoped to a notebook. Navigation, toolbar layout,
+/// selection filters and the active tool continue to follow the global settings.
+extension ToolSettingsStore {
+    static let profileModeChanged = Notification.Name("nullmini.writing.modeChanged")
+    private static func profileKey(_ id: String) -> String { "nullmini.writing.v1." + id }
+
+    static func usesProfile(_ id: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.data(forKey: profileKey(id)) != nil
+    }
+
+    static func load(for id: String, defaults: UserDefaults = .standard) -> ToolSettings {
+        var result = load(defaults: defaults)
+        if let data = defaults.data(forKey: profileKey(id)),
+           let local = try? JSONDecoder().decode(ToolSettings.self, from: data) {
+            result.applyWriting(from: local)
+        }
+        return result
+    }
+
+    static func setProfile(_ settings: ToolSettings?, for id: String, defaults: UserDefaults = .standard) {
+        let wasEnabled = usesProfile(id, defaults: defaults)
+        defer {
+            if wasEnabled != usesProfile(id, defaults: defaults) {
+                NotificationCenter.default.post(name: profileModeChanged, object: id)
+            }
+        }
+        guard var settings else {
+            defaults.removeObject(forKey: profileKey(id))
+            return
+        }
+        settings.readOnly = false
+        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: profileKey(id)) }
+    }
+
+    static func save(_ value: ToolSettings, for id: String, defaults: UserDefaults = .standard) {
+        guard usesProfile(id, defaults: defaults) else { return save(value, defaults: defaults) }
+        setProfile(value, for: id, defaults: defaults)
+        var shared = value
+        // This runs during slider movement. Avoid migrating every field on each save.
+        let global = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ToolSettings.self, from: $0) }
+            ?? load(defaults: defaults)
+        shared.applyWriting(from: global)
+        if ToolSettings.styleKey(for: shared.tool) == nil {
+            shared.color = global.color
+            shared.width = global.width
+            shared.widthPresets = global.widthPresets
+        }
+        save(shared, defaults: defaults)
+    }
+}
+
+extension ToolSettings {
+    mutating func applyWriting(from source: ToolSettings) {
+        for target in Self.writingTools {
+            toolStyles[target.rawValue] = source.toolStyles[target.rawValue]
+        }
+        if Self.writingTools.contains(tool), let style = toolStyles[tool.rawValue] {
+            color = style.color
+            width = style.width
+            widthPresets = style.widthPresets
+        }
+        penStyle = source.penStyle
+        pressureMode = source.pressureMode
+        pressure = source.pressure
+        sharpness = source.sharpness
+        tipRoundness = source.tipRoundness
+        stabilization = source.stabilization
+        highlighterStabilization = source.highlighterStabilization
+        reduceLatency = source.reduceLatency
+        strokePattern = source.strokePattern
+        reactToSpeed = source.reactToSpeed
+        barrelRoll = source.barrelRoll
+        appleInk = source.appleInk
+        pencilConnected = source.pencilConnected
+        finger = source.finger
+        straightHighlighter = source.straightHighlighter
+        holdForShapes = source.holdForShapes
+        drawAndHold = source.drawAndHold
+    }
+}

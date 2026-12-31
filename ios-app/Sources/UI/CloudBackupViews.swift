@@ -46,7 +46,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                     NavigationLink(value: CloudBackupSection.cloudStorage) {
                         GoodnotesNavigationRowLabel(
                             title: "Cloud-Synchronisierung",
-                            detail: settings.state.cloudSyncEnabled ? "iCloud aktiviert" : "Deaktiviert"
+                            detail: settings.state.cloudSyncEnabled ? "Server-Sync aktiviert" : "Deaktiviert"
                         )
                     }
                     .buttonStyle(.solidPlain)
@@ -125,9 +125,9 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection(
-                footer: "Hält deine Ordner und .nullmini-Notizbücher automatisch zwischen deinen Geräten und deinem konfigurierten Server synchron."
+                footer: "Erlaubt den Abgleich von Ordnern und Notizbüchern mit deinem Server. Änderungen gelten ab dem nächsten Abgleich."
             ) {
-                GoodnotesToggleRow(title: "iCloud / Cloud-Sync verwenden", isOn: $settings.state.cloudSyncEnabled)
+                GoodnotesToggleRow(title: "Server-Sync verwenden", isOn: $settings.state.cloudSyncEnabled)
                 GoodnotesCardDivider()
                 GoodnotesToggleRow(
                     title: "Mobile Daten für Sync verwenden",
@@ -207,6 +207,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     var onDismissSheet: (() -> Void)? = nil
 
     @State private var backingUp = false
+    @State private var restoring = false
     @State private var statusMessage: String?
 
     private var activeNotebooks: [LibraryItem] {
@@ -242,6 +243,11 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                 }
             }
 
+            if let store {
+                Button("Frühere Sicherung als Kopie wiederherstellen") { restoring = true }
+                    .disabled(backingUp)
+                    .sheet(isPresented: $restoring) { BackupRestoreList(store: store) }
+            }
             if let statusMessage {
                 GoodnotesModalSection(header: "Status") {
                     Text(statusMessage)
@@ -270,12 +276,11 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                 var exportedCount = 0
                 if let store {
                     for book in notebooks {
-                        let safeName = book.title.replacingOccurrences(of: "/", with: "-")
-                        let destination = backupRoot.appendingPathComponent("\(safeName)-\(book.id.prefix(6)).nullmini")
+                        try store.flushForHistory(book.id)
                         let directory = store.directory(book.id)
-                        let snapshot = book
-                        try await Task.detached(priority: .userInitiated) {
-                            try NotebookArchive.exportNative(item: snapshot, directory: directory, to: destination)
+                        guard let snapshot = store.item(book.id) else { throw NotebookError.invalid("Notizbuch fehlt.") }
+                        _ = try await Task.detached(priority: .userInitiated) {
+                            try VerifiedBackup.create(item: snapshot, directory: directory, folder: backupRoot)
                         }.value
                         exportedCount += 1
                     }
@@ -312,6 +317,9 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
     private var lastBackupByItemID: [String: Date] = [:]
     private var pendingTasks: [String: Task<Void, Never>] = [:]
     private var activeBackups = 0
+    private var running = Set<String>()
+    private var failed: [String: String] = [:]
+    private var attempts: [String: Int] = [:]
 
     init(
         settings: GoodnotesSettingsStore = .shared,
@@ -393,10 +401,13 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
         let rawFolder = settings.state.autoBackupFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         let folderName = ExportNaming.sanitize(rawFolder.isEmpty ? "NullMini Backups" : rawFolder, fallback: "NullMini Backups")
         let targetFolder = backupBaseDirectory().appendingPathComponent(folderName, isDirectory: true)
-        let safeTitle = ExportNaming.sanitize(item.title, fallback: "Notizbuch")
-        let destination = targetFolder.appendingPathComponent("\(safeTitle)-\(item.id.prefix(6)).nullmini")
         let snapshot = item
 
+        guard running.insert(item.id).inserted else {
+            scheduleBackup(for: item, directory: directory)
+            return
+        }
+        defer { running.remove(item.id) }
         activeBackups += 1
         isBackingUp = true
         defer {
@@ -405,16 +416,27 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
         }
 
         do {
-            try await Task.detached(priority: .utility) {
-                try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
-                try NotebookArchive.exportNative(item: snapshot, directory: directory, to: destination)
+            _ = try await Task.detached(priority: .utility) {
+                try VerifiedBackup.create(item: snapshot, directory: directory, folder: targetFolder)
             }.value
             let completedAt = Date()
             lastBackupByItemID[snapshot.id] = completedAt
             settings.state.lastAutoBackupDate = completedAt
-            lastError = nil
+            failed[item.id] = nil
+            attempts[item.id] = nil
+            lastError = failed.values.sorted().first
         } catch {
-            lastError = error.localizedDescription
+            failed[item.id] = item.title + " · " + error.localizedDescription
+            lastError = failed[item.id]
+            if pendingTasks[item.id] == nil, attempts[item.id, default: 0] < 3 {
+                attempts[item.id, default: 0] += 1
+                let seconds = 5 * attempts[item.id, default: 1]
+                pendingTasks[item.id] = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000) } catch { return }
+                    self?.pendingTasks[item.id] = nil
+                    await self?.performBackup(item: item, directory: directory)
+                }
+            }
         }
     }
 }
@@ -422,6 +444,7 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
 // MARK: - Auto-Backup (auto_backup)
 
 @MainActor struct AutoBackupSettingsView: View {
+    @ObservedObject private var coordinator = AutoBackupCoordinator.shared
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var settings: GoodnotesSettingsStore
     var onDismissSheet: (() -> Void)? = nil
@@ -434,22 +457,14 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
             GoodnotesModalSection(
-                footer: "Sichert geänderte Notizbücher automatisch im ausgewählten Cloud-Speicher."
+                footer: "Sichert geänderte Notizbücher lokal als .nullmini-Dateien im Ordner NullMini-Backups."
             ) {
                 GoodnotesToggleRow(title: "Automatisches Backup", isOn: $settings.state.autoBackupEnabled)
+                if let error = coordinator.lastError { Text(error).font(.caption).foregroundStyle(.red).padding() }
             }
 
-            GoodnotesModalSection(header: "Cloud-Speicher") {
-                ForEach(Array(CloudBackupProvider.allCases.enumerated()), id: \.element.id) { index, provider in
-                    if index > 0 { GoodnotesCardDivider() }
-                    GoodnotesCheckmarkRow(
-                        title: provider.rawValue,
-                        selected: settings.state.autoBackupProvider == provider,
-                        disabled: !settings.state.autoBackupEnabled
-                    ) {
-                        settings.state.autoBackupProvider = provider
-                    }
-                }
+            GoodnotesModalSection {
+                UnavailableSetting("Cloud-Speicher")
             }
 
             GoodnotesModalSection(header: "Optionen") {
@@ -460,29 +475,9 @@ enum CloudBackupSection: String, CaseIterable, Identifiable {
                     disabled: !settings.state.autoBackupEnabled
                 )
                 GoodnotesCardDivider()
-                GoodnotesMenuPickerRow(
-                    title: "Dateiformat",
-                    selectionLabel: settings.state.autoBackupFormat.rawValue,
-                    disabled: !settings.state.autoBackupEnabled
-                ) {
-                    ForEach(BackupFileFormat.allCases) { format in
-                        Button {
-                            settings.state.autoBackupFormat = format
-                        } label: {
-                            if settings.state.autoBackupFormat == format {
-                                Label(format.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(format.rawValue)
-                            }
-                        }
-                    }
-                }
+                UnavailableSetting("Andere Dateiformate")
                 GoodnotesCardDivider()
-                GoodnotesToggleRow(
-                    title: "Nur über WLAN sichern",
-                    isOn: $settings.state.autoBackupWifiOnly,
-                    disabled: !settings.state.autoBackupEnabled
-                )
+                UnavailableSetting("Nur über WLAN sichern")
                 GoodnotesCardDivider()
                 GoodnotesValueRow(
                     title: "Letztes Auto-Backup",
@@ -528,10 +523,7 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
                     NavigationLink(value: IntegrationServiceKind.googleCalendar) {
                         GoodnotesNavigationRowLabel(
                             title: IntegrationServiceKind.googleCalendar.rawValue,
-                            detail: settings.state.googleCalendarConnected ? "Verbunden" : "Need Connect",
-                            detailColor: settings.state.googleCalendarConnected
-                                ? GoodnotesModalTheme.toggleGreen
-                                : GoodnotesModalTheme.secondaryText
+                            detail: "Noch nicht verfügbar"
                         )
                     }
                     .buttonStyle(.solidPlain)
@@ -541,10 +533,7 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
                     NavigationLink(value: IntegrationServiceKind.outlookPersonal) {
                         GoodnotesNavigationRowLabel(
                             title: IntegrationServiceKind.outlookPersonal.rawValue,
-                            detail: settings.state.outlookConnected ? "Verbunden" : "Need Connect",
-                            detailColor: settings.state.outlookConnected
-                                ? GoodnotesModalTheme.toggleGreen
-                                : GoodnotesModalTheme.secondaryText
+                            detail: "Noch nicht verfügbar"
                         )
                     }
                     .buttonStyle(.solidPlain)
@@ -576,27 +565,12 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
             onBack: { dismiss() },
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
-            GoodnotesModalSection(
-                footer: "Verknüpfe Besprechungen und Unterrichtstermine aus Google Calendar direkt mit deinen Besprechungsnotizen."
-            ) {
-                GoodnotesToggleRow(title: "Google Calendar verbinden", isOn: $settings.state.googleCalendarConnected)
-                if settings.state.googleCalendarConnected {
-                    GoodnotesCardDivider()
-                    GoodnotesTextFieldRow(
-                        title: "Konto",
-                        placeholder: "name@gmail.com",
-                        text: $settings.state.googleCalendarAccount,
-                        keyboard: .emailAddress
-                    )
-                    GoodnotesCardDivider()
-                    GoodnotesToggleRow(
-                        title: "Termine mit Notizbüchern verknüpfen",
-                        isOn: $settings.state.googleCalendarSyncEvents
-                    )
-                }
+            GoodnotesModalSection {
+                UnavailableSetting("Google Calendar verbinden")
+                GoodnotesCardDivider()
+                UnavailableSetting("Termine mit Notizbüchern verknüpfen")
             }
         }
-        .animation(LibraryMotion.animation(LibraryMotion.expand), value: settings.state.googleCalendarConnected)
     }
 }
 
@@ -612,26 +586,11 @@ enum IntegrationServiceKind: String, CaseIterable, Identifiable {
             onBack: { dismiss() },
             onDone: { (onDismissSheet ?? { dismiss() })() }
         ) {
-            GoodnotesModalSection(
-                footer: "Synchronisiere Termine aus deinem persönlichen Outlook-Kalender für schnelle Meeting- und Tagesnotizen."
-            ) {
-                GoodnotesToggleRow(title: "Outlook (Personal) verbinden", isOn: $settings.state.outlookConnected)
-                if settings.state.outlookConnected {
-                    GoodnotesCardDivider()
-                    GoodnotesTextFieldRow(
-                        title: "Konto",
-                        placeholder: "name@outlook.com",
-                        text: $settings.state.outlookAccount,
-                        keyboard: .emailAddress
-                    )
-                    GoodnotesCardDivider()
-                    GoodnotesToggleRow(
-                        title: "Termine mit Notizbüchern verknüpfen",
-                        isOn: $settings.state.outlookSyncEvents
-                    )
-                }
+            GoodnotesModalSection {
+                UnavailableSetting("Outlook verbinden")
+                GoodnotesCardDivider()
+                UnavailableSetting("Termine mit Notizbüchern verknüpfen")
             }
         }
-        .animation(LibraryMotion.animation(LibraryMotion.expand), value: settings.state.outlookConnected)
     }
 }

@@ -106,7 +106,7 @@ struct PageMediaRequest: Identifiable, Equatable {
     let insert: (String, String) -> Void
     let insertCustomPDF: (URL) -> Void
     @State private var color = "#FFFFFF"
-    private let papers = [("blank", "Leer"), ("dotted", "Gepunktet"), ("grid", "Kariert"), ("lined", "Liniert schmal"), ("wide", "Liniert breit")]
+    private let papers = [("blank", "Leer"), ("dotted", "Gepunktet"), ("grid", "Kariert"), ("lined", "Liniert schmal"), ("wide", "Liniert breit"), (HandwritingTestPage.paper, "Schreibtest")]
     var body: some View {
         NavigationStack {
             ScrollView {

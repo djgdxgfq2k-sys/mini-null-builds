@@ -158,6 +158,7 @@ struct ZoomPanel: View {
                         source: source,
                         scale: state.magnification,
                         settings: settings,
+                        renderedInk: inkImage,
                         commit: { strokes in
                             commands.append(strokes)
                             // Writing near the right edge slides the box on, like the original.
@@ -210,6 +211,7 @@ struct ZoomInput: UIViewRepresentable {
     let source: CGRect
     let scale: CGFloat
     let settings: ToolSettings
+    var renderedInk: UIImage? = nil
     let commit: ([PKStroke]) -> Void
     var onErase: (([CGPoint]) -> Void)? = nil
 
@@ -217,22 +219,31 @@ struct ZoomInput: UIViewRepresentable {
         let v = ZoomInputView(); v.backgroundColor = .clear; v.isMultipleTouchEnabled = false; return v
     }
     func updateUIView(_ view: ZoomInputView, context: Context) {
+        if view.renderedInk !== renderedInk {
+            view.renderedInk = renderedInk
+            view.snapshotUpdated()
+        }
         view.source = source; view.scale = scale; view.settings = settings; view.commit = commit; view.onErase = onErase
     }
 }
 
 final class ZoomInputView: UIView {
+    weak var renderedInk: UIImage?
+    func snapshotUpdated() { preview.canvasDidRender() }
     var source = CGRect.zero, scale: CGFloat = 3, settings = ToolSettings()
     var commit: ([PKStroke]) -> Void = { _ in }
     var onErase: (([CGPoint]) -> Void)?
     private var samples: [InkSample] = []
     private var erasePoints: [CGPoint] = []
-    private let preview = CAShapeLayer()
+    private let preview = LiveStrokePreviewView(frame: .zero)
+    private var displayed: [PKStroke] = []
+    private var strokeDate = Date()
+    private var strokeSeed: UInt32 = 0
     private let eraserCursor = CAShapeLayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        preview.fillColor = nil; preview.lineCap = .round; preview.lineJoin = .round; layer.addSublayer(preview)
+        addSubview(preview)
         eraserCursor.strokeColor = UIColor(white: 0.45, alpha: 0.65).cgColor
         eraserCursor.fillColor = UIColor.white.withAlphaComponent(0.2).cgColor
         eraserCursor.lineWidth = 1.5
@@ -246,23 +257,25 @@ final class ZoomInputView: UIView {
         return CGPoint(x: source.minX + p.x / scale, y: source.minY + p.y / scale)
     }
     private func sample(_ touch: UITouch) -> InkSample {
-        InkSample(
+        let force = StylusInputPolicy.measuredForce(type: touch.type, value: touch.force, maximum: touch.maximumPossibleForce, mode: settings.pressureMode)
+        var roll: CGFloat = 0
+        if #available(iOS 17.5, macCatalyst 17.5, *), touch.type == .pencil { roll = touch.rollAngle }
+        return InkSample(
             point: pagePoint(touch),
             time: touch.timestamp,
-            force: touch.type == .pencil && touch.maximumPossibleForce > 0 ? min(1, touch.force / max(0.001, touch.maximumPossibleForce)) : 0.5,
-            altitude: touch.altitudeAngle,
-            azimuth: touch.azimuthAngle(in: self)
+            force: force ?? 0.5,
+            altitude: touch.type == .pencil && touch.altitudeAngle > 0 ? touch.altitudeAngle : .pi / 2,
+            azimuth: touch.type == .pencil ? touch.azimuthAngle(in: self) : 0,
+            roll: roll, measuredPressure: force != nil
         )
     }
     private func redraw() {
-        let path = UIBezierPath()
-        for (i, s) in samples.enumerated() {
-            let p = CGPoint(x: (s.point.x - source.minX) * scale, y: (s.point.y - source.minY) * scale)
-            if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-        }
-        preview.path = path.cgPath
-        preview.strokeColor = UIColor(hex: settings.color).withAlphaComponent(settings.tool == .marker ? 0.35 : 1).cgColor
-        preview.lineWidth = max(1, (settings.tool == .marker ? PenWidthModel.markerWidth(settings.width) : settings.width) * scale)
+        displayed = InkBuilder.liveStrokes(samples, settings: settings, creationDate: strokeDate, seed: strokeSeed)
+        preview.bounds = source
+        preview.center = CGPoint(x: source.width * scale / 2, y: source.height * scale / 2)
+        preview.transform = CGAffineTransform(scaleX: scale, y: scale)
+        preview.renderScale = scale * (window?.screen.scale ?? 2)
+        preview.show(displayed)
     }
     private func updateEraserCursor(at viewPoint: CGPoint?) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -276,7 +289,8 @@ final class ZoomInputView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let t = touches.first, accepts(t) else { return }
+        guard let t = touches.first(where: { $0.type == .pencil }) ?? touches.first,
+              accepts(t), !CanvasTouchPolicy.rejects(t, event: event) else { return }
         if settings.tool == .eraser {
             let pt = pagePoint(t)
             erasePoints = [pt]
@@ -285,6 +299,8 @@ final class ZoomInputView: UIView {
             return
         }
         guard [.pen, .pencil, .marker, .shapes].contains(settings.tool) else { return }
+        strokeDate = Date()
+        strokeSeed = UInt32.random(in: 0 ... .max)
         samples = [sample(t)]; redraw()
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -311,13 +327,21 @@ final class ZoomInputView: UIView {
             return
         }
         guard !samples.isEmpty else { return }
-        let strokes = InkBuilder.strokes(samples, settings: settings, creationDate: Date(), seed: UInt32.random(in: 0 ... .max))
+        if let t = touches.first {
+            let count = samples.count
+            for value in (event?.coalescedTouches(for: t) ?? [t]).map(sample)
+                where value.time > (samples.last?.time ?? -.infinity) && value.point != samples.last?.point {
+                samples.append(value)
+            }
+            if count != samples.count { redraw() }
+        }
+        let strokes = displayed
+        displayed = []
         samples = []
+        preview.retire()
         if !strokes.isEmpty { commit(strokes) }
-        // Keep the wet line until the page snapshot underneath has caught up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in if self?.samples.isEmpty == true { self?.preview.path = nil } }
     }
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        samples = []; erasePoints = []; preview.path = nil; updateEraserCursor(at: nil)
+        samples = []; erasePoints = []; displayed = []; preview.clear(); updateEraserCursor(at: nil)
     }
 }

@@ -64,6 +64,7 @@ struct LassoFilter: Equatable {
 
 /// Rich clipboard payload allowing same-page and cross-page copy/cut/paste of mixed ink + text + sticky notes + images + shapes.
 struct LassoClipboardBundle: Codable {
+    var assets: [String: Data]?
     var drawingData: Data?
     var texts: [TextBox] = []
     var images: [PageImage] = []
@@ -147,7 +148,7 @@ enum LassoSelection {
         let path = polygonPath(polygon), area = path.boundingBoxOfPath
         var result = IndexSet()
         for (index, shape) in shapes.enumerated() {
-            let allowed = shape.hasArrowhead ? (filter.arrows || filter.shapes) : filter.shapes
+            let allowed = (shape.hasArrowhead || shape.arrowTips != nil) ? (filter.arrows || filter.shapes) : filter.shapes
             guard allowed, shape.bounds.intersects(area) else { continue }
             let pts = shape.renderPoints
             let inside = pts.filter { path.contains($0, using: .winding) }.count
@@ -155,8 +156,37 @@ enum LassoSelection {
                 result.insert(index)
             }
         }
-        return result
+        return ShapeGroups.expanded(result, in: shapes)
     }
+    /// Keep the lasso's membership unchanged. Only the shared ends of unselected
+    /// neighbors follow the transformed shapes. Explicitly detached ends stay put.
+    static func transformedShapes(_ page: [PageShape], selected: IndexSet, by matrix: CGAffineTransform) -> [PageShape] {
+        guard !selected.isEmpty, !matrix.isIdentity else { return page }
+        let source = ShapeJunctions.insertingBranches(in: page)
+        var result = page
+        var moved: [PageShapePoint: PageShapePoint] = [:]
+        for i in selected where source.indices.contains(i) {
+            let shape = source[i]
+            let changed = shape.transformed(matrix)
+            result[i] = changed
+            for index in shape.linkableIndices {
+                moved[shape.vertices[index]] = changed.vertices[index]
+            }
+        }
+        for i in source.indices where !selected.contains(i) {
+            var neighbor = source[i]
+            var changed = false
+            for index in neighbor.linkableIndices {
+                let old = neighbor.vertices[index]
+                guard let point = moved[old], point != old else { continue }
+                neighbor.vertices[index] = point
+                changed = true
+            }
+            if changed { result[i] = neighbor }
+        }
+        return ShapeConnectorAnchor.resolving(result)
+    }
+
     static func samplePoints(_ stroke: PKStroke) -> [CGPoint] {
         var points = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
         if points.isEmpty, let first = stroke.path.first { points = [first.location.applying(stroke.transform)] }
@@ -243,9 +273,13 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     var commitImages: (([PageImage]) -> Void)?
     var shapesProvider: (() -> [PageShape])?
     var onShapeTap: ((CGPoint) -> Bool)?
+    var convertGeometry: ((ShapeConversion) -> Bool)?
     var commitShapes: (([PageShape]) -> Void)?
     var beginUndoGroup: (() -> Void)?
     var endUndoGroup: (() -> Void)?
+    var rememberClip: ((LassoClipboardBundle) -> Void)?
+    var clipError: ((String) -> Void)?
+    var linkSelection: ((CGRect) -> Void)?
     var onInteraction: ((Bool) -> Void)?
     var rectangular = false
     var filter = LassoFilter()
@@ -383,8 +417,34 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         menu.addArrangedSubview(button("trash", "Löschen", tint: UIColor(red: 0.89, green: 0.27, blue: 0.27, alpha: 1)) { [weak self] in self?.delete() })
         let more = button("ellipsis.circle", "Mehr") {}
         more.menu = UIMenu(children: [
+            UIAction(title: "Verknüpfen …", image: UIImage(systemName: "link")) { [weak self] _ in
+                guard let self, self.hasSelection else { return }
+                let rect = self.selectionBounds()
+                if !rect.isNull { self.linkSelection?(rect) }
+            },
             UIAction(title: "Einsetzen", image: UIImage(systemName: "doc.on.clipboard")) { [weak self] _ in self?.pasteFromClipboard() },
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, !self.selection.isEmpty, self.convertGeometry != nil else { completion([]); return }
+                completion([UIAction(title: "In Formen umwandeln …", image: UIImage(systemName: "triangle")) { [weak self] _ in
+                    self?.previewGeometry()
+                }])
+            },
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, !self.selection.isEmpty else { completion([]); return }
+                completion([UIAction(title: "Formel erkennen …", image: UIImage(systemName: "function")) { [weak self] _ in
+                    self?.previewFormula()
+                }, UIAction(title: "Handschrift glätten …", image: UIImage(systemName: "scribble")) { [weak self] _ in
+                    self?.previewCleanup()
+                }])
+            },
             UIAction(title: "90° drehen", image: UIImage(systemName: "rotate.right")) { [weak self] _ in self?.rotateSelection(by: .pi / 2) },
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                guard let self, let shapes = self.shapesProvider?() else { completion([]); return }
+                let selected = self.selectedShapes.compactMap { shapes.indices.contains($0) ? shapes[$0] : nil }
+                completion(ShapeGroups.actions(for: selected) { [weak self] grouped in
+                    self?.setShapeGrouping(grouped)
+                })
+            },
             UIAction(title: "Als Bild kopieren", image: UIImage(systemName: "photo")) { [weak self] _ in self?.copyAsImage() },
             UIAction(title: "Vorlesungs-Audio abspielen", image: UIImage(systemName: "waveform")) { [weak self] _ in self?.playLectureAudio() }
         ])
@@ -727,11 +787,18 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         let foundStrokes = drawing.map { LassoSelection.indices(in: $0(), polygon: poly, filter: filter, rectangular: rectangular) } ?? []
         let foundTexts = textsProvider.map { LassoSelection.textIndices(in: $0(), polygon: poly, filter: filter) } ?? []
         let foundImages = imagesProvider.map { LassoSelection.imageIndices(in: $0(), polygon: poly, filter: filter) } ?? []
-        let foundShapes = shapesProvider.map { LassoSelection.shapeIndices(in: $0(), polygon: poly, filter: filter) } ?? []
+        let pageShapes = shapesProvider?() ?? []
+        let foundShapes = LassoSelection.shapeIndices(in: pageShapes, polygon: poly, filter: filter)
         if foundStrokes.isEmpty && foundTexts.isEmpty && foundImages.isEmpty && foundShapes.isEmpty {
             fadeLoop(animated: true); return
         }
-        select(strokes: foundStrokes, texts: foundTexts, images: foundImages, shapes: foundShapes, outline: LassoSelection.polygonPath(poly))
+        var outline = LassoSelection.polygonPath(poly)
+        // Show the actual group footprint when the loop picked a distant sibling.
+        if foundShapes.contains(where: { pageShapes[$0].groupID != nil }) {
+            let frame = foundShapes.reduce(outline.boundingBoxOfPath) { $0.union(pageShapes[$1].bounds) }
+            outline = CGPath(rect: frame.insetBy(dx: -3, dy: -3), transform: nil)
+        }
+        select(strokes: foundStrokes, texts: foundTexts, images: foundImages, shapes: foundShapes, outline: outline)
     }
     private func beginTransform(_ nextMode: TransformMode) {
         mode = nextMode; hideMenu(); updateHandles(visible: false)
@@ -831,11 +898,8 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
             }
             commitImages?(images)
         }
-        if var shapes = shapesProvider?(), !selectedShapes.isEmpty {
-            for i in selectedShapes where shapes.indices.contains(i) {
-                shapes[i] = shapes[i].transformed(t)
-            }
-            commitShapes?(shapes)
+        if let shapes = shapesProvider?(), !selectedShapes.isEmpty {
+            commitShapes?(LassoSelection.transformedShapes(shapes, selected: selectedShapes, by: t))
         }
         endUndoGroup?()
 
@@ -878,6 +942,15 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
 
     func pasteFromClipboard(at point: CGPoint? = nil) {
         guard let bundle = LassoSelection.clipboardBundle() else { return }
+        insertClip(bundle, at: point)
+    }
+    func insertClip(_ source: LassoClipboardBundle, at point: CGPoint? = nil) {
+        var bundle = source
+        if !bundle.images.isEmpty {
+            guard let assetDirectory else { return }
+            do { try bundle.installAssets(in: assetDirectory) }
+            catch { clipError?(error.localizedDescription); return }
+        }
         let target: CGPoint
         if let point {
             target = point
@@ -918,7 +991,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
             newImages = IndexSet(integersIn: startIdx..<(startIdx + moved.count))
         }
         if let existingShapes = shapesProvider?(), !bundle.shapes.isEmpty {
-            let moved = bundle.shapes.map { s -> PageShape in var c = s.translated(by: offset); c.id = UUID().uuidString; return c }
+            let moved = ShapeCopies.make(bundle.shapes, offset: offset)
             let startIdx = existingShapes.count
             commitShapes?(existingShapes + moved)
             newShapes = IndexSet(integersIn: startIdx..<(startIdx + moved.count))
@@ -941,14 +1014,19 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         placeMenu()
     }
 
-    private func copySelection() {
-        guard hasSelection else { return }
+    private func setShapeGrouping(_ grouped: Bool) {
+        guard let shapes = shapesProvider?() else { return }
+        let changed = ShapeGroups.changing(shapes, indices: selectedShapes, grouped: grouped)
+        if changed != shapes { commitShapes?(changed) }
+    }
+
+    @discardableResult private func copySelection() -> Bool {
+        guard hasSelection else { return false }
         var bundle = LassoClipboardBundle()
         if let drawing = drawing?(), !selection.isEmpty {
             let picked = LassoSelection.selected(drawing, selection)
             let data = picked.dataRepresentation()
             bundle.drawingData = data
-            UIPasteboard.general.setData(data, forPasteboardType: LassoSelection.pasteboardType)
         }
         if let texts = textsProvider?(), !selectedTexts.isEmpty {
             bundle.texts = selectedTexts.compactMap { texts.indices.contains($0) ? texts[$0] : nil }
@@ -959,10 +1037,18 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         if let shapes = shapesProvider?(), !selectedShapes.isEmpty {
             bundle.shapes = selectedShapes.compactMap { shapes.indices.contains($0) ? shapes[$0] : nil }
         }
-        if let encoded = try? JSONEncoder().encode(bundle) {
-            UIPasteboard.general.setData(encoded, forPasteboardType: LassoSelection.bundlePasteboardType)
+        if !bundle.images.isEmpty {
+            guard let assetDirectory else { return false }
+            do { try bundle.collectAssets(in: assetDirectory) }
+            catch { clipError?(error.localizedDescription); return false }
         }
+        guard !bundle.isEmpty, let encoded = try? JSONEncoder().encode(bundle) else { return false }
+        var item: [String: Any] = [LassoSelection.bundlePasteboardType: encoded]
+        if let ink = bundle.drawingData { item[LassoSelection.pasteboardType] = ink }
+        UIPasteboard.general.setItems([item])
+        rememberClip?(bundle)
         hideMenu()
+        return true
     }
     /// Renders everything that is selected (images, shapes, ink, text) into one transparent image.
     private func renderSelectionImage() -> UIImage? {
@@ -1034,7 +1120,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
         }
         endUndoGroup?()
     }
-    private func cut() { copySelection(); delete() }
+    private func cut() { if copySelection() { delete() } }
     private func delete() {
         guard hasSelection else { return }
         beginUndoGroup?()
@@ -1081,10 +1167,8 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
             newImages = IndexSet(integersIn: startIdx..<(startIdx + copies.count))
         }
         if let shapes = shapesProvider?(), !selectedShapes.isEmpty {
-            let copies = selectedShapes.compactMap { i -> PageShape? in
-                guard shapes.indices.contains(i) else { return nil }
-                var c = shapes[i].translated(by: delta); c.id = UUID().uuidString; return c
-            }
+            let picked = selectedShapes.compactMap { shapes.indices.contains($0) ? shapes[$0] : nil }
+            let copies = ShapeCopies.make(picked, offset: delta)
             let startIdx = shapes.count
             commitShapes?(shapes + copies)
             newShapes = IndexSet(integersIn: startIdx..<(startIdx + copies.count))

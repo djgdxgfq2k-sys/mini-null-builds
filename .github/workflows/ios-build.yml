@@ -76,6 +76,8 @@ jobs:
           rm -rf Payload NullMini.ipa
           mkdir Payload
           cp -R "$APP_PATH" Payload/
+          plutil -insert NullMiniRun -integer "$GITHUB_RUN_NUMBER" Payload/NullMini.app/Info.plist
+          plutil -insert NullMiniRevision -string "$GITHUB_SHA" Payload/NullMini.app/Info.plist
           zip -qry NullMini.ipa Payload
           ls -lh NullMini.ipa
 
@@ -121,7 +123,7 @@ jobs:
           echo "Simulator: $UDID"
           xcodebuild \
             -project NullMini.xcodeproj \
-            -scheme NullMini \
+            -scheme NullMiniReleaseValidation \
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
             -resultBundlePath build-tests/ReferenceChecks.xcresult \

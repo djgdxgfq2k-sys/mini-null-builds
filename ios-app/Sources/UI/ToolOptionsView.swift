@@ -130,7 +130,7 @@ import SwiftUI
                 HStack(spacing: 18) {
                     ForEach(quickStyles.styles) { style in
                         Button { style.apply(to: &settings) } label: {
-                            VStack(spacing: 1) { StrokeSample(color: Color(hex: style.color), lineWidth: 1.5, pattern: style.pattern ?? .solid).frame(width: 24, height: 22); Text(String(format: "%.1f", style.width / 2.83464567)).font(.system(size: 7)).foregroundStyle(Theme.secondary) }.frame(width: 30, height: 36)
+                            VStack(spacing: 1) { PenTipPreview(settings: style.preview).frame(width: 24, height: 22); Text(String(format: "%.1f", style.width / 2.83464567)).font(.system(size: 7)).foregroundStyle(Theme.secondary) }.frame(width: 30, height: 36)
                         }
                     }
                     Button { quickStyles.add(settings) } label: { Image(systemName: "plus.circle.dashed").font(.system(size: 30, weight: .light)).foregroundStyle(.white.opacity(0.8)).frame(width: 36, height: 36) }.accessibilityLabel("Aktuellen Stil speichern")

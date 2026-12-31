@@ -45,6 +45,7 @@ import SwiftUI
         }
         Section("Auf die Seite") {
             Button("Letzte Antwort schreiben", systemImage: "pencil.line") { controller.writeAnswerOnPage() }.disabled(controller.answer.isEmpty)
+            Button("Antwortfelder prüfen …", systemImage: "rectangle.dashed") { afterPopovers { controller.reviewWorksheet() } }.disabled(controller.inkJobRunning)
             Button("Diese Seite lösen", systemImage: "wand.and.stars") { controller.solveCurrentPage() }
             Button("Mehrere Seiten lösen …", systemImage: "square.stack.3d.up") { afterPopovers { controller.requestedPanel = .batch } }
             Button("Diagramm zeichnen …", systemImage: "chart.xyaxis.line") { afterPopovers { controller.askingForDiagram = true } }
@@ -102,6 +103,9 @@ enum CompanionDestination: Identifiable, Equatable {
 
     var body: some View {
         Color.clear
+            .sheet(item: $controller.worksheetReview) { review in
+                WorksheetReviewView(review: review, submit: controller.solveReviewed)
+            }
             .sheet(item: sheet, onDismiss: reconnectIfNeeded) { destination in
                 switch destination {
                 case .connection: ServerConnectionSettingsView(companion: controller).presentationBackground(GoodnotesModalTheme.background)

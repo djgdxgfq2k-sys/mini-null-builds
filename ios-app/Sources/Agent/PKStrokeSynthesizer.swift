@@ -128,7 +128,9 @@ struct SynthInkStyle {
         for c in chars {
             if c == "^" { superscript = true; continue }
             var scale: CGFloat = 1, raise: CGFloat = 0, char = c
-            if let digit = StrokeFont.superscripts[c] { char = digit; scale = 0.6; raise = 0.45 }
+            if let index = Array("₀₁₂₃₄₅₆₇₈₉").firstIndex(of: c) {
+                char = Array("0123456789")[index]; scale = 0.6; raise = -0.27
+            } else if let digit = StrokeFont.superscripts[c] { char = digit; scale = 0.6; raise = 0.45 }
             else if superscript {
                 if c.isLetter || c.isNumber || "+-()".contains(c) { scale = 0.6; raise = 0.45 } else { superscript = false }
             }

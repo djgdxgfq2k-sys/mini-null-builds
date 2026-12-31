@@ -154,6 +154,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var placeholders: [String: UIView] = [:]
     private var whiteboardPatterns: [String: InfiniteWhiteboardPatternView] = [:]
     private var pageFrames: [String: CGRect] = [:]
+    private var pagePositions: [String: Int] = [:]
     private var orderedFrames: [CGRect] = []
     private var retainedRange: ClosedRange<Int>?
     /// Neighbour pages still to be built while the user scrolls, one per frame.
@@ -236,15 +237,20 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var zoomOverlayVisible = false
     private var zoomOverlayRect = CGRect.zero
     private let zoomTargetOverlay = ZoomTargetBoxOverlayView()
-    private var doubleTapZoom: UITapGestureRecognizer?
+    private(set) var doubleTap: UITapGestureRecognizer?
+    private(set) var longPress: UILongPressGestureRecognizer?
+    private(set) var pointerPan: UIPanGestureRecognizer?
+    private var inputObserver: AnyCancellable?
+    private let inputPreferences: GoodnotesSettingsStore
     private var twoFingerUndo: UITapGestureRecognizer?
     private var threeFingerRedo: UITapGestureRecognizer?
     var onVisiblePage: ((Int) -> Void)?
     var onPullToAddPage: (() -> Void)?
     var onZoomOriginChanged: ((CGPoint) -> Void)?
 
-    init(directory: URL, commands: CanvasCommands) {
+    init(directory: URL, commands: CanvasCommands, inputPreferences: GoodnotesSettingsStore? = nil) {
         self.directory = directory; self.commands = commands
+        self.inputPreferences = inputPreferences ?? GoodnotesSettingsStore.shared
         super.init(frame: .zero)
         backgroundColor = UIColor(hex: "#1B1C1C")
         addSubview(scroll); scroll.addSubview(stack)
@@ -299,14 +305,34 @@ private final class InfiniteWhiteboardPatternView: UIView {
             self?.onZoomOriginChanged?(origin)
         }
 
-        // Double-tap zoom / reset gesture (finger / trackpad, does not fire while drawing with finger).
-        let dt = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTapZoom(_:)))
+        let palm = CanvasPalmFilter(target: nil, action: nil)
+        palm.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        palm.delaysTouchesEnded = false
+        palm.cancelsTouchesInView = false
+        addGestureRecognizer(palm)
+
+        let dt = UITapGestureRecognizer(target: self, action: #selector(handleFingerAction(_:)))
         dt.numberOfTapsRequired = 2; dt.numberOfTouchesRequired = 1
         dt.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         dt.cancelsTouchesInView = false
         dt.delegate = self
-        doubleTapZoom = dt
+        doubleTap = dt
         scroll.addGestureRecognizer(dt)
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(handleFingerAction(_:)))
+        press.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        press.delegate = self
+        press.cancelsTouchesInView = false
+        longPress = press
+        scroll.addGestureRecognizer(press)
+        // The scroll view has a single minimum touch count for every device.
+        // Keep Pencil and pointer drags available when fingers need two contacts.
+        let pointer = UIPanGestureRecognizer(target: self, action: #selector(handlePointerPan(_:)))
+        pointer.maximumNumberOfTouches = 1
+        pointerPan = pointer
+        scroll.addGestureRecognizer(pointer)
+        inputObserver = self.inputPreferences.$state.sink { [weak self] state in
+            self?.configureFingerInput(state)
+        }
 
         // Two-finger tap undo & three-finger tap redo across the whole notebook viewport.
         let undoTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerUndo(_:)))
@@ -330,7 +356,46 @@ private final class InfiniteWhiteboardPatternView: UIView {
     required init?(coder: NSCoder) { nil }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === doubleTapZoom || gestureRecognizer === twoFingerUndo || gestureRecognizer === threeFingerRedo
+        gestureRecognizer === doubleTap || gestureRecognizer === twoFingerUndo || gestureRecognizer === threeFingerRedo
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard !CanvasTouchPolicy.rejects(touch, event: nil) else { return false }
+        var host = touch.view
+        while let view = host, view !== scroll {
+            if view is UIControl || view is UITextView || view is PageShapeOverlayView ||
+                view is PageImageOverlayView || (gestureRecognizer === longPress && view is PDFInteractionOverlayView) {
+                return false
+            }
+            host = view.superview
+        }
+        return true
+    }
+
+    private func configureFingerInput(_ state: GoodnotesSettingsState) {
+        let tools = currentSettings
+        let minimum = CanvasTouchPolicy.panMinimum(tools, singleFinger: state.singleFingerPanning)
+        let pointers: [UITouch.TouchType] = tools.tool == .hand || tools.readOnly ? [.indirectPointer, .pencil] : [.indirectPointer]
+        scroll.panGestureRecognizer.minimumNumberOfTouches = minimum
+        scroll.panGestureRecognizer.allowedTouchTypes = ([UITouch.TouchType.direct] + (minimum == 1 ? pointers : [])).map { NSNumber(value: $0.rawValue) }
+        pointerPan?.allowedTouchTypes = pointers.map { NSNumber(value: $0.rawValue) }
+        let navigate = CanvasTouchPolicy.canNavigateWithFinger(tools)
+        pointerPan?.isEnabled = minimum == 2 && navigate
+        doubleTap?.isEnabled = navigate && state.doubleTapAction.allowed(readOnly: tools.readOnly)
+        longPress?.isEnabled = navigate && state.longPressAction.allowed(readOnly: tools.readOnly)
+    }
+
+    @objc private func handlePointerPan(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .began || pan.state == .changed else { return }
+        let delta = pan.translation(in: self)
+        pan.setTranslation(.zero, in: self)
+        let inset = scroll.adjustedContentInset
+        let x = scroll.contentOffset.x - delta.x
+        let y = scroll.contentOffset.y - delta.y
+        scroll.contentOffset = CGPoint(
+            x: max(-inset.left, min(x, scroll.contentSize.width + inset.right - scroll.bounds.width)),
+            y: max(-inset.top, min(y, scroll.contentSize.height + inset.bottom - scroll.bounds.height))
+        )
     }
 
     func updateZoomOverlay(visible: Bool, rect: CGRect) {
@@ -360,64 +425,74 @@ private final class InfiniteWhiteboardPatternView: UIView {
     func synchronize(pages: [NotebookPage], settings: ToolSettings, selected: Int, isInfiniteWhiteboard: Bool = false) {
         let activePages = isInfiniteWhiteboard ? Array(pages.prefix(1)) : pages
         let modeChanged = isInfiniteWhiteboard != self.isInfiniteWhiteboard
-        guard activePages != self.pages || settings != currentSettings || visiblePageIndex != selected || modeChanged else { return }
+        let changed = activePages != self.pages || modeChanged
+        guard changed || settings != currentSettings || visiblePageIndex != selected || modeChanged else { return }
         changingLayout = true
         defer { changingLayout = false }
-        let previousIDs = Set(self.pages.map(\.id))
-        // Pages just added to the open notebook slide in; opening a notebook does not.
-        let addedIDs: [String] = !modeChanged && !isInfiniteWhiteboard && activePages.contains(where: { previousIDs.contains($0.id) })
-            ? activePages.map(\.id).filter { !previousIDs.contains($0) } : []
         let flowChanged = modeChanged || settings.horizontalPaging != currentSettings.horizontalPaging
         self.isInfiniteWhiteboard = isInfiniteWhiteboard
         currentSettings = settings
-        let ids = Set(activePages.map(\.id))
-        for id in Array(entries.keys) where !ids.contains(id) {
-            if let entry = entries.removeValue(forKey: id) { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
-            whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
-        }
-        for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
-        let layoutChanged = flowChanged || self.pages.count != activePages.count || zip(self.pages, activePages).contains { before, after in before.id != after.id || before.size != after.size }
-        let boardChanged = modeChanged || self.pages.first?.id != activePages.first?.id
-        if self.pages.map(\.id) != activePages.map(\.id) {
-            retainedRange = nil
-            PaperView.prewarm(activePages, directory: directory)
-        }
-        self.pages = activePages
-        if isInfiniteWhiteboard, let board = activePages.first {
-            if boardChanged || whiteboardLogicalSize.width <= 0 || whiteboardLogicalSize.height <= 0 {
-                whiteboardLogicalSize = board.size
-                whiteboardOrigin = CGPoint(x: board.size.width / 2, y: board.size.height / 2)
+        var layoutChanged = flowChanged
+        var addedIDs: [String] = []
+        if changed {
+            let previousIDs = Set(self.pages.map(\.id))
+            // Pages just added to the open notebook slide in; opening a notebook does not.
+            addedIDs = !modeChanged && !isInfiniteWhiteboard && activePages.contains(where: { previousIDs.contains($0.id) })
+                ? activePages.map(\.id).filter { !previousIDs.contains($0) } : []
+            let ids = Set(activePages.map(\.id))
+            let changedLayers = Set(activePages.compactMap { page -> String? in
+                guard let old = entries[page.id]?.page else { return nil }
+                return old.layers != page.layers || old.activeLayer != page.activeLayer ? page.id : nil
+            })
+            if !changedLayers.isEmpty { retainedRange = nil }
+            for id in Array(entries.keys) where !ids.contains(id) || changedLayers.contains(id) {
+                if let entry = entries.removeValue(forKey: id) { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
+                whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
+            }
+            for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
+            layoutChanged = flowChanged || self.pages.count != activePages.count || zip(self.pages, activePages).contains { before, after in before.id != after.id || before.size != after.size }
+            let boardChanged = modeChanged || self.pages.first?.id != activePages.first?.id
+            if self.pages.map(\.id) != activePages.map(\.id) {
+                retainedRange = nil
+                pagePositions.removeAll(keepingCapacity: true)
+                for (i, page) in activePages.enumerated() { pagePositions[page.id] = i }
+                let start = min(activePages.count, max(0, selected - 3))
+                PaperView.prewarm(Array(activePages.dropFirst(start).prefix(12)), directory: directory)
+            }
+            self.pages = activePages
+            if isInfiniteWhiteboard, let board = activePages.first {
+                if boardChanged || whiteboardLogicalSize.width <= 0 || whiteboardLogicalSize.height <= 0 {
+                    whiteboardLogicalSize = board.size
+                    whiteboardOrigin = CGPoint(x: board.size.width / 2, y: board.size.height / 2)
+                } else {
+                    whiteboardLogicalSize = CGSize(
+                        width: max(whiteboardLogicalSize.width, board.size.width),
+                        height: max(whiteboardLogicalSize.height, board.size.height)
+                    )
+                }
+                let boardBG = UIColor(hex: board.paperColor ?? "#FFFFFF")
+                backgroundColor = boardBG
+                scroll.backgroundColor = boardBG
             } else {
-                whiteboardLogicalSize = CGSize(
-                    width: max(whiteboardLogicalSize.width, board.size.width),
-                    height: max(whiteboardLogicalSize.height, board.size.height)
-                )
+                whiteboardLogicalSize = .zero
+                whiteboardOrigin = .zero
+                backgroundColor = UIColor(hex: "#1B1C1C")
+                scroll.backgroundColor = nil
             }
-            let boardBG = UIColor(hex: board.paperColor ?? "#FFFFFF")
-            backgroundColor = boardBG
-            scroll.backgroundColor = boardBG
-        } else {
-            whiteboardLogicalSize = .zero
-            whiteboardOrigin = .zero
-            backgroundColor = UIColor(hex: "#1B1C1C")
-            scroll.backgroundColor = nil
-        }
-        for page in activePages {
-            if placeholders[page.id] == nil {
-                let placeholder = UIView(); placeholder.isUserInteractionEnabled = false
-                stack.insertSubview(placeholder, at: 0); placeholders[page.id] = placeholder
-            }
-            placeholders[page.id]?.backgroundColor = UIColor(hex: page.paperColor ?? "#FFFFFF")
-            if var entry = entries[page.id], entry.page != page || modeChanged {
-                entry.page = page; entries[page.id] = entry
-                entry.viewport.updatePage(effectivePage(page))
-                configureWhiteboardSurface(for: entry)
+            for page in activePages {
+                if placeholders[page.id] == nil {
+                    let placeholder = UIView(); placeholder.isUserInteractionEnabled = false
+                    stack.insertSubview(placeholder, at: 0); placeholders[page.id] = placeholder
+                }
+                placeholders[page.id]?.backgroundColor = UIColor(hex: page.paperColor ?? "#FFFFFF")
+                if var entry = entries[page.id], entry.page != page || modeChanged {
+                    entry.page = page; entries[page.id] = entry
+                    entry.viewport.updatePage(effectivePage(page))
+                    configureWhiteboardSurface(for: entry)
+                }
             }
         }
-        // Hand tool: the Pencil moves the page like a finger and never writes.
-        let hand = settings.tool == .hand
-        scroll.panGestureRecognizer.minimumNumberOfTouches = hand || settings.readOnly || (settings.pencilConnected && !settings.finger) ? 1 : 2
-        scroll.panGestureRecognizer.allowedTouchTypes = ((hand || settings.readOnly) ? [UITouch.TouchType.direct, .indirectPointer, .pencil] : [UITouch.TouchType.direct, .indirectPointer]).map { NSNumber(value: $0.rawValue) }
+        configureFingerInput(inputPreferences.state)
         if isInfiniteWhiteboard {
             scroll.alwaysBounceVertical = true
             scroll.alwaysBounceHorizontal = true
@@ -434,7 +509,6 @@ private final class InfiniteWhiteboardPatternView: UIView {
             scroll.showsVerticalScrollIndicator = !settings.horizontalPaging
             scroll.maximumZoomScale = PageViewport.maximumZoom
         }
-        doubleTapZoom?.isEnabled = hand || settings.readOnly || (settings.pencilConnected && !settings.finger)
         twoFingerUndo?.isEnabled = !settings.readOnly
         threeFingerRedo?.isEnabled = !settings.readOnly
         if modeChanged { fitted = false; lastSize = .zero }
@@ -553,7 +627,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 guard let self else { return }
                 guard !self.deferredPages.isEmpty else { self.prefetch = nil; return }
                 let id = self.deferredPages.removeFirst()
-                if self.entries[id] == nil, let page = self.pages.first(where: { $0.id == id }) { self.buildEntry(page) }
+                if self.entries[id] == nil, let i = self.pagePositions[id], self.pages.indices.contains(i) { self.buildEntry(self.pages[i]) }
             }
         }
     }
@@ -589,6 +663,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
         layoutWhiteboardPill()
         guard bounds.width > 0, bounds.height > 0, bounds.size != lastSize, let first = pages.first else { return }
         lastSize = bounds.size
+        defer { DeviceRun.shared.laidOut(directory.lastPathComponent) }
         changingLayout = true
         let initiallyFitted = fitted
         var refitted = false
@@ -778,8 +853,18 @@ private final class InfiniteWhiteboardPatternView: UIView {
 
     // MARK: Gestures (Double-tap zoom & 2-/3-finger undo/redo)
 
-    @objc private func handleDoubleTapZoom(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended, !pages.isEmpty else { return }
+    @objc private func handleFingerAction(_ recognizer: UIGestureRecognizer) {
+        let holding = recognizer === longPress
+        guard recognizer.state == (holding ? .began : .ended), !pages.isEmpty else { return }
+        let state = inputPreferences.state
+        let action = holding ? state.longPressAction : state.doubleTapAction
+        guard action.allowed(readOnly: currentSettings.readOnly) else { return }
+        switch action {
+        case .undo: commands.undo(); return
+        case .redo: commands.redo(); return
+        case .disabled: return
+        case .zoom: break
+        }
         if isInfiniteWhiteboard {
             let tapInStack = recognizer.location(in: stack)
             let targetScale: CGFloat = (scroll.zoomScale > 1.15 || scroll.zoomScale < 0.85) ? Self.whiteboardInitialZoom : 2.0
@@ -1089,7 +1174,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     // MARK: UIScrollViewDelegate
 
     var livePageCount: Int { entries.count }
-    var visiblePageIndex: Int? { pages.firstIndex(where: { $0.id == selectedID }) }
+    var visiblePageIndex: Int? { selectedID.flatMap { pagePositions[$0] } }
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
     func flush() {
         saveReadingPosition()

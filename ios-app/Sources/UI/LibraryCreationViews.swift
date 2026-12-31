@@ -537,7 +537,10 @@ struct PaperTemplatePreview: View {
     var body: some View {
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(hex: color)))
-            if paper != "blank" {
+            if paper == HandwritingTestPage.paper {
+                let guides = HandwritingTestPage.guides(in: CGRect(origin: .zero, size: size))
+                context.stroke(Path(guides), with: .color(Color(hex: "#95AABC")), lineWidth: 0.5)
+            } else if paper != "blank" {
                 var lines = Path()
                 let scale = size.width / 595
                 let grid = paper == "grid" || paper == "grid5mm"

@@ -211,9 +211,9 @@ struct SprintDeck: Equatable {
                     .accessibilityAddTraits(.isButton).accessibilityHint("Tippen zum Umdrehen")
                     .accessibilityAction { self.deck?.flipped.toggle() }
                     HStack(spacing: CompanionStyle.m) {
-                        Button { self.deck?.mark(.review) } label: { Label("Nochmal", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity) }
+                        Button { do { try controller.recordPractice(card, known: false) } catch let failure { error = failure.localizedDescription }; self.deck?.mark(.review) } label: { Label("Nochmal", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity) }
                             .buttonStyle(.bordered).tint(CompanionStyle.warn)
-                        Button { self.deck?.mark(.known) } label: { Label("Gewusst", systemImage: "checkmark").frame(maxWidth: .infinity) }
+                        Button { do { try controller.recordPractice(card, known: true) } catch let failure { error = failure.localizedDescription }; self.deck?.mark(.known) } label: { Label("Gewusst", systemImage: "checkmark").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).tint(CompanionStyle.ok)
                     }
                     .controlSize(.large).buttonBorderShape(.capsule)

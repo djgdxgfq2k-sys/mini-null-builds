@@ -38,7 +38,7 @@ targets:
       properties:
         CFBundleDisplayName: NullMini
         CFBundleShortVersionString: '0.6.0'
-        CFBundleVersion: '18'
+        CFBundleVersion: '19'
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -49,6 +49,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        NSFaceIDUsageDescription: 'Deine Bibliothek und geschützte Notizbücher entsperren.'
         NSMicrophoneUsageDescription: 'Aufnahme starten, um Audio-Notizen aufzuzeichnen, dem KI-Assistenten eine Frage zu sprechen oder (nur wenn du den Live-Assistenten einschaltest) das Mikrofon an deinen eigenen Server zu streamen.'
         UIBackgroundModes: [audio]
         NSAppTransportSecurity:
@@ -104,3 +105,13 @@ schemes:
         NullMiniTests: [test]
     test:
       targets: [NullMiniTests]
+
+  NullMiniReleaseValidation:
+    build:
+      targets:
+        NullMini: all
+        NullMiniTests: [test]
+    test:
+      targets: [NullMiniTests]
+      environmentVariables:
+        NULLMINI_BENCHMARK: "1"

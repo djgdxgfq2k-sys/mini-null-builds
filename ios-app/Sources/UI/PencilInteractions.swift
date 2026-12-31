@@ -10,10 +10,10 @@ struct PencilToolHistory {
         previous = old
         if old != .eraser { lastNonEraser = old }
     }
-    func tool(for action: UIPencilPreferredAction, current: EditorTool) -> EditorTool? {
+    func tool(for action: PencilGestureAction, current: EditorTool) -> EditorTool? {
         switch action {
-        case .switchEraser: return current == .eraser ? lastNonEraser : .eraser
-        case .switchPrevious: return previous == current ? nil : previous
+        case .switchToEraser: return current == .eraser ? lastNonEraser : .eraser
+        case .switchLastUsed: return previous == current ? nil : previous
         default: return nil
         }
     }
@@ -30,7 +30,7 @@ enum EraserAutoDeselect {
 /// The transparent view never takes canvas touches away from the input surface.
 @MainActor struct PencilGestureView: UIViewRepresentable {
     var enabled: Bool
-    var perform: (UIPencilPreferredAction, CGPoint?) -> Void
+    var perform: (PencilGestureAction, CGPoint?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(perform: perform) }
     func makeUIView(context: Context) -> PassthroughView {
@@ -48,19 +48,19 @@ enum EraserAutoDeselect {
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
     }
     final class Coordinator: NSObject, UIPencilInteractionDelegate {
-        var perform: (UIPencilPreferredAction, CGPoint?) -> Void
-        init(perform: @escaping (UIPencilPreferredAction, CGPoint?) -> Void) { self.perform = perform }
+        var perform: (PencilGestureAction, CGPoint?) -> Void
+        init(perform: @escaping (PencilGestureAction, CGPoint?) -> Void) { self.perform = perform }
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-            perform(UIPencilInteraction.preferredTapAction, nil)
+            perform(GoodnotesSettingsStore.shared.state.pencilDoubleTapAction, nil)
         }
         @available(iOS 17.5, *)
         func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-            perform(UIPencilInteraction.preferredTapAction, tap.hoverPose?.location)
+            perform(GoodnotesSettingsStore.shared.state.pencilDoubleTapAction, tap.hoverPose?.location)
         }
         @available(iOS 17.5, *)
         func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
             guard squeeze.phase == .ended else { return }
-            perform(UIPencilInteraction.preferredSqueezeAction, squeeze.hoverPose?.location)
+            perform(GoodnotesSettingsStore.shared.state.pencilSqueezeAction, squeeze.hoverPose?.location)
         }
     }
 }
@@ -68,11 +68,10 @@ enum EraserAutoDeselect {
 enum PencilPalette: String, Identifiable {
     case tools, colors, attributes
     var id: String { rawValue }
-    static func preferred(for action: UIPencilPreferredAction) -> PencilPalette? {
-        if #available(iOS 17.5, *), action == .showContextualPalette { return .tools }
+    static func preferred(for action: PencilGestureAction) -> PencilPalette? {
         switch action {
         case .showColorPalette: return .colors
-        case .showInkAttributes: return .attributes
+        case .showToolPalette: return .tools
         default: return nil
         }
     }
