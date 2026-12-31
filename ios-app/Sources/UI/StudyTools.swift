@@ -72,6 +72,7 @@ import FoundationModels
     var math = false
     var commands: CanvasCommands? = nil
     @StateObject private var assistant = PageAssistant()
+    @AppStorage("nullmini.mathSuggestions") private var mathSuggestions = false
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !math, let page, let commands {
@@ -101,7 +102,53 @@ import FoundationModels
         }.padding(20)
             .animation(LibraryMotion.animation(LibraryMotion.expand), value: assistant.pageText.isEmpty)
             .animation(LibraryMotion.animation(LibraryMotion.cross), value: assistant.busy)
-            .task { if let page { await assistant.read(page: page, directory: directory) } }
+            .task(id: page?.id) {
+                guard let page else { return }
+                await assistant.read(page: page, directory: directory)
+                guard !Task.isCancelled, math, mathSuggestions, !assistant.busy,
+                      !assistant.pageText.isEmpty, PageAssistant.modelAvailable else { return }
+                await assistant.ask(math: true)
+            }
+    }
+}
+
+struct MathSuggestionSettings: View {
+    var openMath: (() -> Void)?
+    @AppStorage("nullmini.mathSuggestions") private var enabled = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Mathe-Assistenz").font(.reference(17, .semibold)).frame(height: 64)
+            VStack(spacing: 0) {
+                ZStack(alignment: .leading) {
+                    Canvas { context, size in
+                        var grid = Path()
+                        for x in stride(from: CGFloat.zero, through: size.width, by: 12) {
+                            grid.move(to: CGPoint(x: x, y: 0))
+                            grid.addLine(to: CGPoint(x: x, y: size.height))
+                        }
+                        for y in stride(from: CGFloat.zero, through: size.height, by: 12) {
+                            grid.move(to: CGPoint(x: 0, y: y))
+                            grid.addLine(to: CGPoint(x: size.width, y: y))
+                        }
+                        context.stroke(grid, with: .color(.gray.opacity(0.35)), lineWidth: 0.5)
+                    }
+                    .background(Color(hex: "#FFFDF1"))
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("(4x − 5) (2x + 8) = 0").foregroundStyle(.black)
+                        if enabled { Text("x = 1,25  oder  x = −4").foregroundStyle(.blue).transition(.opacity) }
+                    }.font(.system(size: 18, design: .serif)).italic().padding(.leading, 32)
+                }.frame(height: 180).editorAnimation(EditorMotion.options, value: enabled)
+                Toggle("Vorschläge", isOn: $enabled).toggleStyle(.reference).padding(.horizontal, 16).frame(height: 52)
+            }.background(EditorColors.card).clipShape(RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius))
+            Text("Beim Öffnen der Mathe-Assistenz wird die Seite automatisch mit Apple Intelligence geprüft, wenn es auf dem iPad verfügbar ist.")
+                .font(.reference(13)).foregroundStyle(Theme.secondary).padding(12)
+            if let openMath {
+                Button("Mathe-Assistenz öffnen", action: openMath).foregroundStyle(Theme.activeBlue).frame(height: 44)
+            }
+        }
+        .padding(.horizontal, 16).padding(.bottom, 16)
+        .background(EditorColors.popover)
     }
 }
 
@@ -117,7 +164,7 @@ struct WritingAidsView: View {
             Text("Schreibhilfen").font(.reference(titleHeight > 44 ? 17 : 15, .semibold)).frame(height: titleHeight)
             Form {
                 Section {
-                    Toggle("Zum Formen halten", isOn: $settings.holdForShapes).toggleStyle(.reference)
+                    Toggle("Zeichnen und halten", isOn: $settings.drawAndHold).toggleStyle(.reference)
                     Toggle("Stärke nach Geschwindigkeit", isOn: $settings.reactToSpeed).toggleStyle(.reference)
                     Toggle("Textmarker gerade ziehen", isOn: $settings.straightHighlighter).toggleStyle(.reference)
                 } footer: { Text("Halte den Stift am Ende eines Strichs kurz still, um eine saubere Form oder Linie zu erhalten.") }

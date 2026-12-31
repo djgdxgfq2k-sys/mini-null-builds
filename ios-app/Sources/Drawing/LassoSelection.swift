@@ -242,6 +242,7 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
     var imagesProvider: (() -> [PageImage])?
     var commitImages: (([PageImage]) -> Void)?
     var shapesProvider: (() -> [PageShape])?
+    var onShapeTap: ((CGPoint) -> Bool)?
     var commitShapes: (([PageShape]) -> Void)?
     var beginUndoGroup: (() -> Void)?
     var endUndoGroup: (() -> Void)?
@@ -659,6 +660,8 @@ final class LassoSelectionView: UIView, UIGestureRecognizerDelegate, UIColorPick
             menuBackground.isHidden ? showMenu() : hideMenu()
         } else if hasSelection {
             clearSelection()
+        } else if onShapeTap?(p) == true {
+            hidePastePill(animated: false)
         } else if LassoSelection.clipboardBundle() != nil {
             becomeFirstResponder()
             if !pasteBackground.isHidden { hidePastePill() } else { showPastePill(at: p) }

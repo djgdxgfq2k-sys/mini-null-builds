@@ -182,6 +182,48 @@ private final class InfiniteWhiteboardPatternView: UIView {
     private var fittedZoomScale: CGFloat = 1
     /// True once the user zoomed away from the fitted width; the fit then stops following size changes.
     private var userZoomed = false
+    // Store only the last viewed page. A search result or favourite on another page
+    // must still open at its own beginning. Infinite boards have a moving origin.
+    private struct ReadingPosition: Codable {
+        let pageID: String
+        let horizontal: Bool
+        let relativeZoom: CGFloat
+        let center: CGPoint
+    }
+
+    private var readingKey: String { "nullmini.readingPosition." + directory.lastPathComponent }
+
+    private func saveReadingPosition() {
+        guard fitted, !isInfiniteWhiteboard, !changingLayout, !LibraryMotion.captureRun,
+              !bounds.isEmpty, let selectedID, let frame = pageFrames[selectedID], !frame.isEmpty,
+              scroll.zoomScale > 0, fittedZoomScale > 0 else { return }
+        let visible = stack.convert(scroll.bounds, from: scroll)
+        guard frame.intersects(visible) else { return }
+        let center = CGPoint(x: (visible.midX - frame.minX) / frame.width,
+                             y: (visible.midY - frame.minY) / frame.height)
+        let position = ReadingPosition(pageID: selectedID, horizontal: currentSettings.horizontalPaging,
+                                       relativeZoom: scroll.zoomScale / fittedZoomScale, center: center)
+        if let data = try? JSONEncoder().encode(position) { UserDefaults.standard.set(data, forKey: readingKey) }
+    }
+
+    private func restoreReadingPosition() -> Bool {
+        guard !LibraryMotion.captureRun, let selectedID, let page = pageFrames[selectedID],
+              let data = UserDefaults.standard.data(forKey: readingKey),
+              let saved = try? JSONDecoder().decode(ReadingPosition.self, from: data),
+              saved.pageID == selectedID, saved.horizontal == currentSettings.horizontalPaging,
+              saved.relativeZoom > 0 else { return false }
+        let scale = min(scroll.maximumZoomScale, max(scroll.minimumZoomScale, fittedZoomScale * saved.relativeZoom))
+        scroll.zoomScale = scale
+        userZoomed = !DefaultZoom.isAtFit(scale, fit: fittedZoomScale)
+        centerContent()
+        let inset = scroll.contentInset
+        let x = (page.minX + saved.center.x * page.width) * scale - bounds.width / 2
+        let y = (page.minY + saved.center.y * page.height) * scale - bounds.height / 2
+        let offset = CGPoint(x: max(-inset.left, min(x, scroll.contentSize.width + inset.right - bounds.width)),
+                             y: max(-inset.top, min(y, scroll.contentSize.height + inset.bottom - bounds.height)))
+        scroll.setContentOffset(offset, animated: false)
+        return true
+    }
     private var changingLayout = false
     private var backgroundObserver: NSObjectProtocol?
     private let pullIndicator = PullAddPageIndicator()
@@ -582,7 +624,9 @@ private final class InfiniteWhiteboardPatternView: UIView {
             if followFit, !DefaultZoom.isAtFit(scroll.zoomScale, fit: fit, tolerance: 0.001) { scroll.zoomScale = fit }
             else if scroll.zoomScale < scroll.minimumZoomScale { scroll.zoomScale = scroll.minimumZoomScale }
             fitted = true; centerContent(); applyRenderZoom()
-            if let keptTop {
+            if !initiallyFitted && restoreReadingPosition() {
+                refitted = true
+            } else if let keptTop {
                 let top: CGFloat = -scroll.contentInset.top
                 let bottom: CGFloat = max(top, scroll.contentSize.height + scroll.contentInset.bottom - bounds.height)
                 let y: CGFloat = min(max(top, keptTop * scroll.zoomScale), bottom)
@@ -1047,7 +1091,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
     var livePageCount: Int { entries.count }
     var visiblePageIndex: Int? { pages.firstIndex(where: { $0.id == selectedID }) }
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
-    func flush() { for entry in entries.values { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.viewport.inkInput.finishPendingStroke(); entry.coordinator.persist(force: false) } }
+    func flush() {
+        saveReadingPosition()
+        for entry in entries.values {
+            entry.coordinator.finishHeldShape()
+            entry.viewport.endEditing(true)
+            entry.viewport.inkInput.finishPendingStroke()
+            entry.coordinator.persist(force: false)
+        }
+    }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         for entry in entries.values { entry.viewport.removeInkCover() }

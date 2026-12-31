@@ -35,7 +35,10 @@ import PhotosUI
     @State private var sort = LibrarySort.title
     @State private var ascending = true
     @State private var filter = "Alle"
-    @State private var listLayout = false
+    @AppStorage("nullmini.library.listLayout") private var listLayout = false
+    @AppStorage("nullmini.library.hidePaperSelection") private var hidePaperSelection = false
+    @State private var showingPapers = false
+    @State private var layoutAnchor: String?
     @State private var activeMenu: LibraryMenuKind?
     @State private var selecting = false
     @State private var selectedIDs = Set<String>()
@@ -146,8 +149,15 @@ import PhotosUI
         ZStack {
             libraryContent
                 .blur(radius: creatingFolder ? 30 : 0)
-                .allowsHitTesting(!creatingFolder)
-                .accessibilityHidden(creatingFolder || activeMenu != nil)
+                .allowsHitTesting(!creatingFolder && !showingPapers)
+                .accessibilityHidden(creatingFolder || activeMenu != nil || showingPapers)
+            if showingPapers {
+                LibraryPaperSelection(dismiss: { showingPapers = false }) { preset in
+                    if preset.createNotebook(in: store) { showingPapers = false }
+                }
+                .transition(.opacity)
+                .zIndex(3)
+            }
             if creatingFolder {
                 FolderCreationView(onDismiss: { creatingFolder = false }) { name, color, symbol in
                     if var item = store.add(title: name, parent: folder, folder: true, color: color) { item.symbol = symbol; store.update(item, deferred: true); land(item.id, color: color, symbol: symbol) }
@@ -163,6 +173,7 @@ import PhotosUI
             }
         }
         .animation(LibraryMotion.animation(LibraryMotion.overlay), value: creatingFolder)
+        .animation(LibraryMotion.resolve(LibraryMotion.overlay, reduceMotion: reduceMotion), value: showingPapers)
         .onChange(of: canFly) { _, enabled in
             if !enabled, let landingID { finishLanding(landingID) }
         }
@@ -228,6 +239,7 @@ import PhotosUI
         .sheet(item: $editing) { action in editSheet(action) }
         .onAppear { AutoBackupCoordinator.shared.start() }
         .onChange(of: store.active) { _, active in
+            showingPapers = false
             if let landingID { finishLanding(landingID) }
             if active == nil {
                 thumbnailRevision += 1
@@ -255,7 +267,7 @@ import PhotosUI
                     if activeMenu == .filter {
                         LibraryFilterMenu(selected: filter) { filter = $0; self.activeMenu = nil }
                     } else {
-                        LibraryLayoutMenu(listLayout: listLayout, sort: sort, ascending: ascending, selectObjects: { selecting = true; selectedIDs.removeAll(); self.activeMenu = nil }, setLayout: { listLayout = $0; self.activeMenu = nil }, setSort: { criterion in
+                        LibraryLayoutMenu(listLayout: listLayout, sort: sort, ascending: ascending, selectObjects: { selecting = true; selectedIDs.removeAll(); self.activeMenu = nil }, setLayout: switchLayout, setSort: { criterion in
                             if sort == criterion { ascending.toggle() } else { sort = criterion; ascending = criterion == .title || criterion == .kind }
                             self.activeMenu = nil
                         })
@@ -369,6 +381,20 @@ import PhotosUI
             documentPage(visible, favoritePages: favoritePages, docked: docked)
         }
     }
+    private func switchLayout(_ list: Bool) {
+        activeMenu = nil
+        guard list != listLayout else { return }
+        // Keep the first visible document in view even when hundreds of rows collapse into a grid.
+        let opening = LibraryOpening.shared
+        if titleCollapsed || folder != nil, let viewport = opening.frame("viewport") {
+            layoutAnchor = visible.first { item in
+                guard let frame = opening.frame("cell/" + item.id) else { return false }
+                return frame.intersects(viewport) && frame.midY >= viewport.minY + 44
+            }?.id
+        }
+        listLayout = list
+    }
+
     private func documentPage(_ visible: [LibraryItem], favoritePages: [FavoritePage], docked: Bool) -> some View {
         let arrangement = LibraryArrangement(ids: favoritePages.map(\.id) + visible.map(\.id), list: listLayout)
         let location = locationKey
@@ -378,6 +404,11 @@ import PhotosUI
                     if folder == nil { scrollingTitle }
                     Section {
                         VStack(spacing: 0) {
+                            if shouldOfferPapers {
+                                LibraryPaperBanner(open: { showingPapers = true }, dismiss: {
+                                    withAnimation(LibraryMotion.animation(LibraryMotion.cross)) { hidePaperSelection = true }
+                                })
+                            }
                             if listLayout {
                                 documentRows(visible, favoritePages: favoritePages).transition(.opacity)
                             } else {
@@ -393,6 +424,11 @@ import PhotosUI
                 }
             }.scrollIndicators(.hidden)
             .scrollBounceBehavior(.always)
+            .onChange(of: listLayout) { _, _ in
+                guard let id = layoutAnchor, location == locationKey else { return }
+                layoutAnchor = nil
+                reader.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.18))
+            }
             .onAppear {
                 guard location == locationKey, let target = restore else { return }
                 // Once only: a later reappearance must not jump the grid.
@@ -407,6 +443,11 @@ import PhotosUI
             }
         }
     }
+    private var shouldOfferPapers: Bool {
+        !hidePaperSelection && !LibraryMotion.captureRun && folder == nil && !trash && !favorites &&
+            !selecting && !searchShown && query.isEmpty && filter == "Alle"
+    }
+
     private var largeTitle: some View {
         Text(heading).font(.reference(32, .medium, fallback: .system(size: 32, weight: .bold))).referenceTracking(32, .medium).padding(.top, 15).padding(.bottom, 20.5).padding(.horizontal, 20)
     }

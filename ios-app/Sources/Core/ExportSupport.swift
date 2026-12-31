@@ -47,6 +47,7 @@ struct ExportOptions {
     var zipImages = false
     /// PDF only: ink as annotations (editable) or burned into the page (flattened).
     var pdfMode: PDFExportMode = .flattened
+    var searchableInk: [String: [PDFInkText]] = [:]
 }
 
 /// Asks the UI to open the export options sheet.
@@ -57,6 +58,7 @@ struct ExportRequest: Identifiable {
     var currentIndex = 0
     var selectedPages: Set<Int> = []
     var format: ExportFormat = .pdf
+    var fromThumbnail = false
 }
 
 /// Human file names for exported files. Never contains random suffixes or page UUIDs.
@@ -191,7 +193,7 @@ enum ExportFiles {
             return [url]
         case .pdf:
             let url = try ExportFiles.url(name: base, ext: "pdf")
-            try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, mode: options.pdfMode)
+            try NotebookArchive.exportPDF(item: subset, directory: directory, to: url, includeBackground: options.includeBackground, includeAnnotations: options.includeAnnotations, mode: options.pdfMode, searchableInk: options.searchableInk)
             return [url]
         case .image:
             return try renderImages(subset: subset, indices: indices, directory: directory, base: base, options: options)
@@ -243,14 +245,17 @@ enum ExportFiles {
             pictures.append((number, data))
         }
         guard !pictures.isEmpty else { throw NotebookError.invalid("Bilder konnten nicht erstellt werden.") }
-        if pictures.count == 1 {
+        if pictures.count == 1 && !options.zipImages {
             let url = try ExportFiles.url(name: base, ext: "png")
             try pictures[0].data.write(to: url, options: .atomic)
             return [url]
         }
         if options.zipImages {
             var entries: [String: Data] = [:]
-            for picture in pictures { entries["\(base) - Seite \(picture.number).png"] = picture.data }
+            for picture in pictures {
+                let name = pictures.count == 1 ? base : "\(base) - Seite \(picture.number)"
+                entries[name + ".png"] = picture.data
+            }
             let url = try ExportFiles.url(name: base, ext: "zip")
             try NotebookArchive.write(entries, to: url)
             return [url]

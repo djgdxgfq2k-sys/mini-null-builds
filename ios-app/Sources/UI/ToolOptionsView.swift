@@ -12,7 +12,7 @@ import SwiftUI
     @StateObject private var quickStyles = PenQuickStyleStore()
     /// The detail page shown in place of the options; a new popover starts at the options.
     @State private var page: DetailPage?
-    enum DetailPage: Hashable { case penSettings, writingAids }
+    enum DetailPage: Hashable { case penSettings, writingAids, math }
     @State private var managingStyles = false
 
     static func panelSize(for tool: EditorTool) -> CGSize {
@@ -46,6 +46,7 @@ import SwiftUI
             PopoverPages(page: $page, root: scrollingOptions) { page in
                 switch page {
                 case .penSettings: penDetail
+                case .math: MathSuggestionSettings(openMath: openMath).frame(width: bodySize.width)
                 case .writingAids: WritingAidsView(settings: $settings, width: bodySize.width, titleHeight: 64, surface: popoverSurface)
                 }
             }
@@ -81,12 +82,9 @@ import SwiftUI
     }
     private var penPanel: some View {
         VStack(spacing: 0) {
-            let sampleUIColor = UIColor(hex: settings.color)
-            let sampleColor = sampleUIColor.isVeryDark ? Color.white : Color(hex: settings.color)
-            let previewWidth: CGFloat = min(12.0, max(6.0, settings.width * 1.45))
             // The old and the new stroke cross-fade on each other; the drawing itself cannot interpolate.
             ZStack {
-                StrokeSample(color: sampleColor, lineWidth: previewWidth, pattern: settings.strokePattern)
+                PenTipPreview(settings: settings)
                     .id(settings.penStyle.rawValue + settings.strokePattern.rawValue)
                     .transition(.opacity)
             }
@@ -103,14 +101,29 @@ import SwiftUI
                     option(style.rawValue, asset: base, selectedAsset: base + "_selected_alternate", catalog: OriginalAssets.icons, size: 36, original: true, height: 96, selected: settings.penStyle == style) { settings.penStyle = style }
                 }
             }.padding(.horizontal, 20)
-            stabilization.padding(.horizontal, 16).padding(.top, 14)
+            VStack(spacing: 0) {
+                if settings.penStyle != .ballpoint {
+                    penSlider("Schärfe der Spitze", value: $settings.sharpness)
+                    rowDivider
+                    penSlider("Druckempfindlichkeit", value: $settings.pressure)
+                    rowDivider
+                    if settings.penStyle == .fountain {
+                        penSlider("Rundung der Spitze", value: $settings.tipRoundness)
+                        rowDivider
+                    }
+                }
+                penSlider("Strich-Stabilisierung", value: $settings.stabilization)
+            }
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+            .padding(.horizontal, 16).padding(.top, 14)
+            .editorAnimation(EditorMotion.options, value: settings.penStyle)
             sectionTitle("Einstellungen").padding(.top, 18).padding(.bottom, 8)
             VStack(spacing: 0) {
                 Button { page = .penSettings } label: { settingsRow("Stift-Einstellungen", chevron: true) }
                 rowDivider
                 Button { page = .writingAids } label: { settingsRow("Schreibhilfen", chevron: true) }
                 rowDivider
-                Button { openMath?() } label: { settingsRow("Mathe-Assistenz", chevron: true) }
+                Button { page = .math } label: { settingsRow("Mathe-Assistenz", chevron: true) }
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16)
             sectionTitle("Schnellzugriffsstile").padding(.top, 14).padding(.bottom, 10)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -222,46 +235,52 @@ import SwiftUI
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var stabilization: some View {
-        let value = Binding(get: { tool == .marker ? settings.highlighterStabilization : settings.stabilization }, set: { if tool == .marker { settings.highlighterStabilization = $0 } else { settings.stabilization = $0 } })
-        return VStack(spacing: 2) {
-            HStack { Text("STRICH-STABILISIERUNG").foregroundStyle(Theme.secondary); Spacer(); Text("\(Int(value.wrappedValue * 100))%").foregroundStyle(.white) }.font(.system(size: 11)).frame(height: 14)
+        penSlider("Strich-Stabilisierung", value: $settings.highlighterStabilization)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+    }
+    private func penSlider(_ title: String, value: Binding<Double>) -> some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text(title.uppercased()).foregroundStyle(Theme.secondary)
+                Spacer()
+                Text("\(Int((value.wrappedValue * 100).rounded()))%").monospacedDigit().foregroundStyle(.white)
+            }.font(.system(size: 11)).frame(height: 14)
             ReferenceSlider(value: value, knobSize: CGSize(width: 36, height: 24), trackThickness: 2, minimumColor: UIColor(hex: "#3DA6FF"), maximumColor: UIColor(Theme.divider)).frame(height: 30)
-        }.padding(.horizontal, 16).frame(height: 62).background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
+                .accessibilityLabel(title)
+        }.padding(.horizontal, 16).frame(height: 62)
     }
     private var pencilConnection: some View {
         Button { settings.pencilConnected.toggle(); settings.finger = !settings.pencilConnected } label: { settingsRow(settings.pencilConnected ? "Apple Pencil trennen" : "Apple Pencil verbinden").contentTransition(.opacity).editorAnimation(EditorMotion.options, value: settings.pencilConnected) }
     }
     private var penDetailContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if tool == .pen && settings.penStyle == .ballpoint {
-                Text("Der Kugelschreiber schreibt mit gleichbleibender Strichstärke.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.secondary)
-                    .padding(.horizontal, 4)
-            }
-            // Only settings that change the current pen are shown; nothing sits there greyed out.
-            if !(tool == .pen && settings.penStyle == .ballpoint) {
+            if tool == .pencil {
                 VStack(spacing: 0) {
                     sliderRow("Druckempfindlichkeit", value: $settings.pressure)
-                    if tool != .pencil && settings.penStyle != .ballpoint {
-                        rowDivider
-                        sliderRow("Schärfe der Spitze", value: $settings.sharpness)
-                    }
-                    if tool != .pencil && settings.penStyle == .fountain {
-                        rowDivider
-                        sliderRow("Rundung der Spitze", value: $settings.tipRoundness)
-                    }
                 }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             }
             VStack(spacing: 0) {
                 if tool != .pencil && settings.penStyle != .ballpoint {
+                    toggle("Auf Stiftdrehung reagieren", value: $settings.barrelRoll)
+                    rowDivider
                     toggle("Stärke nach Geschwindigkeit einstellen", value: $settings.reactToSpeed)
                     rowDivider
-                    toggle("Auf Stiftdrehung reagieren", value: $settings.barrelRoll)
+                }
+                if tool == .pen {
+                    toggle("Verzögerung reduzieren", value: $settings.reduceLatency)
                     rowDivider
                 }
                 toggle("Zeichnen und halten", value: $settings.drawAndHold)
+                if settings.drawAndHold {
+                    rowDivider
+                    toggle("An anderen Formen ausrichten", value: $settings.roundedShapes)
+                        .transition(.opacity)
+                }
                 rowDivider
+                if tool == .pen {
+                    pencilConnection
+                    rowDivider
+                }
                 toggle("Finger und passive Stifte", value: $settings.finger)
                 rowDivider
                 HStack {
@@ -283,6 +302,7 @@ import SwiftUI
         }
         // Rows of another pen fade in and out while those below glide to their place.
         .editorAnimation(EditorMotion.options, value: settings.penStyle)
+        .editorAnimation(EditorMotion.options, value: settings.drawAndHold)
     }
     private var penDetail: some View {
         VStack(spacing: 0) {

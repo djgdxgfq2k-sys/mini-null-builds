@@ -6,8 +6,8 @@ import UIKit
 /// outside and the sheets inside it stay the system's.
 final class FadeSheetHost: UIHostingController<AnyView> {
     static let startScale: CGFloat = 0.96
-    /// Matches `ReferenceFormSizing`.
-    static let size = CGSize(width: 712, height: 726)
+    /// Initial expanded height before the SwiftUI size anchor attaches.
+    static let size = CGSize(width: 540, height: 650)
     /// The window left the screen, however that happened.
     var gone: () -> Void = {}
 
@@ -168,5 +168,49 @@ extension View {
     /// The export window of the editor and the library.
     func exportWindow(_ request: Binding<ExportRequest?>, store: LibraryStore) -> some View {
         modifier(ExportWindowModifier(request: request, store: store))
+    }
+}
+
+/// Keep the same host and sidebar alive while the export options fold away.
+struct ExportWindowSize: UIViewControllerRepresentable {
+    let expanded: Bool
+
+    final class Anchor: UIViewController {
+        var expanded = true
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            resize(animated: false)
+        }
+
+        func resize(animated: Bool) {
+            var ancestor = parent
+            while let current = ancestor, !(current is FadeSheetHost) { ancestor = current.parent }
+            guard let host = ancestor as? FadeSheetHost else { return }
+            let size = CGSize(width: 540, height: expanded ? 650 : 338)
+            guard host.preferredContentSize != size else { return }
+            let change: () -> Void = {
+                host.preferredContentSize = size
+                host.presentationController?.containerView?.layoutIfNeeded()
+            }
+            if animated && !UIAccessibility.isReduceMotionEnabled {
+                UIView.animate(withDuration: 0.24, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut], animations: change)
+            } else {
+                UIView.performWithoutAnimation(change)
+            }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.expanded = expanded
+        anchor.view.isUserInteractionEnabled = false
+        anchor.view.backgroundColor = .clear
+        return anchor
+    }
+
+    func updateUIViewController(_ anchor: Anchor, context: Context) {
+        guard anchor.expanded != expanded else { return }
+        anchor.expanded = expanded
+        anchor.resize(animated: true)
     }
 }

@@ -127,6 +127,8 @@ import UIKit
     @State private var zipImages = false
     @State private var pdfMode: PDFExportMode = .flattened
     @State private var showOptions = true
+    @State private var recognizeInk = true
+    @State private var renderTask: Task<Void, Never>?
     @State private var pickingPages = false
     @State private var busy = false
     @State private var savingToPhotos = false
@@ -150,6 +152,7 @@ import UIKit
     }
 
     private func leave() {
+        renderTask?.cancel()
         if let close { close() } else { dismiss() }
     }
 
@@ -181,18 +184,13 @@ import UIKit
         guard single != nil else {
             return notebooks.count > 1 ? "\(notebooks.count) Dokumente exportieren" : "Dokumente exportieren"
         }
+        if format == .native { return "Notizbuch exportieren" }
+        if request.fromThumbnail { return "Ausgewählte Seite exportieren" }
         switch scope {
         case .currentPage: return "Diese Seite exportieren"
         case .selection: return "Seiten exportieren"
         case .all: return "Alle Seiten exportieren"
         }
-    }
-
-    private var pdfEditableBinding: Binding<Bool> {
-        Binding(
-            get: { pdfMode == .editable },
-            set: { pdfMode = $0 ? .editable : .flattened }
-        )
     }
 
     var body: some View {
@@ -211,12 +209,16 @@ import UIKit
                         if showOptions {
                             if let item = single {
                                 fileNameSection(item).transition(.opacity)
-                                if format != .native {
-                                    pageRangeSection(item).transition(.opacity)
-                                }
                             }
                             if format != .native {
                                 optionsSection.transition(.opacity)
+                                if let item = single, !request.fromThumbnail {
+                                    pageRangeSection(item).transition(.opacity)
+                                }
+                            } else if request.fromThumbnail {
+                                Text("Das NullMini-Archiv enthält das gesamte Notizbuch.")
+                                    .font(.reference(14))
+                                    .foregroundStyle(Palette.subtitleGray)
                             }
                         }
                         if format == .image {
@@ -233,7 +235,8 @@ import UIKit
                             statusBanner(errorText, color: .red).transition(.opacity)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .disabled(busy || savingToPhotos)
+                    .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 28)
                     .animation(LibraryMotion.animation(LibraryMotion.expand), value: format)
@@ -247,7 +250,8 @@ import UIKit
         .preferredColorScheme(.dark)
         .presentationBackground(Palette.surface)
         .presentationCornerRadius(PopoverMetrics.radius)
-        .modifier(ReferenceFormSizing())
+        .background(ExportWindowSize(expanded: showOptions || format == .image || errorText != nil))
+        .onDisappear { renderTask?.cancel() }
         .onChange(of: format) { _, _ in
             successText = nil
             errorText = nil
@@ -335,11 +339,20 @@ import UIKit
 
     // MARK: - Format Cards
 
+    private func cardAccent(_ format: ExportFormat) -> Color {
+        switch format {
+        case .pdf: return Color(hex: "#FF615B")
+        case .image: return Color(hex: "#00B6BF")
+        case .native: return Palette.selectedAccent
+        }
+    }
+
     private var formatCards: some View {
         HStack(spacing: 12) {
             ForEach(ExportFormat.allCases) { candidate in
                 let isSelected = format == candidate
-                let tint: Color = isSelected ? Palette.selectedAccent : .white
+                let accent = cardAccent(candidate)
+                let tint: Color = isSelected ? accent : .white
                 Button { format = candidate } label: {
                     ZStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -350,7 +363,7 @@ import UIKit
                             if candidate == .pdf {
                                 Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
                                     .font(.reference(11))
-                                    .foregroundStyle(isSelected ? Palette.selectedAccent.opacity(0.85) : Palette.subtitleGray)
+                                    .foregroundStyle(isSelected ? accent.opacity(0.85) : Palette.subtitleGray)
                                     .lineLimit(1)
                             }
                         }
@@ -364,13 +377,13 @@ import UIKit
                     .frame(maxWidth: .infinity)
                     .frame(height: 92)
                     .background(
-                        isSelected ? Palette.selectedCardFill : Palette.cardFill,
+                        isSelected ? accent.opacity(0.14) : Palette.cardFill,
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                     )
                     .overlay {
                         RoundedRectangle(cornerRadius: 18, style: .continuous)
                             .stroke(
-                                isSelected ? Palette.selectedAccent : Palette.cardBorder,
+                                isSelected ? accent : Palette.cardBorder,
                                 lineWidth: isSelected ? 1.5 : 1
                             )
                     }
@@ -378,6 +391,7 @@ import UIKit
                 }
                 .buttonStyle(.solidPlain)
                 .accessibilityLabel(candidate.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
     }
@@ -458,7 +472,7 @@ import UIKit
                     let inkContribution = includeAnnotations ? Int64(Double(annotationBytes) * 1.5) + sharedImageShare : 0
                     imagesBytes += Int64(Double(basePerPage) * bgFactor) + inkContribution
                 }
-                if zipImages && selectedIndices.count > 1 {
+                if zipImages {
                     imagesBytes = Int64(Double(imagesBytes) * 0.97) + 2_048
                 }
                 total += max(24_576, imagesBytes)
@@ -523,12 +537,12 @@ import UIKit
 
     private var optionsDisclosure: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.2)) { showOptions.toggle() }
+            showOptions.toggle()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: showOptions ? "chevron.up" : "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
-                Text(showOptions ? "Optionen ausblenden" : "Optionen anzeigen")
+                Text(showOptions ? "Optionen ausblenden" : "Optionen einblenden")
                     .font(.reference(15, .medium))
             }
             .foregroundStyle(Palette.disclosureBlue)
@@ -544,7 +558,7 @@ import UIKit
     @ViewBuilder private func fileNameSection(_ item: LibraryItem) -> some View {
         let indices = chosenIndices(item)
         let automatic = ExportNaming.defaultName(title: item.title, pageIndices: indices, totalPages: item.pages.count)
-        let displayedExt = (format == .image && zipImages && exportedPageCount(item) > 1) ? "zip" : format.fileExtension
+        let displayedExt = (format == .image && zipImages) ? "zip" : format.fileExtension
         VStack(alignment: .leading, spacing: 8) {
             Text("Dateiname")
                 .font(.reference(14, .medium))
@@ -646,23 +660,30 @@ import UIKit
 
                 if format == .pdf, includeAnnotations {
                     insetDivider
-                    Toggle(isOn: pdfEditableBinding) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Bearbeitbares PDF")
-                                .font(.reference(16))
-                                .foregroundStyle(.white)
-                            Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
-                                .font(.reference(12))
-                                .foregroundStyle(Palette.labelSecondary)
+                    Menu {
+                        Picker("PDF-Dateiformat", selection: $pdfMode) {
+                            Text("Unveränderlich").tag(PDFExportMode.flattened)
+                            Text("Bearbeitbar").tag(PDFExportMode.editable)
                         }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("PDF-Dateiformat").foregroundStyle(.white)
+                            Spacer()
+                            Text(pdfMode == .editable ? "Bearbeitbar" : "Unveränderlich")
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .font(.reference(15))
+                        .foregroundStyle(Palette.labelSecondary)
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                     }
-                    .toggleStyle(.reference)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .transition(.opacity)
+                    .buttonStyle(.solidPlain)
+                    insetDivider
+                    toggleRow("Handschrifterkennung aktivieren", isOn: $recognizeInk)
                 }
 
-                if format == .image, notebooks.contains(where: { exportedPageCount($0) > 1 }) {
+                if format == .image {
                     insetDivider
                     toggleRow("Bild als Zip-Datei exportieren", isOn: $zipImages).transition(.opacity)
                 }
@@ -836,8 +857,9 @@ import UIKit
         errorText = nil
         successText = nil
         busy = true
-        Task { @MainActor in
+        renderTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled else { return }
             if format == .image && !zipImages {
                 do {
                     let images = try renderAllImages()
@@ -855,8 +877,14 @@ import UIKit
             var urls: [URL] = []
             do {
                 for item in notebooks {
-                    let options = makeOptions(for: item)
-                    urls += try ExportRenderer.render(item: item, directory: store.directory(item.id), options: options)
+                    var options = makeOptions(for: item)
+                    let directory = store.directory(item.id)
+                    if options.format == .pdf, options.includeAnnotations, recognizeInk {
+                        let pages = options.pageIndices?.compactMap { item.pages.indices.contains($0) ? item.pages[$0] : nil } ?? item.pages
+                        options.searchableInk = try await PDFInkText.recognize(pages: pages, directory: directory)
+                    }
+                    try Task.checkCancellation()
+                    urls += try ExportRenderer.render(item: item, directory: directory, options: options)
                 }
                 busy = false
                 shareURLs = urls

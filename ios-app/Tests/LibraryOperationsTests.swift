@@ -218,6 +218,24 @@ import PDFKit
         XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
     }
 
+    func testPaperSelectionCreatesAndOpensTheChosenNotebook() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        let preset = try XCTUnwrap(BuiltinPaperPreset.all.first { $0.width > $0.height })
+        let previousCount = store.items.count
+        XCTAssertTrue(preset.createNotebook(in: store))
+        try store.save()
+        XCTAssertEqual(store.items.count, previousCount + 1)
+        let book = try XCTUnwrap(store.item(store.active))
+        XCTAssertEqual(book.title, preset.title)
+        let page = try XCTUnwrap(book.pages.first)
+        XCTAssertEqual(page.paper, preset.paper)
+        XCTAssertEqual(page.paperColor, preset.paperColor)
+        XCTAssertEqual(page.width, preset.width)
+        XCTAssertEqual(page.height, preset.height)
+    }
+
     func testBuiltinPaperPresetsHaveUniqueIDsAndPositiveSizes() {
         let presets = BuiltinPaperPreset.all
         XCTAssertEqual(Set(presets.map(\.id)).count, presets.count)

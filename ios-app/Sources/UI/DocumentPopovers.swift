@@ -388,6 +388,7 @@ struct DocumentMorePopover: View {
     var present: (() -> Void)? = nil
     var openTemplatePicker: (() -> Void)? = nil
     var horizontalPaging: Binding<Bool>? = nil
+    var snapObjects: Binding<Bool>? = nil
     var tools: DocumentMoreTools? = nil
     @State private var goingToPage = false
     @State private var pageInput = ""
@@ -420,53 +421,55 @@ struct DocumentMorePopover: View {
 
                     divider(full: true)
 
-                    Button(action: bookmark) {
-                        systemRow(
-                            icon: bookmarked ? "bookmark.fill" : "bookmark",
-                            title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
-                            asset: bookmarked ? nil : "general/bookmark"
-                        )
-                        .contentTransition(.opacity)
-                        .editorAnimation(EditorMotion.selection, value: bookmarked)
+                    if !readOnly.wrappedValue {
+                        Button(action: bookmark) {
+                            systemRow(
+                                icon: bookmarked ? "bookmark.fill" : "bookmark",
+                                title: bookmarked ? "Aus Favoriten entfernen" : "Zu Favoriten hinzufügen",
+                                asset: bookmarked ? nil : "general/bookmark"
+                            )
+                            .contentTransition(.opacity)
+                            .editorAnimation(EditorMotion.selection, value: bookmarked)
+                        }
+                        divider()
                     }
-                    divider()
-
                     Button { pageAction(.copy) } label: {
                         systemRow(icon: "doc.on.doc", title: "Seite kopieren", asset: "thumbnails/copy", catalog: OriginalAssets.toolbar)
                     }
                     divider()
 
-                    Menu {
-                        Button("90° nach rechts") { rotatePage(1) }
-                        Button("180°") { rotatePage(2) }
-                        Button("90° nach links") { rotatePage(-1) }
-                    } label: {
-                        systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true, asset: "thumbnails/rotate", catalog: OriginalAssets.toolbar)
-                    }
-                    divider()
-
-                    Button { pageAction(.outline) } label: {
-                        systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline", catalog: OriginalAssets.toolbar)
-                    }
-                    divider()
-
-                    if let openTemplatePicker {
-                        Button(action: openTemplatePicker) {
-                            systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
-                        }
-                    } else {
+                    if !readOnly.wrappedValue {
                         Menu {
-                            Button("Leer") { changeTemplate("blank") }
-                            Button("Kariert") { changeTemplate("grid") }
-                            Button("Gepunktet") { changeTemplate("dotted") }
-                            Button("Liniert schmal") { changeTemplate("lined") }
-                            Button("Liniert breit") { changeTemplate("wide") }
+                            Button("90° nach rechts") { rotatePage(1) }
+                            Button("180°") { rotatePage(2) }
+                            Button("90° nach links") { rotatePage(-1) }
                         } label: {
-                            systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
+                            systemRow(icon: "rotate.right", title: "Seite drehen", chevron: true, asset: "thumbnails/rotate", catalog: OriginalAssets.toolbar)
                         }
-                    }
-                    divider()
+                        divider()
 
+                        Button { pageAction(.outline) } label: {
+                            systemRow(icon: "list.bullet.indent", title: "Seite zur Gliederung hinzufügen", asset: "thumbnails/document-outline", catalog: OriginalAssets.toolbar)
+                        }
+                        divider()
+
+                        if let openTemplatePicker {
+                            Button(action: openTemplatePicker) {
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
+                            }
+                        } else {
+                            Menu {
+                                Button("Leer") { changeTemplate("blank") }
+                                Button("Kariert") { changeTemplate("grid") }
+                                Button("Gepunktet") { changeTemplate("dotted") }
+                                Button("Liniert schmal") { changeTemplate("lined") }
+                                Button("Liniert breit") { changeTemplate("wide") }
+                            } label: {
+                                systemRow(icon: "paintpalette", title: "Vorlage wechseln", asset: "editor/palette")
+                            }
+                        }
+                        divider()
+                    }
                     Button {
                         pageInput = "\(pageNumber)"
                         goingToPage = true
@@ -482,75 +485,92 @@ struct DocumentMorePopover: View {
                 .padding(.bottom, 1)
                 .background(PopoverPalette.card, in: cardShape)
 
-                VStack(alignment: .leading, spacing: 11) {
-                    sectionTitle(Self.clearSectionTitle)
+                if !readOnly.wrappedValue {
+                    VStack(alignment: .leading, spacing: 11) {
+                        sectionTitle(Self.clearSectionTitle)
 
-                    VStack(spacing: 0) {
-                        Menu {
-                            ForEach(ClearKind.allCases) { kind in
-                                Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
+                        VStack(spacing: 0) {
+                            Menu {
+                                ForEach(ClearKind.allCases) { kind in
+                                    Button(kind.rawValue, role: .destructive) { clearObjects(kind) }
+                                }
+                            } label: {
+                                HStack(spacing: 0) {
+                                    ObjectClearIcon()
+                                        .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                        .frame(width: 20, height: 20)
+                                        .frame(width: 24, height: 24)
+                                    Text("Bestimmte Objekte löschen")
+                                        .font(.reference(15)).referenceTracking(15)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                        .padding(.leading, 15.5)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(PopoverPalette.chevron)
+                                }
+                                .padding(.leading, 15)
+                                .padding(.trailing, 16)
+                                .frame(height: Metrics.row)
+                                .contentShape(Rectangle())
                             }
-                        } label: {
-                            HStack(spacing: 0) {
-                                ObjectClearIcon()
-                                    .stroke(.white, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                    .frame(width: 20, height: 20)
-                                    .frame(width: 24, height: 24)
-                                Text("Bestimmte Objekte löschen")
-                                    .font(.reference(15)).referenceTracking(15)
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                    .padding(.leading, 15.5)
-                                Spacer(minLength: 0)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(PopoverPalette.chevron)
-                            }
-                            .padding(.leading, 15)
-                            .padding(.trailing, 16)
-                            .frame(height: Metrics.row)
-                            .contentShape(Rectangle())
-                        }
 
-                        divider()
-
-                        Button { pageAction(.clear) } label: {
-                            systemRow(
-                                icon: "eraser",
-                                title: "Seite leeren",
-                                tint: PopoverPalette.destructive,
-                                asset: "files/file-x-03"
-                            )
-                        }
-
-                        if canDeletePage {
                             divider()
-                            Button { pageAction(.trash) } label: {
+
+                            Button { pageAction(.clear) } label: {
                                 systemRow(
-                                    icon: "trash",
-                                    title: "Seite in den Papierkorb legen",
+                                    icon: "eraser",
+                                    title: "Seite leeren",
                                     tint: PopoverPalette.destructive,
-                                    asset: "thumbnails/trash",
-                                    catalog: OriginalAssets.toolbar
+                                    asset: "files/file-x-03"
                                 )
                             }
+
+                            if canDeletePage {
+                                divider()
+                                Button { pageAction(.trash) } label: {
+                                    systemRow(
+                                        icon: "trash",
+                                        title: "Seite in den Papierkorb legen",
+                                        tint: PopoverPalette.destructive,
+                                        asset: "thumbnails/trash",
+                                        catalog: OriginalAssets.toolbar
+                                    )
+                                }
+                            }
+                        }
+                        .background(PopoverPalette.card, in: cardShape)
+                    }
+
+                    if let snapObjects {
+                        VStack(alignment: .leading, spacing: 11) {
+                            sectionTitle("Objekte ausrichten")
+                            Toggle(isOn: snapObjects) {
+                                Label("Objekte ausrichten", systemImage: "square.grid.2x2")
+                            }
+                            .toggleStyle(.reference)
+                            .font(.reference(15))
+                            .padding(.horizontal, 16)
+                            .frame(height: Metrics.row)
+                            .background(PopoverPalette.card, in: cardShape)
                         }
                     }
-                    .background(PopoverPalette.card, in: cardShape)
+                    if let tools { toolsSection(tools) }
                 }
-
-                if let tools { toolsSection(tools) }
 
                 VStack(alignment: .leading, spacing: 11) {
                     sectionTitle(Self.documentOptionsSectionTitle)
 
                     VStack(spacing: 0) {
-                        Button { pageAction(.after) } label: {
-                            systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
-                        }
-                        divider()
-                        Button(action: rename) {
-                            systemRow(icon: "pencil", title: "Umbenennen")
+                        if !readOnly.wrappedValue {
+                            Button { pageAction(.after) } label: {
+                                systemRow(icon: "doc.badge.plus", title: "Seite hinzufügen")
+                            }
+                            divider()
+                            Button(action: rename) {
+                                systemRow(icon: "pencil", title: "Umbenennen")
+                            }
                         }
                         if let study {
                             divider()
@@ -582,11 +602,15 @@ struct DocumentMorePopover: View {
                             .frame(height: Metrics.row)
                         if let horizontalPaging {
                             divider()
-                            Toggle("Horizontales Blättern", isOn: horizontalPaging)
-                                .toggleStyle(.reference)
-                                .font(.reference(15))
-                                .padding(.horizontal, 16)
-                                .frame(height: Metrics.row)
+                            Menu {
+                                Picker("Scrollrichtung", selection: horizontalPaging) {
+                                    Text("Vertikal").tag(false)
+                                    Text("Horizontal").tag(true)
+                                }
+                            } label: {
+                                systemRow(icon: "arrow.up.and.down", title: "Scrollrichtung",
+                                          trailingText: horizontalPaging.wrappedValue ? "Horizontal" : "Vertikal")
+                            }
                         }
                         divider()
                         Button(action: report) {

@@ -4,6 +4,25 @@ import PencilKit
 
 /// Strokes PencilKit writes are rebuilt by the pen engine once the Pencil lifts.
 @MainActor final class RestyleTests: XCTestCase {
+    func testSpectrumClampsDragsAndChecksHexInput() {
+        XCTAssertEqual(InkSpectrum.index(at: CGPoint(x: -9, y: -7)), 0)
+        XCTAssertEqual(InkSpectrum.index(at: CGPoint(x: 500, y: 500)), InkSpectrum.colors.count - 1)
+        XCTAssertEqual(InkSpectrum.hex(" #09faBe "), "#09FABE")
+        XCTAssertNil(InkSpectrum.hex("#12345678"))
+        XCTAssertNil(InkSpectrum.hex("xy0000"))
+    }
+
+    func testCustomPenStabilizationUsesLivePreviewOnlyWhenWriting() {
+        var settings = ToolSettings()
+        settings.tool = .pen
+        settings.appleInk = false
+        settings.stabilization = PenWidthModel.defaultStabilization + 0.1
+        XCTAssertTrue(InkBuilder.showsFinalLookLive(settings))
+        XCTAssertFalse(PenPreviewInk.strokes(settings).isEmpty)
+        settings.readOnly = true
+        XCTAssertFalse(InkBuilder.showsFinalLookLive(settings))
+    }
+
     private func setUp(_ settings: ToolSettings) throws -> (CanvasSurface.Coordinator, PageViewport, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -39,8 +58,10 @@ import PencilKit
         let wobbly = (0 ... 60).map { i -> CGPoint in let a = CGFloat(i) / 60 * 2 * .pi; let r: CGFloat = 60 + (i % 3 == 0 ? 5 : -5); return CGPoint(x: 200 + cos(a) * r, y: 200 + sin(a) * r) }
         // Drawn in 0.6 s, then the Pencil rested a second before lifting.
         try await write(native(wobbly, created: Date().addingTimeInterval(-1.6), duration: 0.6), coordinator: coordinator, view: view)
-        let stroke = try XCTUnwrap(coordinator.drawing.strokes.last)
-        let distances = stroke.path.map { hypot($0.location.x - 200, $0.location.y - 200) }
+        let shape = try XCTUnwrap(view.pageShapes.last)
+        XCTAssertTrue(coordinator.drawing.strokes.isEmpty, "no ink underneath the editable outline")
+        XCTAssertEqual(shape.kind, .ellipse)
+        let distances = shape.renderPoints.map { hypot($0.x - 200, $0.y - 200) }
         XCTAssertLessThan((distances.max() ?? 0) - (distances.min() ?? 0), 4, "the held circle is a clean circle")
     }
 

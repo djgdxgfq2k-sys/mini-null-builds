@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
     var restorePage: () -> Void = {}
     var purgeDeletedPages: (() -> Void)? = nil
     var showRecordings: () -> Void = {}
+    var readOnly = false
     @State private var query = ""
     @State private var results: [(Int, String)] = []
     @State private var searching = false
@@ -100,13 +101,15 @@ import UniformTypeIdentifiers
                 HStack {
                     Menu {
                         Toggle("Nur Favoriten", isOn: $bookmarksOnly)
-                        if canPastePage, let pastePage {
-                            Button("Kopierte Seite einfügen", systemImage: "doc.on.clipboard", action: pastePage)
-                        }
-                        Button("Zuletzt entfernte Seite wiederherstellen", action: restorePage).disabled(item.deletedPages?.isEmpty != false)
-                        if let purgeDeletedPages {
-                            let deletedCount = item.deletedPages?.count ?? 0
-                            Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
+                        if !readOnly {
+                            if canPastePage, let pastePage {
+                                Button("Kopierte Seite einfügen", systemImage: "doc.on.clipboard", action: pastePage)
+                            }
+                            Button("Zuletzt entfernte Seite wiederherstellen", action: restorePage).disabled(item.deletedPages?.isEmpty != false)
+                            if let purgeDeletedPages {
+                                let deletedCount = item.deletedPages?.count ?? 0
+                                Button(deletedCount > 0 ? "Entfernte Seiten leeren (\(deletedCount))" : "Entfernte Seiten leeren", role: .destructive) { confirmingPurge = true }.disabled(deletedCount == 0)
+                            }
                         }
                     } label: {
                         CatalogIcon(name: "general/dots-horizontal") {
@@ -248,21 +251,27 @@ import UniformTypeIdentifiers
                                                         .font(.system(size: 11, weight: .semibold))
                                                         .foregroundStyle(.white)
                                                         .padding(.trailing, 1.5)
-                                                        .frame(width: 17, height: 18, alignment: .trailing)
+                                                        .frame(width: 44, height: 44, alignment: .trailing)
                                                         .contentShape(Rectangle())
                                                 }
                                                 .buttonStyle(.plain)
+                                                .padding(.vertical, -13)
                                                 .accessibilityLabel("Optionen für Seite \(index + 1)")
                                                 .goodnotesPopover(isPresented: Binding(get: { contextPage == page.id }, set: { if !$0 { contextPage = nil } }), arrowEdge: .leading) {
-                                                    PageContextPopover { action in contextPage = nil; PopoverSwitch.afterDismissal { pageAction(action, index) } }
+                                                    PageContextPopover(readOnly: readOnly) { action in
+                                                        contextPage = nil
+                                                        PopoverSwitch.afterDismissal { pageAction(action, index) }
+                                                    }
                                                 }
                                             }
                                             .frame(width: thumbWidth)
                                             .frame(width: 135)
                                         }
                                         .frame(width: 135)
+                                        .id(page.id)
                                         .opacity(draggedPageID == page.id ? 0.55 : 1)
                                         .onDrag {
+                                            guard !readOnly else { return NSItemProvider() }
                                             draggedPageID = page.id
                                             return NSItemProvider(object: page.id as NSString)
                                         }
@@ -271,32 +280,35 @@ import UniformTypeIdentifiers
                                             targetIndex: index,
                                             draggedPageID: $draggedPageID,
                                             onMove: { sourceID, destIndex in
+                                                guard !readOnly else { return }
                                                 flush()
                                                 onReorderPage?(sourceID, destIndex)
                                             }
                                         ))
                                     }
                                 }
-                                Button(action: addPage) {
-                                    DashStartOutline(radius: 7)
-                                        .stroke(Self.addPageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4.35, 3.8]))
-                                        .frame(width: 130, height: 175)
-                                        .overlay {
-                                            Image(systemName: "plus")
-                                                .font(.system(size: 19, weight: .regular))
-                                                .foregroundStyle(Self.addPageBlue)
-                                        }
-                                        .offset(x: 0.5)
+                                if !readOnly {
+                                    Button(action: addPage) {
+                                        DashStartOutline(radius: 7)
+                                            .stroke(Self.addPageBlue, style: StrokeStyle(lineWidth: 1.5, dash: [4.35, 3.8]))
+                                            .frame(width: 130, height: 175)
+                                            .overlay {
+                                                Image(systemName: "plus")
+                                                    .font(.system(size: 19, weight: .regular))
+                                                    .foregroundStyle(Self.addPageBlue)
+                                            }
+                                            .offset(x: 0.5)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Seite hinzufügen")
+                                    .padding(.top, 2.5)
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Seite hinzufügen")
-                                .padding(.top, 2.5)
                             }
                             .padding(.leading, -0.5)
                             .padding(.top, 63)
                             .padding(.bottom, 30)
                         }
-                        .scrollIndicators(.hidden)
+                        .modifier(FollowCurrentPage(pageID: visiblePageID))
 
                         floatingFilterPill
                             .padding(.top, 3)
@@ -324,6 +336,13 @@ import UniformTypeIdentifiers
             Button("Endgültig löschen", role: .destructive) { purgeDeletedPages?() }
             Button("Abbrechen", role: .cancel) {}
         } message: { Text("Das lässt sich nicht rückgängig machen.") }
+    }
+
+    private var visiblePageID: String? {
+        guard item.pages.indices.contains(pageIndex) else { return nil }
+        let page = item.pages[pageIndex]
+        if (bookmarksOnly || mode == .bookmarks) && !page.bookmarked { return nil }
+        return page.id
     }
 
     private var segmentedTabBar: some View {
@@ -442,6 +461,25 @@ import UniformTypeIdentifiers
                 results = found
                 searching = false
             }
+        }
+    }
+}
+
+/// Only follow a page change. Dismissing a page menu or export must preserve manual scrolling.
+private struct FollowCurrentPage: ViewModifier {
+    let pageID: String?
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content
+                .onAppear {
+                    if let pageID { proxy.scrollTo(pageID, anchor: .center) }
+                }
+                .onChange(of: pageID) { _, target in
+                    guard let target else { return }
+                    withAnimation(EditorMotion.allowed(EditorMotion.selection)) {
+                        proxy.scrollTo(target)
+                    }
+                }
         }
     }
 }

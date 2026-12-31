@@ -4,6 +4,35 @@ import UIKit
 @testable import NullMini
 
 @MainActor final class NotebookStackTests: XCTestCase {
+    func testReopeningRestoresZoomAndPositionOnlyOnTheSavedPage() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            UserDefaults.standard.removeObject(forKey: "nullmini.readingPosition." + root.lastPathComponent)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let pages = [NotebookPage(), NotebookPage()]
+        func open(_ index: Int) -> NotebookViewport {
+            let view = NotebookViewport(directory: root, commands: CanvasCommands())
+            view.frame = CGRect(x: 0, y: 0, width: 900, height: 600)
+            view.synchronize(pages: pages, settings: ToolSettings(), selected: index)
+            view.layoutIfNeeded()
+            return view
+        }
+        let original = open(0)
+        let fit = original.scroll.zoomScale
+        original.scroll.zoomScale = fit * 1.65
+        original.scroll.contentOffset = CGPoint(x: 140, y: 210)
+        original.flush()
+        let resumed = open(0)
+        XCTAssertEqual(resumed.scroll.zoomScale, original.scroll.zoomScale, accuracy: 0.001)
+        XCTAssertEqual(resumed.scroll.contentOffset.x, 140, accuracy: 0.5)
+        XCTAssertEqual(resumed.scroll.contentOffset.y, 210, accuracy: 0.5)
+        let other = open(1)
+        XCTAssertEqual(other.scroll.zoomScale, fit, accuracy: 0.001)
+        XCTAssertEqual(other.visiblePageIndex, 1)
+    }
+
     func testLongNotebookUnloadsDistantPagesAndReloadsSavedInk() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

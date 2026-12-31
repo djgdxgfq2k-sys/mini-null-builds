@@ -8,6 +8,9 @@ struct RecognizedShape {
     var points: [CGPoint]
     var closed: Bool
     var kind: Kind? = nil
+    // Axis cleanup rotates about the midpoint and can move a long line's ends
+    // beyond the snap radius. Keep the two Pencil contacts until the first edit.
+    var originalLineEnds: [CGPoint]? = nil
 
     /// Indices of `points` that end in an arrowhead (the free ends of coordinate axes).
     var arrowTips: [Int] {
@@ -36,6 +39,7 @@ struct RecognizedShape {
         if abs(scale - 1) < 0.03 { scale = 1 }
         let c: CGFloat = cos(angle), s: CGFloat = sin(angle)
         var copy = self
+        if angle != 0 || scale != 1 { copy.originalLineEnds = nil }
         copy.points = points.map { p -> CGPoint in
             let x: CGFloat = (p.x - origin.x) * scale, y: CGFloat = (p.y - origin.y) * scale
             return CGPoint(x: origin.x + x * c - y * s, y: origin.y + x * s + y * c)
@@ -78,10 +82,32 @@ struct RecognizedShape {
             copy.points = points.map { CGPoint(x: $0.x + best.dx, y: $0.y + best.dy) }
             return copy
         }
-        let anchors: [CGPoint] = corners + strokeEnds
-        func target(_ p: CGPoint) -> CGPoint? { anchors.filter { hypot($0.x - p.x, $0.y - p.y) <= tolerance }.min { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) } }
-        let first = points[0], last = points[points.count - 1], start = target(first) ?? first, end = target(last) ?? last
+        func nearest(_ p: CGPoint, in candidates: [CGPoint], radius: CGFloat) -> CGPoint? {
+            var best = radius
+            var answer: CGPoint?
+            for candidate in candidates {
+                let d = hypot(candidate.x - p.x, candidate.y - p.y)
+                if d <= best { answer = candidate; best = d }
+            }
+            return answer
+        }
+        func target(_ p: CGPoint, contact: CGPoint?) -> CGPoint {
+            if let contact, let corner = nearest(contact, in: corners, radius: tolerance) { return corner }
+            return nearest(p, in: corners, radius: tolerance)
+                ?? nearest(p, in: strokeEnds, radius: min(8, tolerance)) ?? p
+        }
+        let first = points[0], last = points[points.count - 1]
+        var start = target(first, contact: originalLineEnds?.first)
+        var end = target(last, contact: originalLineEnds?.last)
+        // A short segment must not collapse when both ends fall in the same capture radius.
+        if start == end, first != last {
+            if hypot(first.x - start.x, first.y - start.y) <= hypot(last.x - end.x, last.y - end.y) {
+                end = last
+            } else { start = first }
+        }
         copy.points = points.enumerated().map { i, point -> CGPoint in
+            if i == 0 { return start }
+            if i == points.count - 1 { return end }
             let t: CGFloat = CGFloat(i) / CGFloat(max(1, points.count - 1))
             let x: CGFloat = point.x + (start.x - first.x) * (1 - t) + (end.x - last.x) * t
             let y: CGFloat = point.y + (start.y - first.y) * (1 - t) + (end.y - last.y) * t

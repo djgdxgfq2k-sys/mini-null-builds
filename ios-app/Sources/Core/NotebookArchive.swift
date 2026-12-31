@@ -291,7 +291,7 @@ enum NotebookArchive {
     }
 
     /// `includeBackground: false` leaves out the paper colour and template; `includeAnnotations: false` leaves out ink, images, shapes and text (imported PDF pages stay).
-    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true, mode: PDFExportMode = .flattened) throws -> Int {
+    @discardableResult @MainActor static func exportPDF(item: LibraryItem, directory: URL, to url: URL, includeBackground: Bool = true, includeAnnotations: Bool = true, mode: PDFExportMode = .flattened, searchableInk: [String: [PDFInkText]] = [:]) throws -> Int {
         guard let first = item.pages.first else { throw NotebookError.invalid("Keine Seiten vorhanden.") }
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first.size))
         var inks: [String: OriginalInk] = [:]
@@ -348,6 +348,9 @@ enum NotebookArchive {
                     }
                 } else if let shapes = pageShapes[page.id] {
                     PageShapeDisk.draw(shapes, in: c)
+                }
+                if includeAnnotations {
+                    for line in searchableInk[page.id] ?? [] { line.embed(in: c) }
                 }
                 for box in texts[page.id] ?? [] {
                     box.draw(in: c, paperColor: page.paperColor)

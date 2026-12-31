@@ -101,6 +101,8 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     var customize: () -> Void
     /// Shows or hides the floating third row.
     var toggleRow: () -> Void = {}
+    var editingShape = false
+    var finishShapeEditing: () -> Void = {}
 
     private struct Slot {
         let item: ToolStripItem
@@ -133,7 +135,7 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
             return Slot(item: item, label: tool.label, asset: asset, selected: true, tool: tool,
                         optionsKind: tool, hasOptions: false, chevron: false)
         }
-        let selected: Bool = item.isSelected(settings)
+        let selected: Bool = editingShape ? item == .lasso : item.isSelected(settings)
         return Slot(item: item, label: item.label(settings), asset: item.asset(settings), selected: selected, tool: item.tool(settings),
                     optionsKind: item.optionsKind(settings), hasOptions: true, chevron: item.showsChevron && selected)
     }
@@ -200,6 +202,11 @@ enum ToolStripItem: String, CaseIterable, Identifiable {
     }
 
     private func tap(_ info: Slot, select: () -> Void) {
+        if editingShape {
+            finishShapeEditing()
+            if info.tool != settings.tool { select() }
+            return
+        }
         let hasRow: Bool = ContextRow.resolve(tool: info.tool, readOnly: false) != nil
         switch ToolTap.resolve(selected: info.selected, hasRow: hasRow, hasOptions: info.hasOptions, optionsOpen: optionsTool == info.tool) {
         case .select:

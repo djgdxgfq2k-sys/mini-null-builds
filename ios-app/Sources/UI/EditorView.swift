@@ -60,6 +60,7 @@ import Combine
     @State private var popoverEpoch = 0
     /// The third row, put away by tapping its tool again. View state only; another tool brings it back.
     @State private var rowHidden = false
+    @State private var editingShape = false
     /// A popover waiting for the previous one to leave the screen.
     @State private var pendingPopover: Task<Void, Never>?
     @State private var accessories = false
@@ -338,6 +339,11 @@ import Combine
                 if enabled { settleSidebar(at: sidebar) }
             }
             .onReceive(sidebarRequests) { next in sidebar = next }
+            .onReceive(commands.shapeEditingChanged) { editingShape = $0 }
+            .onChange(of: pageIndex) { _, _ in
+                commands.finishShapeEditing()
+                editingShape = false
+            }
             if toolbarAtBottom {
                 toolbar
                     .background(barColor.ignoresSafeArea(edges: .bottom))
@@ -421,7 +427,8 @@ import Combine
                     do { _ = try PageEditing.purgeDeletedPages(bookID: bookID, store: store) }
                     catch { store.error = error.localizedDescription }
                 },
-                showRecordings: { panel = .audio }
+                showRecordings: { panel = .audio },
+                readOnly: settings.readOnly
             )
             .frame(width: drawerLayout.width)
             .offset(x: -drawerLayout.width * (1 - sidebarSlide.reveal))
@@ -723,7 +730,7 @@ import Combine
     private var moreButton: some View {
         Button { togglePopover(moreDocument) { moreDocument = true } } label: { OriginalIcon(name: "navbar/more-circle", size: 36).frame(width: 44, height: 44) }.buttonStyle(ToolbarPressStyle()).accessibilityLabel(EditorChromeLabels.more)
             .goodnotesPopover(isPresented: $moreDocument, arrowEdge: toolbarPopoverEdge) {
-                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; PopoverSwitch.afterDismissal { renaming = true } }, readOnly: $settings.readOnly, finger: $settings.finger, report: { moreDocument = false; PopoverSwitch.afterDismissal { panel = .report } }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; PopoverSwitch.afterDismissal { handlePageAction(action, index: pageIndex) } }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; PopoverSwitch.afterDismissal { customizingToolbar = true } }, study: studyAction, present: { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { presenting = true } }, openTemplatePicker: { moreDocument = false; PopoverSwitch.afterDismissal { changingTemplate = true } }, horizontalPaging: $settings.horizontalPaging, tools: documentTools(for: item))
+                DocumentMorePopover(pageNumber: pageIndex + 1, bookmarked: page?.bookmarked == true, bookmark: { bookmark() }, rename: { moreDocument = false; newTitle = item?.title ?? ""; PopoverSwitch.afterDismissal { renaming = true } }, readOnly: readModeBinding, finger: $settings.finger, report: { moreDocument = false; PopoverSwitch.afterDismissal { panel = .report } }, pageCount: item?.pages.count ?? 1, page: page, directory: store.directory(bookID), pageAction: { action in moreDocument = false; PopoverSwitch.afterDismissal { handlePageAction(action, index: pageIndex) } }, rotatePage: rotatePage, goToPage: { index in moreDocument = false; commands.afterInput { pageIndex = min(max(0, index), max(0, (item?.pages.count ?? 1) - 1)) } }, clearObjects: { kind in moreDocument = false; commands.clear(kind) }, customizeToolbar: { moreDocument = false; PopoverSwitch.afterDismissal { customizingToolbar = true } }, study: studyAction, present: { moreDocument = false; commands.flush(); PopoverSwitch.afterDismissal { presenting = true } }, openTemplatePicker: { moreDocument = false; PopoverSwitch.afterDismissal { changingTemplate = true } }, horizontalPaging: $settings.horizontalPaging, snapObjects: $settings.roundedShapes, tools: documentTools(for: item))
             }
     }
 
@@ -737,7 +744,8 @@ import Combine
                         openMath: openMath,
                         removeAllTapes: removeAllTapes,
                         customize: { customizingToolbar = true },
-                        toggleRow: { rowHidden.toggle() })
+                        toggleRow: { rowHidden.toggle() },
+                        editingShape: editingShape, finishShapeEditing: commands.finishShapeEditing)
         moreToolsButton.position(x: layout.x(ToolbarLayout.chevron), y: 22)
         barDivider.position(x: layout.x(ToolbarLayout.trailingDivider), y: 22)
         if !settings.hiddenToolbarItems.contains("audio") {
@@ -833,7 +841,13 @@ import Combine
     private func toggleTimer() {
         if studyTimer.visible { studyTimer.close() } else { studyTimer.start() }
     }
+    private var readModeBinding: Binding<Bool> {
+        Binding(get: { settings.readOnly }, set: { next in
+            if next != settings.readOnly { toggleEditMode() }
+        })
+    }
     private func toggleEditMode() {
+        commands.finishShapeEditing()
         commands.flush()
         dismissAllPopovers()
         withAnimation(EditorMotion.allowed(EditorMotion.editMode)) {
@@ -877,7 +891,7 @@ import Combine
     /// A tool group leaves ahead of its replacement. Changes within one group
     /// keep the same bar and cross-fade only the controls that changed.
     private func contextLayer(available: CGFloat, undoTrailing: Bool) -> some View {
-        let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly, hidden: rowHidden)
+        let row = ContextRow.resolve(tool: settings.tool, readOnly: settings.readOnly, hidden: rowHidden || editingShape)
         return ZStack(alignment: .top) {
             // Keeps the layer's size while no pill is shown; it takes no touches.
             Color.clear.allowsHitTesting(false)
@@ -952,7 +966,8 @@ import Combine
     }
     private func go(_ amount:Int) { commands.flush(); pageIndex = max(0,min((item?.pages.count ?? 1)-1,pageIndex+amount)) }
     private func handlePageAction(_ action: PageMenuAction, index: Int) {
-        guard let item, item.pages.indices.contains(index) else { return }
+        guard !settings.readOnly || action.availableWhenReading,
+              let item, item.pages.indices.contains(index) else { return }
         let page = item.pages[index]; actionPageID = page.id
         switch action {
         case .outline: outlineName = page.outlineTitle ?? "Seite \(index + 1)"; outlineEditing = true
@@ -1025,7 +1040,7 @@ import Combine
         case .export:
             commands.afterInput {
                 guard let index = store.item(bookID)?.pages.firstIndex(where: { $0.id == pageID }) else { return }
-                exportRequest = ExportRequest(bookIDs: [bookID], scope: .currentPage, currentIndex: index)
+                exportRequest = ExportRequest(bookIDs: [bookID], scope: .currentPage, currentIndex: index, fromThumbnail: true)
             }
         case .copy:
             commands.afterInput {

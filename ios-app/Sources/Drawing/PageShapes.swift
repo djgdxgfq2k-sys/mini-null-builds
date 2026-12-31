@@ -2,7 +2,7 @@ import UIKit
 import PencilKit
 
 /// Codable 2D point for editable vector shapes on a page.
-struct PageShapePoint: Codable, Equatable {
+struct PageShapePoint: Codable, Hashable {
     var x: Double
     var y: Double
     var cgPoint: CGPoint { CGPoint(x: x, y: y) }
@@ -86,12 +86,12 @@ struct PageShape: Identifiable, Codable, Equatable {
         }
     }
 
-    /// Editable vertex handles (for ellipses/rounded rectangles, the 4 corner handles control the bounding rect;
-    /// for polygons/lines/elbows/curves, every control vertex is individually draggable).
+    /// Show the point on the visible curve, never the off-curve Bézier control.
     var editableVertexHandles: [CGPoint] {
         switch kind {
-        case .ellipse, .roundedRectangle:
-            return []
+        case .ellipse, .curve: return snapCorners
+        case .roundedRectangle: return []
+        case .freehand where !closed && arrowTips == nil && vertices.count > 6: return snapCorners
         default:
             var pts = cgPoints
             if closed, pts.count > 2, let first = pts.first, let last = pts.last, hypot(first.x - last.x, first.y - last.y) < 1 {
@@ -255,12 +255,41 @@ struct PageShape: Identifiable, Codable, Equatable {
     func movingVertex(at index: Int, to point: CGPoint) -> PageShape {
         guard vertices.indices.contains(index) else { return self }
         var copy = self
+        if kind == .freehand, !closed, arrowTips == nil, vertices.count > 6, index == 1 {
+            copy.vertices[vertices.count - 1] = PageShapePoint(point)
+            return copy
+        }
+        if kind == .ellipse, vertices.count == 4 {
+            // Resize about the centre along the ellipse's own rotated axes.
+            let handles = snapCorners
+            let opposite = handles[(index + 2) % 4]
+            let center = CGPoint(x: (handles[index].x + opposite.x) / 2, y: (handles[index].y + opposite.y) / 2)
+            let dx = handles[index].x - center.x, dy = handles[index].y - center.y
+            let length = hypot(dx, dy)
+            guard length > 0.001 else { return self }
+            let extent = max(1, ((point.x - center.x) * dx + (point.y - center.y) * dy) / length)
+            let factor = extent / length - 1
+            copy.vertices = cgPoints.enumerated().map { i, p in
+                let sign: CGFloat = (i == index || i == (index + 1) % 4) ? 1 : -1
+                return PageShapePoint(CGPoint(x: p.x + sign * dx * factor, y: p.y + sign * dy * factor))
+            }
+            return copy
+        }
+        if kind == .curve, index == 1, vertices.count == 3 {
+            let a = vertices[0].cgPoint, b = vertices[2].cgPoint
+            copy.vertices[1] = PageShapePoint(CGPoint(x: 2 * point.x - (a.x + b.x) / 2,
+                                                     y: 2 * point.y - (a.y + b.y) / 2))
+            return copy
+        }
         if arrowTips != nil {
             let handles = editableVertexHandles
             guard handles.indices.contains(index) else { return self }
             let from = handles[index]
             copy.vertices = vertices.map { hypot($0.cgPoint.x - from.x, $0.cgPoint.y - from.y) < 0.5 ? PageShapePoint(point) : $0 }
             return copy
+        }
+        if closed, index == 0, vertices.last == vertices.first {
+            copy.vertices[vertices.count - 1] = PageShapePoint(point)
         }
         copy.vertices[index] = PageShapePoint(point)
         return copy
@@ -274,7 +303,10 @@ struct PageShape: Identifiable, Codable, Equatable {
             p.addLines(between: pts); p.closeSubpath()
             if p.contains(point, using: .winding) { return true }
         }
-        let hit = max(tolerance, CGFloat(strokeWidth) / 2 + 8)
+        let hit = tolerance + CGFloat(strokeWidth) / 2
+        for path in arrowheadPaths where path.count > 1 {
+            for i in 1..<path.count where Self.distance(point, toSegment: path[i - 1], path[i]) <= hit { return true }
+        }
         for i in 1..<pts.count {
             if Self.distance(point, toSegment: pts[i - 1], pts[i]) <= hit { return true }
         }
@@ -423,13 +455,20 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
 
     var itemsProvider: (() -> [PageShape])?
     var onCommit: (([PageShape], [PageShape]) -> Void)?
-    var onSelectionChange: ((String?) -> Void)?
+    var onSelectionChange: ((Set<String>) -> Void)?
+    var onEditingChanged: ((PageShapeOverlayView) -> Void)?
     var onInteraction: ((Bool) -> Void)?
     var tapSelectEnabled = false
 
-    private(set) var selectedID: String? { didSet { if oldValue != selectedID { onSelectionChange?(selectedID) } } }
-    private var activeShape: PageShape?
+    var snapEnabled = true
+    private(set) var selectedID: String?
+    private var selection = ShapeConnections([], selecting: nil)
+    var selectedIDs: Set<String> { selection.ids }
+    private var activeShape: PageShape? { selection.members.first { $0.id == selectedID } }
     private var snapshotBeforeEdit: [PageShape]?
+    private var dragStart = ShapeConnections([], selecting: nil)
+    private var targets: [CGPoint] = []
+    private var colorButton: UIButton?
 
     private let borderLayer = CAShapeLayer()
     private let activeView = PageShapeLayerView()
@@ -441,13 +480,12 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     private var vertexHandles: [CALayer] = []
     private let menuBackground = UIView()
     private let menuStack = UIStackView()
-    private var fillButton: UIButton?
 
     private enum DragMode {
         case none
-        case move(origin: CGPoint, initial: PageShape)
+        case move(origin: CGPoint)
         case resize(corner: Int, initialRect: CGRect, initial: PageShape)
-        case vertex(index: Int, initial: PageShape)
+        case vertex(CGPoint)
     }
     private var dragMode: DragMode = .none
 
@@ -489,13 +527,14 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     }
     required init?(coder: NSCoder) { nil }
 
-    private var screenScale: CGFloat {
+    var snapRadius: CGFloat { min(24, 12 / screenScale) }
+    var screenScale: CGFloat {
         guard window != nil else { return 1 }
         let unit = convert(CGRect(x: 0, y: 0, width: 1, height: 1), to: nil)
         return max(0.05, unit.width)
     }
 
-    private func renderActive() { activeView.sync(activeShape.map { [$0] } ?? []) }
+    private func renderActive() { activeView.sync(selection.members) }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled else { return nil }
@@ -504,15 +543,20 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         if selectedID != nil {
             // Only the selected shape and its handles own touches. Anything else falls through to the ink
             // layers below and dismisses the selection, so a recognised shape never swallows the next strokes.
-            if let shape = activeShape {
-                let reach = 24 / screenScale
-                if shape.bounds.insetBy(dx: -reach, dy: -reach).contains(point) { return self }
-                if shape.editableVertexHandles.contains(where: { hypot($0.x - point.x, $0.y - point.y) <= reach }) { return self }
-            }
+            let reach = 20 / screenScale
+            if selection.handles.contains(where: { hypot($0.x - point.x, $0.y - point.y) <= reach }) { return self }
+            if selection.members.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) { return self }
+            if activeShape?.kind == .roundedRectangle,
+               selection.bounds.insetBy(dx: -reach, dy: -reach).contains(point) { return self }
             // Another shape under the finger: keep the touch so the tap handler switches the selection to it.
             if tapSelectEnabled, let items = itemsProvider?(), items.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) { return self }
             // Only a real touch dismisses the selection (Pencil hover and accessibility hit tests must not).
-            if event?.type == .touches { DispatchQueue.main.async { [weak self] in self?.clearSelection() } }
+            if event?.type == .touches {
+                let dismissing = selectedID
+                DispatchQueue.main.async { [weak self] in
+                    if self?.selectedID == dismissing { self?.clearSelection() }
+                }
+            }
             return nil
         }
         if tapSelectEnabled, let items = itemsProvider?(), items.contains(where: { $0.contains(point: point, tolerance: 12 / screenScale) }) {
@@ -521,30 +565,53 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         return nil
     }
 
-    func select(_ id: String?) {
-        dragMode = .none
-        let appearing = id != nil && id != selectedID
-        selectedID = id
-        if let id, let found = itemsProvider?().first(where: { $0.id == id }) {
-            activeShape = found
-            refreshVisuals()
-            showMenu()
-            if appearing { ChromeMotion.appear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground]) }
-        } else {
-            activeShape = nil
-            hideChrome()
+    func selectPenTap(_ stroke: PKStroke, lifted: Date) -> Bool {
+        guard lifted.timeIntervalSince(stroke.path.creationDate) < 0.35,
+              let point = stroke.path.first?.location.applying(stroke.transform) else { return false }
+        let radius = 4 / screenScale
+        for sample in stroke.path {
+            let p = sample.location.applying(stroke.transform)
+            if hypot(p.x - point.x, p.y - point.y) > radius { return false }
         }
+        return selectShape(at: point)
+    }
+
+    @discardableResult
+    func selectShape(at point: CGPoint, allowArrows: Bool = true, allowShapes: Bool = true) -> Bool {
+        guard isUserInteractionEnabled, let hit = itemsProvider?().last(where: {
+            (allowShapes || (allowArrows && $0.hasArrowhead)) && $0.contains(point: point, tolerance: 10 / self.screenScale)
+        }) else { return false }
+        select(hit.id)
+        return true
+    }
+
+    func select(_ id: String?) {
+        if snapshotBeforeEdit != nil { finishDrag(commit: false) }
+        let appearing = id != nil && id != selectedID
+        let previous = selection.ids
+        selection = ShapeConnections(itemsProvider?() ?? [], selecting: id)
+        selectedID = selection.members.isEmpty ? nil : id
+        if previous != selection.ids { onSelectionChange?(selection.ids) }
+        if previous.isEmpty != selection.members.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onEditingChanged?(self)
+            }
+        }
+        guard selectedID != nil else { hideChrome(); return }
+        refreshVisuals()
+        showMenu()
+        if appearing { ChromeMotion.appear([borderLayer] + cornerHandles + vertexHandles, views: [menuBackground]) }
     }
 
     func refreshIfSelected() {
-        guard let id = selectedID else { hideChrome(); return }
-        if let found = itemsProvider?().first(where: { $0.id == id }) {
-            activeShape = found
-            refreshVisuals()
-            showMenu()
-        } else {
-            select(nil)
-        }
+        if let selectedID { select(selectedID) }
+    }
+
+    func updateZoom() {
+        guard selectedID != nil else { return }
+        refreshVisuals()
+        if snapshotBeforeEdit == nil { showMenu() }
     }
 
     func clearSelection() {
@@ -553,8 +620,8 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func buildMenu() {
-        menuBackground.backgroundColor = .white
-        menuBackground.layer.cornerRadius = 16
+        menuBackground.backgroundColor = UIColor(white: 0.145, alpha: 0.98)
+        menuBackground.layer.cornerRadius = 22
         menuBackground.layer.shadowColor = UIColor.black.cgColor
         menuBackground.layer.shadowOpacity = 0.16
         menuBackground.layer.shadowRadius = 10
@@ -573,7 +640,8 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
             menuStack.bottomAnchor.constraint(equalTo: menuBackground.bottomAnchor)
         ])
 
-        let colorBtn = iconButton("paintpalette", "Farbe") {}
+        let colorBtn = iconButton("circle.fill", "Farbe") {}
+        colorButton = colorBtn
         colorBtn.menu = UIMenu(title: "Formfarbe", children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let saved = InkPaletteStore().saved
@@ -592,8 +660,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         colorBtn.showsMenuAsPrimaryAction = true
         menuStack.addArrangedSubview(colorBtn)
 
-        let widthBtn = iconButton("lineweight", "Linienbreite") {}
-        widthBtn.menu = UIMenu(title: "Stil & Breite", children: [
+        let styleMenu = UIMenu(title: "Stil & Breite", children: [
             UIMenu(title: "Breite", options: .displayInline, children: [1.0, 2.0, 3.0, 5.0, 8.0].map { w in
                 UIAction(title: "\(Int(w)) pt") { [weak self] _ in self?.mutateActive { $0.strokeWidth = w } }
             }),
@@ -601,50 +668,76 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
                 UIAction(title: pattern.rawValue) { [weak self] _ in self?.mutateActive { $0.strokePattern = pattern } }
             })
         ])
-        widthBtn.showsMenuAsPrimaryAction = true
-        menuStack.addArrangedSubview(widthBtn)
-
-        let fBtn = iconButton("drop.fill", "Füllung") {}
-        fBtn.menu = UIMenu(title: "Füllung", children: [
+        let fillMenu = UIMenu(title: "Füllung", children: [
             UIAction(title: "Keine Füllung") { [weak self] _ in self?.mutateActive { $0.fillColor = nil; $0.fillOpacity = 0 } },
             UIAction(title: "Füllung 20%") { [weak self] _ in self?.mutateActive { $0.fillColor = $0.strokeColor; $0.fillOpacity = 0.2 } },
             UIAction(title: "Füllung 45%") { [weak self] _ in self?.mutateActive { $0.fillColor = $0.strokeColor; $0.fillOpacity = 0.45 } },
             UIAction(title: "Füllung 100%") { [weak self] _ in self?.mutateActive { $0.fillColor = $0.strokeColor; $0.fillOpacity = 1.0 } },
         ])
-        fBtn.showsMenuAsPrimaryAction = true
-        fillButton = fBtn
-        menuStack.addArrangedSubview(fBtn)
-
-        menuStack.addArrangedSubview(iconButton("plus.square.on.square", "Duplizieren") { [weak self] in self?.duplicateSelected() })
-        menuStack.addArrangedSubview(iconButton("trash", "Löschen", tint: UIColor(red: 0.89, green: 0.27, blue: 0.27, alpha: 1)) { [weak self] in self?.deleteSelected() })
-        menuStack.addArrangedSubview(iconButton("checkmark", "Fertig", tint: Self.accent) { [weak self] in self?.clearSelection() })
+        menuStack.addArrangedSubview(iconButton("scissors", "Ausschneiden") { [weak self] in
+            if self?.copySelected() == true { self?.deleteSelected() }
+        })
+        menuStack.addArrangedSubview(iconButton("doc.on.doc", "Kopieren") { [weak self] in
+            if self?.copySelected() == true { self?.clearSelection() }
+        })
+        menuStack.addArrangedSubview(iconButton("trash", "Löschen", tint: .systemRed) { [weak self] in self?.deleteSelected() })
+        let more = iconButton("ellipsis.circle", "Mehr") {}
+        let colorMenu = colorBtn.menu
+        more.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            let paste: UIMenuElement.Attributes = UIPasteboard.general.contains(pasteboardTypes: [LassoSelection.bundlePasteboardType]) ? [] : .disabled
+            var actions: [UIMenuElement] = [
+                UIMenu(options: .displayInline, children: [
+                    UIAction(title: "Ausschneiden", image: UIImage(systemName: "scissors")) { [weak self] _ in
+                        if self?.copySelected() == true { self?.deleteSelected() }
+                    },
+                    UIAction(title: "Vorne", image: UIImage(systemName: "square.3.layers.3d.top.filled")) { [weak self] _ in self?.reorder(front: true) },
+                    UIAction(title: "Hinten", image: UIImage(systemName: "square.3.layers.3d.bottom.filled")) { [weak self] _ in self?.reorder(front: false) }
+                ]),
+                UIAction(title: "Kopieren", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+                    if self?.copySelected() == true { self?.clearSelection() }
+                },
+                UIAction(title: "Einsetzen", image: UIImage(systemName: "doc.on.clipboard"), attributes: paste) { [weak self] _ in self?.pasteShapes(matchStyle: false) },
+                UIAction(title: "Einfügen und Stil anwenden", attributes: paste) { [weak self] _ in self?.pasteShapes(matchStyle: true) },
+                UIAction(title: "Duplizieren", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateSelected() }
+            ]
+            if let colorMenu { actions.append(colorMenu) }
+            actions.append(styleMenu)
+            if self?.selection.members.contains(where: { $0.closed }) == true { actions.append(fillMenu) }
+            actions.append(UIAction(title: "Löschen", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.deleteSelected() })
+            actions.append(UIAction(title: "Fertig", image: UIImage(systemName: "checkmark")) { [weak self] _ in self?.clearSelection() })
+            completion(actions)
+        }])
+        more.showsMenuAsPrimaryAction = true
+        menuStack.addArrangedSubview(more)
 
         addSubview(menuBackground)
     }
 
-    private func iconButton(_ symbol: String, _ label: String, tint: UIColor = UIColor(white: 0.24, alpha: 1), action: @escaping () -> Void) -> UIButton {
+    private func iconButton(_ symbol: String, _ label: String, tint: UIColor = .white, action: @escaping () -> Void) -> UIButton {
         let b = UIButton(type: .system, primaryAction: UIAction { _ in action() })
         b.setImage(UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)), for: .normal)
         b.tintColor = tint
         b.accessibilityLabel = label
-        b.widthAnchor.constraint(equalToConstant: 36).isActive = true
-        b.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        b.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        b.heightAnchor.constraint(equalToConstant: 44).isActive = true
         return b
     }
 
     private func showMenu() {
         guard let shape = activeShape else { menuBackground.isHidden = true; return }
-        fillButton?.isHidden = !shape.closed
-        fillButton?.tintColor = (shape.fillColor != nil && shape.fillOpacity > 0.01) ? Self.accent : UIColor(white: 0.24, alpha: 1)
+        colorButton?.tintColor = shape.strokeUIColor
         let scale = screenScale
         menuBackground.transform = .identity
         let size = menuBackground.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        menuBackground.bounds = CGRect(origin: .zero, size: CGSize(width: max(size.width, 80), height: 34))
-        let box = shape.bounds
-        let gap = 22 / scale, half = 17 / scale
-        let above = box.minY - gap - half
-        let y = above > half ? above : box.maxY + 14 / scale + half
-        menuBackground.center = CGPoint(x: min(max(box.midX, 20), max(20, bounds.width - 20)), y: y)
+        menuBackground.bounds = CGRect(origin: .zero, size: CGSize(width: max(size.width, 80), height: 44))
+        let visible = window.map { bounds.intersection(convert($0.bounds, from: $0)) } ?? bounds
+        let area = visible.isEmpty ? bounds : visible
+        let box = selection.bounds
+        let half = 22 / scale, margin = (menuBackground.bounds.width / 2 + 6) / scale
+        let above = box.minY - 38 / scale
+        let y = above > area.minY + half ? above : box.maxY + 38 / scale
+        let x = area.width < 2 * margin ? area.midX : min(max(box.midX, area.minX + margin), area.maxX - margin)
+        menuBackground.center = CGPoint(x: x, y: min(max(y, area.minY + half), area.maxY - half))
         menuBackground.transform = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale)
         menuBackground.alpha = 1
         menuBackground.isHidden = false
@@ -674,18 +767,19 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         borderLayer.lineWidth = 1.2 / scale
-        borderLayer.path = CGPath(rect: rect, transform: nil)
+        let boxHandles = shape.kind == .roundedRectangle
+        borderLayer.path = boxHandles ? CGPath(rect: rect, transform: nil) : nil
 
         for (i, pt) in cornerPoints(for: rect).enumerated() {
             let h = cornerHandles[i]
-            h.isHidden = false
+            h.isHidden = !boxHandles
             h.bounds = CGRect(origin: .zero, size: CGSize(width: dotSize, height: dotSize))
             h.position = pt
             h.cornerRadius = 2 / scale
             h.borderWidth = 2 / scale
         }
 
-        let verts = shape.editableVertexHandles
+        let verts = selection.handles
         while vertexHandles.count < verts.count {
             let dot = CALayer()
             dot.backgroundColor = Self.accent.cgColor
@@ -696,7 +790,7 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
         while vertexHandles.count > verts.count {
             vertexHandles.removeLast().removeFromSuperlayer()
         }
-        let vSize = 14 / scale
+        let vSize = 12 / scale
         for (i, pt) in verts.enumerated() {
             let h = vertexHandles[i]
             h.isHidden = false
@@ -709,28 +803,68 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func mutateActive(_ change: (inout PageShape) -> Void) {
-        guard var shape = activeShape, let before = itemsProvider?(), let idx = before.firstIndex(where: { $0.id == shape.id }) else { return }
-        change(&shape)
-        activeShape = shape
-        var after = before
-        after[idx] = shape
-        onCommit?(before, after)
-        refreshVisuals()
-        showMenu()
+        guard let before = itemsProvider?() else { return }
+        var edited = selection
+        for index in edited.members.indices { change(&edited.members[index]) }
+        let after = edited.applying(to: before)
+        if before != after { onCommit?(before, after) }
     }
 
-    private func duplicateSelected() {
-        guard let shape = activeShape, let before = itemsProvider?() else { return }
-        var copy = shape.translated(by: CGPoint(x: 20, y: 20))
-        copy.id = UUID().uuidString
-        onCommit?(before, before + [copy])
-        select(copy.id)
+    private func copySelected() -> Bool {
+        guard !selection.members.isEmpty else { return false }
+        let bundle = LassoClipboardBundle(shapes: selection.members)
+        guard let data = try? JSONEncoder().encode(bundle) else { return false }
+        UIPasteboard.general.setData(data, forPasteboardType: LassoSelection.bundlePasteboardType)
+        return true
+    }
+
+    func reorder(front: Bool) {
+        guard let before = itemsProvider?() else { return }
+        let ids = selection.ids
+        let others = before.filter { !ids.contains($0.id) }
+        let after = front ? others + selection.members : selection.members + others
+        clearSelection()
+        if before != after { onCommit?(before, after) }
+    }
+
+    private func pasteShapes(matchStyle: Bool) {
+        guard let bundle = LassoSelection.clipboardBundle(), !bundle.shapes.isEmpty else { return }
+        insertCopies(bundle.shapes, matching: matchStyle ? activeShape : nil)
+    }
+
+    private func duplicateSelected() { insertCopies(selection.members, matching: nil) }
+
+    func insertCopies(_ shapes: [PageShape], matching style: PageShape?) {
+        guard let before = itemsProvider?(), !shapes.isEmpty else { return }
+        let source = shapes.reduce(CGRect.null) { $0.union($1.bounds) }
+        let destination = selection.bounds
+        guard !source.isNull, !destination.isNull else { return }
+        let delta = CGPoint(x: destination.midX - source.midX + 20 / screenScale,
+                            y: destination.midY - source.midY + 20 / screenScale)
+        let copies = shapes.map { shape -> PageShape in
+            var copy = shape.translated(by: delta)
+            copy.id = UUID().uuidString
+            if let style {
+                copy.strokeColor = style.strokeColor
+                copy.strokeWidth = style.strokeWidth
+                copy.strokePattern = style.strokePattern
+                copy.strokeOpacity = style.strokeOpacity
+                if copy.closed {
+                    copy.fillColor = style.fillColor
+                    copy.fillOpacity = style.fillOpacity
+                }
+            }
+            return copy
+        }
+        onCommit?(before, before + copies)
+        select(copies.first?.id)
     }
 
     private func deleteSelected() {
-        guard let id = selectedID, let before = itemsProvider?() else { return }
-        onCommit?(before, before.filter { $0.id != id })
-        select(nil)
+        guard let before = itemsProvider?() else { return }
+        let ids = selection.ids
+        clearSelection()
+        onCommit?(before, before.filter { !ids.contains($0.id) })
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -742,89 +876,73 @@ final class PageShapeOverlayView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         let p = recognizer.location(in: self)
-        if let shape = activeShape, shape.contains(point: p, tolerance: 14 / screenScale) { return }
-        if let items = itemsProvider?(), let hit = items.last(where: { $0.contains(point: p, tolerance: 12 / screenScale) }) {
-            select(hit.id)
-        } else {
-            clearSelection()
-        }
+        if !selectShape(at: p) { clearSelection() }
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
-        guard let shape = activeShape else { return }
         let p = recognizer.location(in: self)
-        let hitRadius = max(22 / screenScale, 12)
-
         switch recognizer.state {
         case .began:
-            snapshotBeforeEdit = itemsProvider?()
-            let verts = shape.editableVertexHandles
-            if let vIdx = verts.firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= hitRadius }) {
-                dragMode = .vertex(index: vIdx, initial: shape)
-            } else {
-                let rect = shape.bounds.insetBy(dx: -4 / screenScale, dy: -4 / screenScale)
-                if let cIdx = cornerPoints(for: rect).firstIndex(where: { hypot($0.x - p.x, $0.y - p.y) <= hitRadius }) {
-                    dragMode = .resize(corner: cIdx, initialRect: shape.bounds, initial: shape)
-                } else if shape.bounds.insetBy(dx: -12 / screenScale, dy: -12 / screenScale).contains(p) {
-                    dragMode = .move(origin: p, initial: shape)
-                } else {
-                    dragMode = .none
-                    return
-                }
-            }
+            let delta = recognizer.translation(in: self)
+            let down = CGPoint(x: p.x - delta.x, y: p.y - delta.y)
+            if selectedID == nil, tapSelectEnabled { selectShape(at: down) }
+            guard let shape = activeShape, let page = itemsProvider?() else { return }
+            let radius = 20 / screenScale
+            func distance(_ point: CGPoint) -> CGFloat { hypot(point.x - down.x, point.y - down.y) }
+            if let closest = selection.handles.min(by: { distance($0) < distance($1) }), distance(closest) <= radius {
+                dragMode = .vertex(closest)
+            } else if shape.kind == .roundedRectangle,
+                      let corner = cornerPoints(for: shape.bounds).firstIndex(where: { distance($0) <= radius }) {
+                dragMode = .resize(corner: corner, initialRect: shape.bounds, initial: shape)
+            } else if selection.members.contains(where: { $0.contains(point: down, tolerance: 12 / screenScale) }) {
+                dragMode = .move(origin: down)
+            } else { return }
+            snapshotBeforeEdit = page
+            dragStart = selection
+            targets = snapEnabled ? page.flatMap(\.snapCorners) : []
             menuBackground.isHidden = true
             onInteraction?(true)
-
-        case .changed:
-            switch dragMode {
-            case .none: return
-            case .move(let origin, let initial):
-                activeShape = initial.translated(by: CGPoint(x: p.x - origin.x, y: p.y - origin.y))
-                refreshVisuals()
-            case .vertex(let index, _):
-                if let current = activeShape {
-                    let clamped = CGPoint(x: min(max(0, p.x), bounds.width), y: min(max(0, p.y), bounds.height))
-                    activeShape = current.movingVertex(at: index, to: clamped)
-                    refreshVisuals()
-                }
-            case .resize(let corner, let initialRect, let initial):
-                var minX = initialRect.minX, maxX = initialRect.maxX, minY = initialRect.minY, maxY = initialRect.maxY
-                switch corner {
-                case 0: minX = min(p.x, maxX - 16); minY = min(p.y, maxY - 16)
-                case 1: maxX = max(p.x, minX + 16); minY = min(p.y, maxY - 16)
-                case 2: maxX = max(p.x, minX + 16); maxY = max(p.y, minY + 16)
-                case 3: minX = min(p.x, maxX - 16); maxY = max(p.y, minY + 16)
-                default: break
-                }
-                let nextRect = CGRect(x: minX, y: minY, width: max(16, maxX - minX), height: max(16, maxY - minY))
-                activeShape = initial.resized(from: initialRect, to: nextRect)
-                refreshVisuals()
-            }
-
+            updateDrag(p)
+        case .changed: updateDrag(p)
         case .ended:
-            if case .none = dragMode { return }
-            dragMode = .none
-            if let before = snapshotBeforeEdit, let updated = activeShape, let idx = before.firstIndex(where: { $0.id == updated.id }) {
-                var after = before
-                after[idx] = updated
-                if before != after { onCommit?(before, after) }
-            }
-            snapshotBeforeEdit = nil
-            refreshVisuals()
-            showMenu()
-            onInteraction?(false)
-
-        default:
-            if case .none = dragMode { return }
-            dragMode = .none
-            if let before = snapshotBeforeEdit, let id = selectedID {
-                activeShape = before.first(where: { $0.id == id })
-            }
-            snapshotBeforeEdit = nil
-            refreshVisuals()
-            showMenu()
-            onInteraction?(false)
+            updateDrag(p)
+            finishDrag(commit: true)
+        case .cancelled, .failed: finishDrag(commit: false)
+        default: break
         }
+    }
+
+    private func updateDrag(_ p: CGPoint) {
+        switch dragMode {
+        case .none: return
+        case .move(let origin):
+            let delta = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+            selection.members = dragStart.members.map { $0.translated(by: delta) }
+        case .vertex(let handle):
+            let clamped = CGPoint(x: min(max(0, p.x), bounds.width), y: min(max(0, p.y), bounds.height))
+            selection = dragStart.moving(handle, to: clamped, targets: targets, tolerance: snapEnabled ? snapRadius : 0)
+        case .resize(let corner, let initialRect, let initial):
+            var x0 = initialRect.minX, x1 = initialRect.maxX, y0 = initialRect.minY, y1 = initialRect.maxY
+            if corner == 0 || corner == 3 { x0 = min(p.x, x1 - 16) } else { x1 = max(p.x, x0 + 16) }
+            if corner < 2 { y0 = min(p.y, y1 - 16) } else { y1 = max(p.y, y0 + 16) }
+            let rect = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+            selection.members = [initial.resized(from: initialRect, to: rect)]
+        }
+        refreshVisuals()
+    }
+
+    private func finishDrag(commit: Bool) {
+        guard let before = snapshotBeforeEdit else { return }
+        dragMode = .none
+        snapshotBeforeEdit = nil
+        if !commit { selection = dragStart }
+        targets = []
+        dragStart = ShapeConnections([], selecting: nil)
+        let after = selection.applying(to: before)
+        if commit && before != after { onCommit?(before, after) }
+        refreshVisuals()
+        showMenu()
+        onInteraction?(false)
     }
 }
 

@@ -32,11 +32,13 @@ enum PageMenuAction: String, CaseIterable {
         case .trash: return "thumbnails/trash"
         }
     }
+    var availableWhenReading: Bool { self == .copy || self == .export || self == .window }
     var destructive: Bool { self == .clear || self == .trash }
     var catalog: Bundle? { self == .clear || self == .window ? OriginalAssets.icons : OriginalAssets.toolbar }
 }
 
 struct PageContextPopover: View {
+    var readOnly = false
     let action: (PageMenuAction) -> Void
     private let popoverSurface = Theme.surface
     private let cardSurface = Theme.card
@@ -44,7 +46,7 @@ struct PageContextPopover: View {
     private let destructiveRed = Theme.destructive
 
     var body: some View {
-        actionCard(PageMenuAction.allCases)
+        actionCard(readOnly ? PageMenuAction.allCases.filter(\.availableWhenReading) : PageMenuAction.allCases)
             .padding(16)
             .frame(width: 280)
             .background(popoverSurface)

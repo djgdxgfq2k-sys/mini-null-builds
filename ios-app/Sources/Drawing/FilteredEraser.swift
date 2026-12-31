@@ -130,11 +130,70 @@ enum FilteredEraser {
         return false
     }
 
-    static func hitsShape(_ shape: PageShape, points: [CGPoint], diameter: CGFloat) -> Bool {
-        guard !points.isEmpty, diameter > 0 else { return false }
+    /// Keep surviving outline fragments as editable page objects. Sample the sweep
+    /// between events as well, so a quick eraser pass cannot skip a thin line.
+    static func eraseShapes(_ shapes: [PageShape], points: [CGPoint], diameter: CGFloat,
+                            style: EraserStyle) -> [PageShape] {
+        guard let first = points.first, diameter > 0 else { return shapes }
+        let path = points.count == 1 ? [first, first] : points
         let radius = diameter / 2
-        for p in points { if shape.contains(point: p, tolerance: radius + 2) { return true } }
-        return false
+        let reach = path.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            .insetBy(dx: -radius, dy: -radius)
+        return shapes.flatMap { shape -> [PageShape] in
+            let box = shape.bounds
+            guard box.intersects(reach) else { return [shape] }
+            let width = CGFloat(shape.strokeWidth)
+            let limit = radius + width / 2
+            let contour = shape.renderPoints
+            guard contour.count > 1 else { return [shape] }
+            let whole = style == .stroke || shape.hasArrowhead || shape.arrowTips != nil ||
+                (shape.fillColor != nil && shape.fillOpacity > 0)
+            if whole && points.contains(where: { shape.contains(point: $0, tolerance: radius) }) { return [] }
+
+            var samples = [contour[0]]
+            var original: IndexSet = [0]
+            for (a, b) in zip(contour, contour.dropFirst()) {
+                let length = hypot(b.x - a.x, b.y - a.y)
+                guard length.isFinite else { return [shape] }
+                let count = Int(min(16384, max(1, ceil(length / min(1.5, max(0.25, limit))))))
+                for step in 1..<count {
+                    let t = CGFloat(step) / CGFloat(count)
+                    samples.append(CGPoint(x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y)))
+                }
+                original.insert(samples.count)
+                samples.append(b)
+            }
+            var hit = samples.map { distance($0, toPath: path) <= limit }
+            guard hit.contains(true) else { return [shape] }
+            if whole { return [] }
+            if style == .standard {
+                let others = shapes.filter { $0.id != shape.id && box.intersects($0.bounds) }.map(\.renderPoints)
+                hit = segmentExtent(hit: hit, world: samples, widest: width, crossers: others, radius: radius)
+            }
+            var runs: [[CGPoint]] = []
+            var run: [CGPoint] = []
+            for i in samples.indices {
+                if hit[i] {
+                    if !run.isEmpty { runs.append(run); run = [] }
+                } else if run.isEmpty || original.contains(i) || i == samples.count - 1 || hit[i + 1] {
+                    run.append(samples[i])
+                }
+            }
+            if !run.isEmpty { runs.append(run) }
+            if shape.closed, runs.count > 1, hit.first == false, hit.last == false {
+                var tail = runs.removeLast()
+                tail.append(contentsOf: runs[0].dropFirst())
+                runs[0] = tail
+            }
+            return runs.filter { $0.count > 1 }.enumerated().map { index, vertices in
+                var piece = shape
+                if index > 0 { piece.id = UUID().uuidString }
+                piece.kind = .freehand
+                piece.closed = false
+                piece.vertices = vertices.map(PageShapePoint.init)
+                return piece
+            }
+        }
     }
 
     static func hitOriginalElements(in ink: OriginalInk, existingMask: ErasedOriginalMask, points: [CGPoint], diameter: CGFloat) -> ErasedOriginalMask {
@@ -266,8 +325,11 @@ enum FilteredEraser {
     /// side (about 80-110 pt in total for a pen line, like Goodnotes), so a lone line is never wiped completely.
     static func segmentExtent(hit: [Bool], points: [PKStrokePoint], stroke: PKStroke, crossers: [[CGPoint]], radius: CGFloat) -> [Bool] {
         let world = points.map { $0.location.applying(stroke.transform) }
-        let boundaries = crossingIndices(of: world, crossers: crossers)
         let widest = points.map { max($0.size.width, $0.size.height) }.max() ?? 1
+        return segmentExtent(hit: hit, world: world, widest: widest, crossers: crossers, radius: radius)
+    }
+    private static func segmentExtent(hit: [Bool], world: [CGPoint], widest: CGFloat, crossers: [[CGPoint]], radius: CGFloat) -> [Bool] {
+        let boundaries = crossingIndices(of: world, crossers: crossers)
         let reach = max(8, Int((28 + 2 * widest + radius) / 1.5))
         var erased = hit
         var i = 0

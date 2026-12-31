@@ -145,7 +145,11 @@ enum InkBuilder {
         if settings.readOnly || (settings.appleInk && !settings.tape) { return false }
         switch settings.tool {
         case .marker: return settings.tape || settings.straightHighlighter || settings.strokePattern != .solid
-        case .pen: return settings.strokePattern != .solid
+        case .pen:
+            // PencilKit owns the ordinary pen. A customised stabilizer or rotating nib
+            // needs our samples from the start, so the same path survives the lift.
+            return settings.strokePattern != .solid || settings.barrelRoll ||
+                abs(settings.stabilization - PenWidthModel.defaultStabilization) > 0.0005
         case .shapes: return settings.strokePattern != .solid && settings.holdForShapes
         default: return false
         }
@@ -159,7 +163,8 @@ enum InkBuilder {
     }
     /// The strokes of a live preview; the same call produces what is committed on lift.
     static func liveStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date, seed: UInt32) -> [PKStroke] {
-        return strokes(samples, settings: finalLookSettings(settings), creationDate: creationDate, seed: seed).map { $0.densified() }
+        let style = settings.tool == .pen ? settings : finalLookSettings(settings)
+        return strokes(samples, settings: style, creationDate: creationDate, seed: seed).map { $0.densified() }
     }
     /// A stroke PencilKit wrote. It comes back untouched at the default tip settings; moved fountain or brush
     /// sliders scale each point's width relative to the default, keeping points, ink and timing.

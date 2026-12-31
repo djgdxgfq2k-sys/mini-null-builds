@@ -209,7 +209,26 @@ enum InkColorSlots {
         .accessibilityLabel("Farbe \(color)")
         .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .goodnotesPopover(isPresented: shown) { InkColorPalette(settings: $settings) }
+        .goodnotesPopover(isPresented: shown) {
+            InkColorPalette(settings: $settings, removeSlot: { removeSlot(index) })
+        }
+    }
+
+    private func removeSlot(_ index: Int) {
+        guard slots.indices.contains(index), slots.count > 1 else { return }
+        let fallback = InkColorSlots.defaults(settings.tool, tape: isTape)
+        var remaining = slots
+        let removed = remaining.remove(at: index)
+        let next = min(index, remaining.count - 1)
+        let replacement = fallback.first { color in
+            !InkColorSlots.same(color, removed) && !remaining.contains(where: { InkColorSlots.same(color, $0) })
+        }
+        remaining.append(replacement ?? removed)
+        slots = remaining
+        UserDefaults.standard.set(slots, forKey: key)
+        picked = next
+        settings.color = slots[next]
+        paletteOpen = false
     }
 
     private func tap(_ index: Int, color: String, selected: Bool) {
@@ -229,11 +248,11 @@ enum InkColorSlots {
 
 @MainActor struct InkColorPalette: View {
     @Binding var settings: ToolSettings
+    var removeSlot: (() -> Void)? = nil
     @StateObject private var palette = InkPaletteStore()
-    @State private var custom = Color.black
     @State private var tab = 0
     @State private var editing = false
-    @State private var customSheet = false
+    @State private var customPage: Bool?
     private let popoverSurface = Theme.surface
     // Sampled from the tagged Display P3 capture IMG_0873; personal colors are loaded separately.
     static let presetColors = [
@@ -253,8 +272,7 @@ enum InkColorSlots {
         return "Füller-Farbe"
     }
     private func pickCustomColor() {
-        custom = Color(hex: settings.color)
-        customSheet = true
+        customPage = true
     }
 
     private var header: some View {
@@ -352,7 +370,7 @@ enum InkColorSlots {
         .padding(.top, 19).padding(.bottom, 20)
     }
 
-    var body: some View {
+    private var collection: some View {
         VStack(spacing: 0) {
             header
             ReferenceSegmentedControl(titles: ["Voreinstellungen", "Angepasst", "Vorherige"], selection: $tab,
@@ -370,13 +388,14 @@ enum InkColorSlots {
             }
         }.editorAnimation(EditorMotion.options, value: tab)
             .editorAnimation(EditorMotion.options, value: colors.count)
-            .frame(width: 410).foregroundStyle(.white).background(popoverSurface).paintsPopover(popoverSurface).buttonStyle(.solidPlain)
-            .sheet(isPresented: $customSheet) {
-                NavigationStack {
-                    Form { ColorPicker("Farbe", selection: $custom, supportsOpacity: false) }.goodnotesSheet().navigationTitle("Eigene Farbe")
-                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { customSheet = false } }; ToolbarItem(placement: .confirmationAction) { Button("Hinzufügen") { let color = UIColor(custom).displayP3Hex; palette.save(color); settings.color = color; customSheet = false } } }
-                }.presentationDetents([.medium]).environment(\.closePopover, nil)
-            }
+            .frame(width: 410)
+    }
+
+    var body: some View {
+        PopoverPages(page: $customPage, root: collection) { _ in
+            InkColorEditor(color: $settings.color, palette: palette, removeSlot: removeSlot)
+        }
+        .foregroundStyle(.white).background(popoverSurface).paintsPopover(popoverSurface).buttonStyle(.solidPlain)
     }
 }
 

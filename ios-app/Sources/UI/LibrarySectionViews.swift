@@ -23,6 +23,20 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
         BuiltinPaperPreset(id: "lined-yellow", title: "Gelbes Schreibpapier", subtitle: "Klassischer Notizblock", paper: "lined", paperColor: "display-p3:#EEEEC5", width: 595, height: 842, coverColor: "#E9B949"),
         BuiltinPaperPreset(id: "grid-a4-landscape", title: "Kariert Querformat", subtitle: "Tabellen & Mindmaps", paper: "grid", paperColor: "#FFFFFF", width: 842, height: 595, coverColor: "#57D9F5")
     ]
+    @MainActor @discardableResult
+    func createNotebook(in store: LibraryStore) -> Bool {
+        guard var item = store.add(title: title, parent: nil, color: "#FFFFFF") else { return false }
+        item.pages[0].paper = paper
+        item.pages[0].paperColor = paperColor
+        item.pages[0].width = width
+        item.pages[0].height = height
+        if let coverColor, let data = NotebookCover.make(color: coverColor) {
+            try? data.write(to: NotebookCover.url(store.directory(item.id)), options: .atomic)
+        }
+        store.update(item, deferred: true)
+        store.open(item.id)
+        return true
+    }
 }
 
 /// Interactive template library shown in the "Marketplace" sidebar tab:
@@ -97,7 +111,7 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                     Text("Schul- & Papiervorlagen").font(.reference(20, .semibold))
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 168, maximum: 210), spacing: 18)], alignment: .leading, spacing: 20) {
                         ForEach(BuiltinPaperPreset.all) { preset in
-                            Button { createNotebook(from: preset) } label: {
+                            Button { preset.createNotebook(in: store) } label: {
                                 VStack(spacing: 10) {
                                     PaperTemplatePreview(paper: preset.paper, color: preset.paperColor, notebookCorners: true)
                                         .frame(width: preset.width > preset.height ? 128 : 96, height: preset.width > preset.height ? 92 : 132)
@@ -168,19 +182,6 @@ struct BuiltinPaperPreset: Identifiable, Equatable {
                 Spacer(minLength: 0)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Theme.pill, in: RoundedRectangle(cornerRadius: 16))
         }
-    }
-
-    private func createNotebook(from preset: BuiltinPaperPreset) {
-        guard var item = store.add(title: preset.title, parent: nil, color: "#FFFFFF") else { return }
-        item.pages[0].paper = preset.paper
-        item.pages[0].paperColor = preset.paperColor
-        item.pages[0].width = preset.width
-        item.pages[0].height = preset.height
-        if let cover = preset.coverColor, let data = NotebookCover.make(color: cover) {
-            try? data.write(to: NotebookCover.url(store.directory(item.id)), options: .atomic)
-        }
-        store.update(item, deferred: true)
-        store.open(item.id)
     }
 
     private func createNotebook(from template: CustomTemplate) {

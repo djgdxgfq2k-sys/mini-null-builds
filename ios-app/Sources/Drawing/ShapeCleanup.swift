@@ -24,6 +24,8 @@ enum ShapeCleanup {
         let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
         let half = length / 2
         let ux = cos(target), uy = sin(target)
-        return RecognizedShape(points: [CGPoint(x: mid.x - ux * half, y: mid.y - uy * half), CGPoint(x: mid.x + ux * half, y: mid.y + uy * half)], closed: false, kind: shape.kind)
+        return RecognizedShape(points: [CGPoint(x: mid.x - ux * half, y: mid.y - uy * half),
+                                        CGPoint(x: mid.x + ux * half, y: mid.y + uy * half)],
+                               closed: false, kind: shape.kind, originalLineEnds: shape.points)
     }
 }

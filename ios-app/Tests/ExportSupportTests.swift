@@ -61,6 +61,16 @@ final class ExportSupportTests: XCTestCase {
         XCTAssertEqual(ExportTargets.notebooks(ids: [folder.id, loose.id, loose.id], items: items).map(\.title), ["Drin", "Lose"])
     }
 
+    func testReadOnlyPageMenuPreservesSharingButExcludesEdits() {
+        XCTAssertEqual(PageMenuAction.allCases.filter(\.availableWhenReading), [.copy, .export, .window])
+    }
+
+    func testInkBoxUsesTheCroppedPageOriginAndFlipsVisionCoordinates() {
+        let crop = CGRect(x: 50, y: 120, width: 400, height: 200)
+        let box = CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        XCTAssertEqual(PDFInkText.pageRect(box, in: crop), CGRect(x: 150, y: 170, width: 200, height: 50))
+    }
+
     @MainActor func testExportRendersPDFAndPNGWithCleanNames() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -85,6 +95,11 @@ final class ExportSupportTests: XCTestCase {
         let zipped = try ExportRenderer.render(item: item, directory: directory, options: ExportOptions(format: .image, zipImages: true))
         defer { zipped.forEach { ExportFiles.remove($0) } }
         XCTAssertEqual(zipped.map(\.lastPathComponent), ["Export Heft.zip"])
+
+        let singleZip = try ExportRenderer.render(item: item, directory: directory,
+                                                  options: ExportOptions(format: .image, pageIndices: [1], zipImages: true))
+        defer { singleZip.forEach { ExportFiles.remove($0) } }
+        XCTAssertEqual(singleZip.map(\.lastPathComponent), ["Export Heft - Seite 2.zip"])
 
         XCTAssertThrowsError(try ExportRenderer.render(item: item, directory: directory, options: ExportOptions(pageIndices: [42])))
     }
