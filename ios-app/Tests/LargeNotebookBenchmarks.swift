@@ -47,8 +47,20 @@ import UIKit
                     viewport.layoutIfNeeded()
                     XCTAssertLessThanOrEqual(viewport.livePageCount, 16)
                 }
-                viewport.scroll.setZoomScale(3, animated: false)
+                guard let page = viewport.coordinator(for: pages[249].id)?.viewport else {
+                    XCTFail("Requested page must be loaded before zooming")
+                    return
+                }
+                // Zoom into the requested page as a pinch centred on it would, not the
+                // scroll view's arbitrary global origin when assigning an absolute scale.
+                let size = CGSize(width: viewport.scroll.bounds.width / 3, height: viewport.scroll.bounds.height / 3)
+                let frame = page.content.frame
+                let target = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
+                                    width: size.width, height: size.height)
+                viewport.scroll.zoom(to: target, animated: false)
+                viewport.layoutIfNeeded()
                 viewport.flush()
+                XCTAssertEqual(viewport.visiblePageIndex, 249)
                 XCTAssertNotNil(viewport.coordinator(for: pages[249].id))
             }
         }

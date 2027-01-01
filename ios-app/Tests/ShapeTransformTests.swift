@@ -79,6 +79,10 @@ import PencilKit
         let commands = CanvasCommands()
         let coordinator = CanvasSurface.Coordinator(page: page, directory: directory, commands: commands)
         let view = PageViewport(page: page, directory: directory)
+        let manager = try XCTUnwrap(view.canvas.undoManager)
+        // Use explicit transactions in this synchronous test. Do not close Foundation's
+        // run-loop-managed groups manually, which leaves an outstanding automatic close.
+        manager.groupsByEvent = false
         coordinator.attach(view)
         var tools = ToolSettings()
         tools.tool = .lasso
@@ -90,11 +94,13 @@ import PencilKit
         XCTAssertTrue(commands.snapshot().strokes.isEmpty)
         let shape = try XCTUnwrap(view.pageShapes.first)
         XCTAssertEqual(view.shapeOverlay.selectedID, shape.id)
-        let manager = try XCTUnwrap(view.canvas.undoManager)
-        while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+        XCTAssertEqual(manager.groupingLevel, 0)
+        manager.beginUndoGrouping()
         view.shapeOverlay.applyDimension(.angle, value: 30)
-        while manager.groupingLevel > 0 { manager.endUndoGrouping() }
+        manager.endUndoGrouping()
+        manager.beginUndoGrouping()
         view.shapeOverlay.applyDimension(.side(0), value: 50)
+        manager.endUndoGrouping()
         XCTAssertEqual(try XCTUnwrap(ShapeMeasure.side(0).value(in: view.pageShapes[0])), 50, accuracy: 0.001)
         commands.undo()
         commands.undo()

@@ -20,7 +20,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-15-intel
-    # A cold Intel runner can need over 45 minutes for both device and simulator builds.
+    # Device and simulator compilation now run independently.
     timeout-minutes: 75
     env:
       APP_PATH: ios-app/build/Build/Products/Release-iphoneos/NullMini.app
@@ -113,8 +113,41 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Build-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ios-app/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 1
+
+  simulator:
+    # Start in parallel with the device job. Retain the proven Intel pool to avoid ARM queue delays.
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: XcodeGen installieren
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install xcodegen
+
+      - name: Xcode-Version anzeigen
+        run: xcodebuild -version
+
+      - name: Xcode-Projekt erzeugen
+        working-directory: ios-app
+        # The original Goodnotes assets are not published; an empty folder keeps the resource reference valid.
+        run: |
+          mkdir -p Resources/OriginalAssets
+          xcodegen generate
+
       # Echter App-Code auf einem iPad-Simulator: Server-Paket entpacken, installieren, Striche prüfen.
-      # Die IPA ist oben schon hochgeladen; ein roter Test macht den Lauf trotzdem rot.
+      # A failing simulator job keeps the entire workflow red even when the device IPA is ready.
       - name: Tests auf iPad-Simulator
         working-directory: ios-app
         run: |
@@ -149,13 +182,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
-      - name: Build-Log hochladen
+      - name: Simulator-Log hochladen
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-log
-          path: |
-            ios-app/xcodebuild.log
-            ios-app/xcodebuild-test.log
+          name: xcodebuild-test-log
+          path: ios-app/xcodebuild-test.log
           if-no-files-found: ignore
           retention-days: 1

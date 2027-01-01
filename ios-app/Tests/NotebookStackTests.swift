@@ -66,17 +66,22 @@ import UIKit
         first.append([StrokeFactory.stroke(points: [.zero, CGPoint(x: 90, y: 80)], color: .blue, width: 2)])
         XCTAssertTrue(first.persist(force: false)) // per-stroke saves are debounced
         let url = DrawingDisk.url(root, pages[0].id)
+        let savedRevision = try Data(contentsOf: url)
+        first.append([StrokeFactory.stroke(points: [CGPoint(x: 10, y: 20), CGPoint(x: 80, y: 20)], color: .red, width: 2)])
         try FileManager.default.removeItem(at: url)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var edited = false; commands.afterInput { edited = true }
         XCTAssertFalse(edited, "Page editing must wait until current ink can be saved")
         viewport.synchronize(pages: pages, settings: ToolSettings(), selected: 19)
         XCTAssertTrue(viewport.coordinator(for: pages[0].id) === first)
-        XCTAssertEqual(first.drawing.strokes.count, 1)
+        XCTAssertEqual(first.drawing.strokes.count, 2)
         XCTAssertFalse(errors.isEmpty)
         try FileManager.default.removeItem(at: url)
+        // Restore the previously saved revision after removing the simulated I/O blocker.
+        // A missing or independently changed revision must not silently be overwritten.
+        try savedRevision.write(to: url)
         XCTAssertTrue(first.persist())
-        XCTAssertEqual(try DrawingDisk.load(root, pages[0].id).strokes.count, 1)
+        XCTAssertEqual(try DrawingDisk.load(root, pages[0].id).strokes.count, 2)
     }
 
     func testPageSwitchAndToolUpdatesRetainIndependentDrawings() throws {

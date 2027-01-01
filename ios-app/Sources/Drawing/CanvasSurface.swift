@@ -394,7 +394,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
 
         private var currentSettings: ToolSettings?
         private var pendingSettings: ToolSettings?
-        var layerWritable: Bool { writable && currentSettings?.readOnly == false }
+        var layerWritable: Bool { writable && currentSettings?.readOnly != true }
         private var writable = true
         private let page: NotebookPage
         private let directory: URL
