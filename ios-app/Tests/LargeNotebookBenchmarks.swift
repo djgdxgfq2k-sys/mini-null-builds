@@ -1,6 +1,7 @@
 import XCTest
 import PencilKit
 import UIKit
+import Darwin
 @testable import NullMini
 
 @MainActor final class LargeNotebookBenchmarks: XCTestCase {
@@ -36,34 +37,56 @@ import UIKit
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let pages = try fixture(root)
-        let options = XCTMeasureOptions()
-        options.iterationCount = 3
-        measure(metrics: [XCTClockMetric(), XCTMemoryMetric()], options: options) {
-            autoreleasepool {
+        // XCTest's simulator-side memory metric can terminate its XPC test host.
+        // Sample this process directly instead; retain three identical measured runs.
+        for iteration in 1...3 {
+            let start = CACurrentMediaTime()
+            let initial = try residentBytes()
+            var peak = initial
+            try autoreleasepool {
                 let viewport = NotebookViewport(directory: root, commands: CanvasCommands())
                 viewport.frame = CGRect(x: 0, y: 0, width: 1180, height: 706)
                 for index in [0, 1, 2, 249, 499, 249] {
+                    print("LargeNotebookBenchmark iteration=\(iteration) page=\(index)")
                     viewport.synchronize(pages: pages, settings: ToolSettings(), selected: index)
                     viewport.layoutIfNeeded()
+                    XCTAssertEqual(viewport.visiblePageIndex, index)
                     XCTAssertLessThanOrEqual(viewport.livePageCount, 16)
+                    peak = max(peak, try residentBytes())
                 }
-                guard let page = viewport.coordinator(for: pages[249].id)?.viewport else {
-                    XCTFail("Requested page must be loaded before zooming")
-                    return
-                }
-                // Zoom into the requested page as a pinch centred on it would, not the
-                // scroll view's arbitrary global origin when assigning an absolute scale.
+                let page = try XCTUnwrap(viewport.coordinator(for: pages[249].id)?.viewport)
                 let size = CGSize(width: viewport.scroll.bounds.width / 3, height: viewport.scroll.bounds.height / 3)
                 let frame = page.content.frame
                 let target = CGRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2,
                                     width: size.width, height: size.height)
+                print("LargeNotebookBenchmark iteration=\(iteration) zoom")
+                let beforeZoom = viewport.scroll.zoomScale
                 viewport.scroll.zoom(to: target, animated: false)
                 viewport.layoutIfNeeded()
                 viewport.flush()
+                XCTAssertGreaterThan(viewport.scroll.zoomScale, beforeZoom)
                 XCTAssertEqual(viewport.visiblePageIndex, 249)
                 XCTAssertNotNil(viewport.coordinator(for: pages[249].id))
+                XCTAssertLessThanOrEqual(viewport.livePageCount, 16)
+                peak = max(peak, try residentBytes())
             }
+            let final = try residentBytes()
+            peak = max(peak, final)
+            let elapsed = CACurrentMediaTime() - start
+            print("LargeNotebookBenchmark iteration=\(iteration) elapsedSeconds=\(elapsed) rssStartBytes=\(initial) rssSampledPeakBytes=\(peak) rssEndBytes=\(final)")
         }
         XCTAssertEqual(try DrawingDisk.load(root, pages[249].id).strokes.count, 250)
+    }
+
+    private func residentBytes() throws -> UInt64 {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let capacity = Int(count)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+            }
+        }
+        return try XCTUnwrap(status == KERN_SUCCESS ? UInt64(info.resident_size) : nil, "Direct process RSS unavailable")
     }
 }
