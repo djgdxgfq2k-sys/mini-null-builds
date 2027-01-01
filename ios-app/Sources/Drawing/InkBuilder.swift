@@ -189,7 +189,7 @@ enum InkBuilder {
     /// Bake the cross-section into round pen points so PencilKit doesn't apply a
     /// second fountain nib when the vector preview hands off to the page.
     static func renderedStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date,
-                                seed: UInt32, recognizedShape: RecognizedShape? = nil) -> [PKStroke] {
+                                seed: UInt32, recognizedShape: RecognizedShape? = nil, vectorPreview: Bool = false) -> [PKStroke] {
         let made = strokes(samples, settings: settings, creationDate: creationDate, seed: seed, recognizedShape: recognizedShape)
         guard settings.tool == .pen, settings.penStyle != .ballpoint else { return made }
         // Light Pencil contact must still lay down ink at the selected preset.
@@ -204,7 +204,8 @@ enum InkBuilder {
                 let b = path[min(path.count - 1, i + 1)].location
                 let angle = atan2(b.y - a.y, b.x - a.x) - p.azimuth
                 let projected = hypot(p.size.width * sin(angle), p.size.height * cos(angle))
-                let width = max(minimum, projected)
+                let visible = max(minimum, projected)
+                let width = vectorPreview ? visible : PenRasterWidth.controlSize(for: visible)
                 return PKStrokePoint(location: p.location, timeOffset: p.timeOffset,
                                      size: CGSize(width: width, height: width), opacity: p.opacity,
                                      force: p.force, azimuth: p.azimuth, altitude: p.altitude)
@@ -218,8 +219,24 @@ enum InkBuilder {
     /// The strokes of a live preview; the same call produces what is committed on lift.
     static func liveStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date, seed: UInt32) -> [PKStroke] {
         let style = settings.tool == .pen ? settings : finalLookSettings(settings)
-        return renderedStrokes(samples, settings: style, creationDate: creationDate, seed: seed).map { $0.densified() }
+        return renderedStrokes(samples, settings: style, creationDate: creationDate, seed: seed, vectorPreview: true).map { $0.densified() }
     }
+    /// CALayer draws the visible diameter. PencilKit needs its brush footprint instead.
+    static func forCanvas(_ preview: [PKStroke], settings: ToolSettings) -> [PKStroke] {
+        guard settings.tool == .pen, settings.penStyle != .ballpoint else { return preview }
+        return preview.map { stroke in
+            guard stroke.ink.inkType == .pen else { return stroke }
+            let controls = stroke.path.map { p -> PKStrokePoint in
+                let diameter = PenRasterWidth.controlSize(for: p.size.width)
+                return PKStrokePoint(location: p.location, timeOffset: p.timeOffset,
+                                     size: CGSize(width: diameter, height: diameter), opacity: p.opacity,
+                                     force: p.force, azimuth: p.azimuth, altitude: p.altitude)
+            }
+            return PKStroke(ink: stroke.ink, path: PKStrokePath(controlPoints: controls, creationDate: stroke.path.creationDate),
+                            transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+        }
+    }
+
     /// A stroke PencilKit wrote. It comes back untouched at the default tip settings; moved fountain or brush
     /// sliders scale each point's width relative to the default, keeping points, ink and timing.
     static func adjustedNative(_ stroke: PKStroke, settings: ToolSettings) -> PKStroke {
@@ -400,5 +417,54 @@ enum InkBuilder {
         }
         if drawing && !segment.isEmpty { output.append(segment) }
         return output
+    }
+}
+
+/// A PencilKit pen point includes the transparent border of its brush. Measure
+/// actual coverage once on this OS, including sub-point strokes that render blank.
+private enum PenRasterWidth {
+    private static let table: [CGFloat] = {
+        let count = 48, spacing = 20, height = 48
+        let width = count * spacing
+        var lines: [PKStroke] = []
+        for i in 0..<count {
+            let x = CGFloat(i * spacing + spacing / 2)
+            let points = (0...20).map { CGPoint(x: x, y: CGFloat(4 + 2 * $0)) }
+            lines.append(StrokeFactory.stroke(points: points, color: .black, width: CGFloat(i + 1) / 4))
+        }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let image = PKDrawing(strokes: lines).paperImage(from: rect, scale: 1).cgImage,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let data = context.data else { return [] }
+        context.clear(rect)
+        context.draw(image, in: rect)
+        defer { withExtendedLifetime(context) {} }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        var widths: [CGFloat] = []
+        for i in 0..<count {
+            var sum = 0
+            for y in 16..<32 {
+                for x in (i * spacing)..<((i + 1) * spacing) {
+                    sum += Int(bytes[4 * (y * width + x) + 3])
+                }
+            }
+            widths.append(max(widths.last ?? 0, CGFloat(sum) / (16 * 255)))
+        }
+        return widths
+    }()
+
+    static func controlSize(for visible: CGFloat) -> CGFloat {
+        guard let last = table.last, last > 1 else { return visible + 2 }
+        var lo = 0, hi = table.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if table[mid] < visible { lo = mid + 1 } else { hi = mid }
+        }
+        if lo == table.count { return CGFloat(lo) / 4 + visible - last }
+        let below = lo == 0 ? 0 : table[lo - 1]
+        let fraction = (visible - below) / max(0.001, table[lo] - below)
+        return (CGFloat(lo) + fraction) / 4
     }
 }

@@ -735,7 +735,8 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                         commands?.collapseCanvasUndo(to: heldDepth, for: self)
                     }
                 } else {
-                    replaceByUserCommand(PKDrawing(strokes: drawing.strokes + strokes), canvas: canvas)
+                    let ink = currentSettings.map { InkBuilder.forCanvas(strokes, settings: $0) } ?? strokes
+                    replaceByUserCommand(PKDrawing(strokes: drawing.strokes + ink), canvas: canvas)
                     commands?.collapseCanvasUndo(to: heldDepth, for: self)
                 }
             }
