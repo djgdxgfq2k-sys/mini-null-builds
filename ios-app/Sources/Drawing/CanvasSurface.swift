@@ -926,7 +926,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 }
                 // Do not shift already-drawn PencilKit strokes sideways after lift with post-hoc stabilization.
                 let restyleSettings = InkBuilder.finalLookSettings(settings)
-                var made = InkBuilder.strokes(samples, settings: restyleSettings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
+                var made = InkBuilder.renderedStrokes(samples, settings: restyleSettings, creationDate: stroke.path.creationDate, seed: stroke.randomSeed, recognizedShape: shape)
                 // Keep rebuilt wet ink aligned with PencilKit's live width while preserving
                 // variable-width modulation (pressure, sharpness, speed, tilt) from InkBuilder.
                 func median(_ values: [CGFloat]) -> CGFloat { let v = values.sorted(); return v.isEmpty ? 0 : v[v.count / 2] }

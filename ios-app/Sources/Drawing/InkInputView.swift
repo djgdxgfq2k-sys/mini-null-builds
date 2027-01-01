@@ -123,7 +123,7 @@ final class InkInputView: UIView {
     private func finishStroke() {
         guard active else { return }
         completion?.cancel(); completion = nil; holdTask?.cancel(); holdTask = nil; cancelPreview(); refreshShapeRecognition()
-        let strokes = InkBuilder.strokes(samples, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized)
+        let strokes = InkBuilder.renderedStrokes(samples, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized)
         // Lock the live preview to the exact committed strokes so lifting the Pencil never causes a visual jump.
         preview.drawing = PKDrawing(strokes: strokes)
         active = false; activeTouch = nil; awaitingEnd = false; samples.removeAll(keepingCapacity: true)
@@ -134,7 +134,7 @@ final class InkInputView: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in if self?.generation == expected { self?.committedCanvasDidRender() } }
     }
     private func updatePreview(predicted: [InkSample]) {
-        preview.drawing = PKDrawing(strokes: InkBuilder.strokes(samples + predicted.filter { $0.time > (samples.last?.time ?? -.infinity) }, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized))
+        preview.drawing = PKDrawing(strokes: InkBuilder.renderedStrokes(samples + predicted.filter { $0.time > (samples.last?.time ?? -.infinity) }, settings: strokeSettings, creationDate: date, seed: seed, recognizedShape: recognized))
     }
     /// Input can deliver several coalesced/estimated updates per display frame. Building a complete
     /// PencilKit stroke for every one makes long strokes quadratic, while only the latest frame is visible.

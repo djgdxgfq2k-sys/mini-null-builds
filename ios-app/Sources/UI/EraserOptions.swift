@@ -38,8 +38,7 @@ import SwiftUI
                 .padding(.leading, 3.5)
             sizeButton(0, label: "Kleiner Radierer", art: 24, slot: 44)
             sizeButton(1, label: "Mittlerer Radierer", art: 36, slot: 56).padding(.leading, 2)
-            // Native 72 pt art in a 45 pt pill: the large size is clipped, as in the original.
-            sizeButton(2, label: "Großer Radierer", art: 72, slot: 72).padding(.leading, 10.5)
+            sizeButton(2, label: "Großer Radierer", art: 43, slot: 72).padding(.leading, 10.5)
             Spacer(minLength: 0)
         }
         .editorAnimation(EditorMotion.options, value: settings.eraserStyle)
@@ -84,7 +83,7 @@ import SwiftUI
         if OriginalAssets.image(name, in: OriginalAssets.toolbar) != nil {
             OriginalIcon(name: name, size: size, original: true)
         } else {
-            let diameter: CGFloat = [24, 28.5, 64][index]
+            let diameter: CGFloat = [24, 28.5, 39][index]
             Circle().fill(Color.white)
                 .overlay { if selected { Circle().strokeBorder(Color(referenceHex: "#0072CD"), lineWidth: 4) } }
                 .frame(width: diameter, height: diameter)

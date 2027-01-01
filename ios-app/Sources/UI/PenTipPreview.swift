@@ -16,7 +16,7 @@ enum PenPreviewInk {
             points.append(InkSample(point: CGPoint(x: x, y: y), time: Double(i) / 160,
                                     force: force, azimuth: 0.55, roll: t * .pi))
         }
-        return InkBuilder.strokes(points, settings: sample, creationDate: Date(timeIntervalSince1970: 0), seed: 8)
+        return InkBuilder.renderedStrokes(points, settings: sample, creationDate: Date(timeIntervalSince1970: 0), seed: 8)
     }
 }
 
@@ -27,7 +27,13 @@ struct PenTipPreview: View {
     var body: some View {
         let drawing = PKDrawing(strokes: PenPreviewInk.strokes(settings))
         let region = CGRect(x: 0, y: 0, width: 200, height: 63)
-        Image(uiImage: drawing.image(from: region, scale: scale))
+        // The menu already substitutes white ink for black. Avoid a second
+        // dynamic color inversion when the app is in dark mode.
+        var preview = UIImage()
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            preview = drawing.image(from: region, scale: scale)
+        }
+        return Image(uiImage: preview)
             .resizable().accessibilityLabel("Strichvorschau, \(settings.penStyle.rawValue)")
     }
 }

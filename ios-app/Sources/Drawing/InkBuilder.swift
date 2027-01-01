@@ -185,10 +185,36 @@ enum InkBuilder {
         if !settings.straightHighlighter { result.highlighterStabilization = 0 }
         return result
     }
+    /// Our fountain samples already contain the pressure curve and the nib axes.
+    /// Bake the cross-section into round pen points so PencilKit doesn't apply a
+    /// second fountain nib when the vector preview hands off to the page.
+    static func renderedStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date,
+                                seed: UInt32, recognizedShape: RecognizedShape? = nil) -> [PKStroke] {
+        let made = strokes(samples, settings: settings, creationDate: creationDate, seed: seed, recognizedShape: recognizedShape)
+        return made.map { stroke in
+            guard stroke.ink.inkType == .fountainPen else { return stroke }
+            let path = stroke.path
+            let controls = path.indices.map { i -> PKStrokePoint in
+                let p = path[i]
+                let a = path[max(0, i - 1)].location
+                let b = path[min(path.count - 1, i + 1)].location
+                let angle = atan2(b.y - a.y, b.x - a.x) - p.azimuth
+                let projected = hypot(p.size.width * sin(angle), p.size.height * cos(angle))
+                let width = max(0.5, projected)
+                return PKStrokePoint(location: p.location, timeOffset: p.timeOffset,
+                                     size: CGSize(width: width, height: width), opacity: p.opacity,
+                                     force: p.force, azimuth: p.azimuth, altitude: p.altitude)
+            }
+            return PKStroke(ink: PKInk(.pen, color: stroke.ink.color),
+                            path: PKStrokePath(controlPoints: controls, creationDate: path.creationDate),
+                            transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed)
+        }
+    }
+
     /// The strokes of a live preview; the same call produces what is committed on lift.
     static func liveStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date, seed: UInt32) -> [PKStroke] {
         let style = settings.tool == .pen ? settings : finalLookSettings(settings)
-        return strokes(samples, settings: style, creationDate: creationDate, seed: seed).map { $0.densified() }
+        return renderedStrokes(samples, settings: style, creationDate: creationDate, seed: seed).map { $0.densified() }
     }
     /// A stroke PencilKit wrote. It comes back untouched at the default tip settings; moved fountain or brush
     /// sliders scale each point's width relative to the default, keeping points, ink and timing.

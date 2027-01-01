@@ -258,7 +258,9 @@ struct StrokeOptionsPopover: View {
                     .font(.reference(11))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                    .frame(width: 52)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 3)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 92.5)
