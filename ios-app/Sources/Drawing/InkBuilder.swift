@@ -191,8 +191,12 @@ enum InkBuilder {
     static func renderedStrokes(_ samples: [InkSample], settings: ToolSettings, creationDate: Date,
                                 seed: UInt32, recognizedShape: RecognizedShape? = nil) -> [PKStroke] {
         let made = strokes(samples, settings: settings, creationDate: creationDate, seed: seed, recognizedShape: recognizedShape)
+        guard settings.tool == .pen, settings.penStyle != .ballpoint else { return made }
+        // Light Pencil contact must still lay down ink at the selected preset.
+        // Leave the pressure curve and taper free above this lower bound.
+        let minimum = max(0.6, min(1, settings.width * 0.8))
         return made.map { stroke in
-            guard stroke.ink.inkType == .fountainPen else { return stroke }
+            guard stroke.ink.inkType == .fountainPen || stroke.ink.inkType == .pen else { return stroke }
             let path = stroke.path
             let controls = path.indices.map { i -> PKStrokePoint in
                 let p = path[i]
@@ -200,7 +204,7 @@ enum InkBuilder {
                 let b = path[min(path.count - 1, i + 1)].location
                 let angle = atan2(b.y - a.y, b.x - a.x) - p.azimuth
                 let projected = hypot(p.size.width * sin(angle), p.size.height * cos(angle))
-                let width = max(0.5, projected)
+                let width = max(minimum, projected)
                 return PKStrokePoint(location: p.location, timeOffset: p.timeOffset,
                                      size: CGSize(width: width, height: width), opacity: p.opacity,
                                      force: p.force, azimuth: p.azimuth, altitude: p.altitude)

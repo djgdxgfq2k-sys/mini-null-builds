@@ -225,24 +225,32 @@ import UIKit
         let canvas = PageViewport(page: NotebookPage(), directory: FileManager.default.temporaryDirectory)
         XCTAssertEqual(canvas.document.overrideUserInterfaceStyle, .light)
     }
-    func testLiveFountainLeavesVisibleInkAfterReopening() throws {
+    func testLightPressurePensLeaveVisibleInkAfterReopening() throws {
         var settings = ToolSettings()
-        settings.penStyle = .fountain
         settings.color = "#000000"
         settings.sharpness = 0
-        for width in PenWidthModel.penPresets {
-            settings.width = width
-            let live = InkBuilder.liveStrokes(line(), settings: settings, creationDate: Date(), seed: 42)
-            let saved = try PKDrawing(data: PKDrawing(strokes: live).dataRepresentation())
-            let stroke = try XCTUnwrap(saved.strokes.first)
-            XCTAssertEqual(stroke.ink.inkType, .pen)
-            let preview = try XCTUnwrap(LiveStrokePreviewView.outline(stroke).first)
-            XCTAssertGreaterThanOrEqual(preview.width, 0.49)
-            let pixels = try raster(saved)
-            var coverage = 0
-            for i in stride(from: 3, to: pixels.count, by: 4) { coverage += Int(pixels[i]) }
-            // A 200 pt horizontal stroke must retain a substantial part of its width.
-            XCTAssertGreaterThan(CGFloat(coverage) / (255 * 200), preview.width * 0.4)
+        let samples = line(force: 0.02).map { point -> InkSample in
+            var p = point
+            p.measuredPressure = true
+            return p
+        }
+        for style in [PenStyle.fountain, .brush] {
+            settings.penStyle = style
+            for width in PenWidthModel.penPresets {
+                settings.width = width
+                let live = InkBuilder.liveStrokes(samples, settings: settings, creationDate: Date(), seed: 42)
+                let preview = try XCTUnwrap(LiveStrokePreviewView.outline(try XCTUnwrap(live.first)).first)
+                XCTAssertGreaterThanOrEqual(preview.width, width >= 1 ? 0.89 : 0.59)
+                let saved = try PKDrawing(data: PKDrawing(strokes: live).dataRepresentation())
+                let stroke = try XCTUnwrap(saved.strokes.first)
+                XCTAssertEqual(stroke.ink.inkType, .pen)
+                let pixels = try raster(saved)
+                var coverage = 0
+                for i in stride(from: 3, to: pixels.count, by: 4) { coverage += Int(pixels[i]) }
+                // Compare rasterized area to the 200 pt horizontal preview.
+                let renderedWidth = CGFloat(coverage) / 51000
+                XCTAssertGreaterThan(renderedWidth, preview.width * 0.4, "\(style) at \(width) pt")
+            }
         }
     }
 
