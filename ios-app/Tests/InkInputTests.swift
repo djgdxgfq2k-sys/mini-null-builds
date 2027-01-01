@@ -172,7 +172,17 @@ import UIKit
         view.inkInput.updateEstimate(InkSample(point: .zero, time: 0, force: 0.9, estimateID: 1))
         view.inkInput.updateEstimate(InkSample(point: CGPoint(x: 30, y: 30), time: 1, force: 0.9, estimateID: 2))
         XCTAssertEqual(try XCTUnwrap(coordinator.drawing.strokes.first?.path.first?.force), 0.9, accuracy: 0.001)
-        XCTAssertGreaterThan(coordinator.drawing.strokes.first?.path.first?.size.width ?? 0, 10)
+        // The calibrated footprint includes the brush falloff. Measure the painted
+        // cross-section through the middle of this 45-degree stroke in page points.
+        let pixels = try raster(coordinator.drawing)
+        func rowAlpha(_ y: Int) -> Int {
+            var sum = 0
+            for x in 0..<40 { sum += Int(pixels[(y * 240 + x) * 4 + 3]) }
+            return sum
+        }
+        let alpha = max(rowAlpha(15), rowAlpha(99 - 15))
+        let visibleWidth = CGFloat(alpha) / (255 * CGFloat(2).squareRoot())
+        XCTAssertGreaterThan(visibleWidth, 10, "The corrected pressure should widen the 10 pt nib")
         view.inkInput.beginStroke(InkSample(point: CGPoint(x: 40, y: 40), time: 2))
         var deferred = false; commands.afterInput { deferred = true }; await drained()
         XCTAssertFalse(deferred); XCTAssertTrue(coordinator.usingTool)
@@ -250,6 +260,7 @@ import UIKit
                 for i in stride(from: 3, to: pixels.count, by: 4) { coverage += Int(pixels[i]) }
                 // Compare rasterized area to the 200 pt horizontal preview.
                 let renderedWidth = CGFloat(coverage) / 51000
+                XCTAssertLessThan(renderedWidth, preview.width * 1.6, "\(style) at \(width) pt")
                 XCTAssertGreaterThan(renderedWidth, preview.width * 0.4, "\(style) at \(width) pt")
             }
         }
