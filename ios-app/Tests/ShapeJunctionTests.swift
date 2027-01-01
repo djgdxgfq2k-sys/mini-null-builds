@@ -98,11 +98,16 @@ import PencilKit
     func testMultipleBranchesKeepTheirOrderAndArrowIndices() {
         var axis = line(20, 100, 220, 100)
         axis.arrowTips = [1]
-        let branches = (1...8).reversed().map { line(CGFloat($0 * 20 + 20), 100, CGFloat($0 * 20 + 20), 150) }
-        let joined = ShapeJunctions.insertingBranches(in: [axis] + branches)
+        var branches: [PageShape] = []
+        for index in (1...8).reversed() {
+            let x: CGFloat = CGFloat(index * 20 + 20)
+            branches.append(line(x, 100, x, 150))
+        }
+        let joined: [PageShape] = ShapeJunctions.insertingBranches(in: [axis] + branches)
         XCTAssertEqual(joined[0].arrowTips, [9])
         XCTAssertEqual(joined[0].editableVertexHandles.count, 10)
-        XCTAssertEqual(joined[0].cgPoints.map(\.x), joined[0].cgPoints.map(\.x).sorted())
+        let xPositions: [CGFloat] = joined[0].cgPoints.map { $0.x }
+        XCTAssertEqual(xPositions, xPositions.sorted())
         XCTAssertEqual(ShapeJunctions.insertingBranches(in: joined), joined)
     }
 
