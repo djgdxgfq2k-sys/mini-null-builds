@@ -65,14 +65,17 @@ extension LassoSelectionView {
         let ink = LassoSelection.selected(original, indices)
         let box = ink.bounds
         guard !box.isEmpty, !box.isInfinite else { return }
-        let view = FormulaCorrection(ink: ink) { [weak self] value in
+        let apply: (String) -> Bool = { [weak self] value in
             guard let self, self.isUserInteractionEnabled, self.window != nil, self.selection == indices,
                   let commit = self.commit, let commitTexts = self.commitTexts, let boxes = self.textsProvider?(),
                   self.drawing?().dataRepresentation() == original.dataRepresentation() else { return false }
-            let width = min(max(box.width, CGFloat(value.count) * 11 + 16), max(40, self.bounds.width - box.minX))
-            let rows = ceil((CGFloat(value.count) * 11 + 16) / width)
-            let text = TextBox(text: value, x: box.minX, y: box.minY, width: width,
-                               height: max(box.height, 26 * rows + 16), fontSize: 17, fontName: "mono")
+            let textWidth: CGFloat = CGFloat(value.count) * 11 + 16
+            let availableWidth: CGFloat = max(40, self.bounds.width - box.minX)
+            let width: CGFloat = min(max(box.width, textWidth), availableWidth)
+            let rows: CGFloat = ceil(textWidth / width)
+            let height: CGFloat = max(box.height, 26 * rows + 16)
+            let text = TextBox(text: value, x: Double(box.minX), y: Double(box.minY), width: Double(width),
+                               height: Double(height), fontSize: 17, fontName: "mono")
             self.beginUndoGroup?()
             defer { self.endUndoGroup?() }
             commitTexts(boxes + [text])
@@ -80,8 +83,9 @@ extension LassoSelectionView {
             self.clearSelection()
             return true
         }
+        let view = FormulaCorrection(ink: ink, apply: apply)
         let controller = UIHostingController(rootView: view)
-        controller.modalPresentationStyle = .formSheet
+        controller.modalPresentationStyle = UIModalPresentationStyle.formSheet
         presenter.present(controller, animated: true)
     }
 }

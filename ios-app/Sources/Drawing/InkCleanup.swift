@@ -9,21 +9,36 @@ enum InkCleanup {
             let points = Array(stroke.path)
             guard points.count > 2, stroke.mask == nil, stroke.ink.inkType != .marker else { continue }
             let start = points[0].location, end = points[points.count - 1].location
-            let dx = end.x - start.x, dy = end.y - start.y
-            let length = hypot(dx, dy)
-            let straight = length > 18 && points.allSatisfy {
-                abs(($0.location.x - start.x) * dy - ($0.location.y - start.y) * dx) < length * 1.4
+            let dx: CGFloat = end.x - start.x
+            let dy: CGFloat = end.y - start.y
+            let length: CGFloat = hypot(dx, dy)
+            let tolerance: CGFloat = length * 1.4
+            let straight = length > 18 && points.allSatisfy { sample in
+                let offsetX: CGFloat = sample.location.x - start.x
+                let offsetY: CGFloat = sample.location.y - start.y
+                let cross: CGFloat = offsetX * dy - offsetY * dx
+                return abs(cross) < tolerance
             }
             let controls = points.enumerated().map { i, sample -> PKStrokePoint in
                 guard i > 0, i < points.count - 1 else { return sample }
                 let a = points[i-1].location, b = points[i+1].location, p = sample.location
                 let location: CGPoint
                 if straight {
-                    let t = ((p.x - start.x) * dx + (p.y - start.y) * dy) / (length * length)
+                    let offsetX: CGFloat = p.x - start.x
+                    let offsetY: CGFloat = p.y - start.y
+                    let projection: CGFloat = offsetX * dx + offsetY * dy
+                    let t: CGFloat = projection / (length * length)
                     location = CGPoint(x: start.x + t * dx, y: start.y + t * dy)
                 } else {
-                    guard (p.x-a.x)*(b.x-p.x) + (p.y-a.y)*(b.y-p.y) > 0 else { return sample }
-                    location = CGPoint(x: p.x + 0.16 * (a.x + b.x - 2*p.x), y: p.y + 0.16 * (a.y + b.y - 2*p.y))
+                    let ax: CGFloat = p.x - a.x
+                    let ay: CGFloat = p.y - a.y
+                    let bx: CGFloat = b.x - p.x
+                    let by: CGFloat = b.y - p.y
+                    let dot: CGFloat = ax * bx + ay * by
+                    guard dot > 0 else { return sample }
+                    let smoothX: CGFloat = (a.x + b.x - 2 * p.x) * 0.16
+                    let smoothY: CGFloat = (a.y + b.y - 2 * p.y) * 0.16
+                    location = CGPoint(x: p.x + smoothX, y: p.y + smoothY)
                 }
                 return PKStrokePoint(location: location, timeOffset: sample.timeOffset, size: sample.size,
                     opacity: sample.opacity, force: sample.force, azimuth: sample.azimuth, altitude: sample.altitude)

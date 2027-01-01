@@ -14,8 +14,10 @@ struct LessonDigest {
     private static let stop: Set<String> = ["durch","diese","dieser","dieses","unter","einer","eines","wurde","werden","haben","gleich","sowie","aufgabe","aufgaben","bestimme","berechne","beschreibe","erkläre","folgende","welche","welcher","dabei","einen","nicht","weiter","seite","beispiel","lösung","beispiele","hausaufgabe","arbeitsblatt","schreibe","einfach","beiden","diesem","liegt","finde","thema","wieder","dafür","sollen","daraus","mithilfe","andere","ergebnis","nenne"]
 
     static func terms(_ text: String) -> Set<String> {
-        Set(text.lowercased().split(whereSeparator: { !$0.isLetter })
-            .filter { $0.count >= 5 && $0.count <= 45 }.map(String.init).filter { !stop.contains($0) })
+        let characters: [Character] = Array(text.lowercased())
+        let words = characters.split(whereSeparator: { (character: Character) -> Bool in !character.isLetter })
+        let retained: [String] = words.filter { (5...45).contains($0.count) }.map { String($0) }
+        return Set(retained.filter { !stop.contains($0) })
     }
 
     init(sources: [StudyPage], book: String, page: String, transcript raw: String) {
