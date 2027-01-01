@@ -371,12 +371,17 @@ private struct PopoverHarness: View {
             if let old = change.oldValue?.width, let new = change.newValue?.width, old != new { widths.seen.append("\(new)") }
         }
         defer { observation.invalidate() }
+        let initialWidth = viewport.bounds.width
         requests.send(.pages)
+        try await wait { widths.seen.count >= 1 && viewport.bounds.width < initialWidth }
+        // Observe through the transition, not just its first layout on a slow host.
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertEqual(widths.seen.count, 1, "opening: \(widths.seen)")
         requests.send(nil)
+        try await wait { widths.seen.count >= 2 && abs(viewport.bounds.width - initialWidth) < 1 }
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertEqual(widths.seen.count, 2, "closing: \(widths.seen)")
+        XCTAssertEqual(viewport.bounds.width, initialWidth, accuracy: 1)
     }
 
     private func canvas(in view: UIView) -> NotebookViewport? {

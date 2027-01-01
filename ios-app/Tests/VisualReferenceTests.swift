@@ -368,10 +368,15 @@ import PDFKit
         let root = AnyView(view.preferredColorScheme(.dark))
         let host = UIHostingController(rootView: topInset == 0 ? AnyView(root.ignoresSafeArea()) : root)
         host.overrideUserInterfaceStyle = .dark
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        // Attach the presentation window to the scene before making it visible.
+        let window: UIWindow
+        if wholeWindow, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: size)
+        } else {
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        }
         window.rootViewController = host; window.makeKeyAndVisible()
-        // A popover is only presented from a window that belongs to the app's scene.
-        if wholeWindow { window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first }
         host.view.frame = window.bounds; host.view.setNeedsLayout(); host.view.layoutIfNeeded()
         host.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, topInset - host.view.safeAreaInsets.top), left: 0, bottom: 0, right: 0)
         host.view.setNeedsLayout(); host.view.layoutIfNeeded()
@@ -387,9 +392,19 @@ import PDFKit
         }
         let format = UIGraphicsImageRendererFormat(); format.scale = 2
         // A window snapshot is blank in the test host, so a popover is drawn over the editor by hand.
+        if wholeWindow {
+            // Wait for the real presentation rather than assuming a fixed deadline.
+            for _ in 0..<200 {
+                if let popover = host.presentedViewController as? GoodnotesPopoverHost,
+                   !popover.isBeingPresented, popover.phase == .open { break }
+                try? await Task.sleep(for: .milliseconds(50))
+                host.view.layoutIfNeeded()
+            }
+        }
         let presented: UIViewController? = host.presentedViewController
         if wholeWindow {
             XCTAssertTrue(presented?.presentationController is UIPopoverPresentationController, "No popover presented: \(name)")
+            XCTAssertEqual((presented as? GoodnotesPopoverHost)?.phase, .open, "Popover animation incomplete: \(name)")
         }
         let surface: UIView = wholeWindow ? host.view! : (presented?.view ?? host.view!)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in

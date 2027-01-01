@@ -30,11 +30,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: XcodeGen installieren
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install xcodegen
+      - name: XcodeGen installieren (v2.49.1, verifiziert)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen-2.49.1.zip"
+          extract="$RUNNER_TEMP/xcodegen-2.49.1"
+          prefix="$RUNNER_TEMP/xcodegen-prefix"
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 15 --max-time 120 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$archive"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $archive" | shasum -a 256 -c -
+          mkdir -p "$extract" "$prefix"
+          unzip -q "$archive" -d "$extract"
+          bash "$extract/xcodegen/install.sh" "$prefix"
+          "$prefix/bin/xcodegen" --version
+          echo "$prefix/bin" >> "$GITHUB_PATH"
 
       - name: Xcode-Version anzeigen
         run: xcodebuild -version
@@ -45,6 +54,19 @@ jobs:
         run: |
           mkdir -p Resources/OriginalAssets
           xcodegen generate
+
+      - name: Swift-Pakete auflösen (Netzwerk-Retry)
+        working-directory: ios-app
+        run: |
+          set -euo pipefail
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if xcodebuild -resolvePackageDependencies -project NullMini.xcodeproj -scheme NullMini \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/NullMiniPackages"; then
+              exit 0
+            fi
+          done
+          exit 74
 
       - name: Release-Build für iOS-Geräte (unsigniert)
         working-directory: ios-app
@@ -58,6 +80,7 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/NullMiniPackages" \
             NULLMINI_SERVER_HOST="$SERVER_HOST" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -130,11 +153,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: XcodeGen installieren
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install xcodegen
+      - name: XcodeGen installieren (v2.49.1, verifiziert)
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen-2.49.1.zip"
+          extract="$RUNNER_TEMP/xcodegen-2.49.1"
+          prefix="$RUNNER_TEMP/xcodegen-prefix"
+          curl --fail --location --retry 4 --retry-all-errors --connect-timeout 15 --max-time 120 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$archive"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $archive" | shasum -a 256 -c -
+          mkdir -p "$extract" "$prefix"
+          unzip -q "$archive" -d "$extract"
+          bash "$extract/xcodegen/install.sh" "$prefix"
+          "$prefix/bin/xcodegen" --version
+          echo "$prefix/bin" >> "$GITHUB_PATH"
 
       - name: Xcode-Version anzeigen
         run: xcodebuild -version
@@ -145,6 +177,19 @@ jobs:
         run: |
           mkdir -p Resources/OriginalAssets
           xcodegen generate
+
+      - name: Swift-Pakete auflösen (Netzwerk-Retry)
+        working-directory: ios-app
+        run: |
+          set -euo pipefail
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if xcodebuild -resolvePackageDependencies -project NullMini.xcodeproj -scheme NullMini \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/NullMiniPackages"; then
+              exit 0
+            fi
+          done
+          exit 74
 
       # Echter App-Code auf einem iPad-Simulator: Server-Paket entpacken, installieren, Striche prüfen.
       # A failing simulator job keeps the entire workflow red even when the device IPA is ready.
@@ -159,6 +204,7 @@ jobs:
             -scheme NullMiniReleaseValidation \
             -destination "id=$UDID" \
             -derivedDataPath build-tests \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/NullMiniPackages" \
             -resultBundlePath build-tests/ReferenceChecks.xcresult \
             CODE_SIGNING_ALLOWED=NO \
             test 2>&1 | tee xcodebuild-test.log | grep -E "error:|Test Case|Executed|TEST (SUCCEEDED|FAILED)"
