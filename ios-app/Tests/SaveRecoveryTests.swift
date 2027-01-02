@@ -135,6 +135,80 @@ import PencilKit
         XCTAssertEqual(LibraryStore(root: root).items.filter { $0.id == orphan.id }.count, 1)
     }
 
+    func testRecoveryReplaysOnlyRealLayerFilesIncludingHiddenLayers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        var book = try XCTUnwrap(store.add(title: "Layers"))
+        let layer = DrawingLayer(id: UUID(), name: "Notes", visible: false)
+        book.pages[0].layers = [DrawingLayer(), layer]
+        store.update(book)
+        let page = book.pages[0]
+        let key = page.layerKey(layer)
+        let drawing = ink(37).dataRepresentation()
+        let journal = try SaveRecovery.Pending(book: book.id, name: key + ".drawing", base: nil,
+                                               contents: drawing).stage(in: root)
+        let ghost = page.id + "-layer-" + UUID().uuidString + ".drawing"
+        let orphan = try SaveRecovery.Pending(book: book.id, name: ghost, base: nil,
+                                              contents: drawing).stage(in: root)
+        let directory = store.directory(book.id)
+        let warnings = try SaveRecovery.recover(root: root)
+        XCTAssertEqual(warnings.count, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent(ghost).path))
+        XCTAssertEqual(try Data(contentsOf: DrawingDisk.url(directory, key)), drawing)
+        XCTAssertTrue(try DrawingDisk.load(directory, page.id).strokes.isEmpty)
+        XCTAssertFalse(SaveRecovery.Pending.belongs(page.id + ".foreign.drawing", to: book))
+    }
+
+    func testConflictingLayerEditPreservedSeparatelyFromCurrentInk() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        var book = try XCTUnwrap(store.add(title: "Layer history"))
+        let layer = DrawingLayer(id: UUID())
+        book.pages[0].layers = [DrawingLayer(), layer]
+        store.update(book)
+        let key = book.pages[0].layerKey(layer)
+        let url = DrawingDisk.url(store.directory(book.id), key)
+        let writer = PageFileWriter(url, opening: .success(nil))
+        let newer = ink(36).dataRepresentation(), other = ink(74).dataRepresentation()
+        try PageFileWriter(url).write(newer)
+        XCTAssertThrowsError(try writer.write(other)) { XCTAssertTrue($0 is PreservedEdit) }
+        let version = try XCTUnwrap(NotebookHistory.versions(book.id, root: root).first)
+        XCTAssertEqual(version.reason, .recovery)
+        let directory = NotebookHistory.files(version, root: root)
+        XCTAssertEqual(try Data(contentsOf: DrawingDisk.url(directory, key)), other)
+        XCTAssertEqual(try Data(contentsOf: url), newer)
+    }
+
+    func testLayerChangeWaitsForUnwrittenTextAndRetries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let commands = CanvasCommands()
+        let notebook = NotebookViewport(directory: root, commands: commands)
+        notebook.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
+        var page = NotebookPage()
+        let layer = DrawingLayer(id: UUID())
+        page.layers = [DrawingLayer(), layer]
+        notebook.synchronize(pages: [page], settings: ToolSettings(), selected: 0)
+        let first = try XCTUnwrap(notebook.coordinator(for: page.id))
+        let view = try XCTUnwrap(first.viewport)
+        let url = root.appendingPathComponent(page.id + ".texts.json")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        view.replaceTextsDirectly([TextBox(text: "Keep me", x: 10, y: 10, width: 160, height: 50)])
+        page.activeLayer = layer.id
+        notebook.synchronize(pages: [page], settings: ToolSettings(), selected: 0)
+        XCTAssertTrue(first === notebook.coordinator(for: page.id))
+        try FileManager.default.removeItem(at: url)
+        notebook.synchronize(pages: [page], settings: ToolSettings(), selected: 0)
+        XCTAssertFalse(first === notebook.coordinator(for: page.id))
+        let texts = try JSONDecoder().decode([TextBox].self, from: Data(contentsOf: url))
+        XCTAssertEqual(texts.first?.text, "Keep me")
+    }
+
     func testStaleLibraryStoreCannotOverwriteNewerIndex() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

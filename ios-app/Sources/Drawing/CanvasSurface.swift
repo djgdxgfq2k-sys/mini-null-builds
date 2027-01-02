@@ -347,7 +347,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         context.coordinator.configure(settings)
     }
     static func dismantleUIView(_ view: PageViewport, coordinator: Coordinator) {
-        view.endEditing(true); view.textChrome.activeBox = nil; coordinator.finishHeldShape(); view.inkInput.finishPendingStroke(); coordinator.persist(force: false); view.canvas.delegate = nil
+        _ = coordinator.checkpoint(); view.textChrome.activeBox = nil; view.canvas.delegate = nil
     }
 
     @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate, UIScrollViewDelegate {
@@ -370,6 +370,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             if failed { throw NotebookError.invalid("Nicht alle Änderungen konnten gesichert werden. Prüfe den Versionsverlauf.") }
         }
         private var saveGeneration = 0
+        private var autosaveInFlight = false
         private let persistenceQueue = DispatchQueue(label: "studio.nullmini.page-save", qos: .utility)
         private(set) var usingTool = false
         private var queued: [() -> Void] = []
@@ -404,12 +405,17 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         var onActivate: (() -> Void)?
         init(page: NotebookPage, directory: URL, commands: CanvasCommands) {
             self.page = page; self.directory = directory; self.commands = commands
-            inkWriter = PageFileWriter(DrawingDisk.url(directory, page.drawingKey))
+            let file = DrawingDisk.url(directory, page.drawingKey)
+            // Use one read for both the optimistic revision and the displayed ink.
+            let opening: Result<Data?, Error> = Result { try SaveRecovery.read(file) }
+            inkWriter = PageFileWriter(file, opening: opening)
             super.init()
             Self.sessions.add(self)
             writable = page.canDraw
             // Smoothed once before the canvas and any undo history see it; not a change that needs saving.
-            do { drawing = try InkSmoothing.smoothed(DrawingDisk.load(directory, page.drawingKey)) }
+            do {
+                if let data = try opening.get() { drawing = InkSmoothing.smoothed(try PKDrawing(data: data)) }
+            }
             catch { writable = false; DispatchQueue.main.async { commands.reportError("Gespeicherte Zeichnung konnte nicht geladen werden. Sie wird nicht überschrieben: \(error.localizedDescription)") } }
             needsSave = false
             // Debounced saves must not be lost if the app is suspended or killed from the app switcher.
@@ -420,7 +426,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             NotificationCenter.default.removeObserver(self)
         }
         @objc private func resignActive() { _ = checkpoint() }
-        private func checkpoint() -> Bool {
+        func checkpoint() -> Bool {
             finishHeldShape()
             viewport?.endEditing(true)
             viewport?.inkInput.finishPendingStroke()
@@ -1082,6 +1088,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             guard writable else { return true }
             guard force || needsSave else { return true }
             saveGeneration += 1
+            autosaveInFlight = false
             let snapshot = drawing, writer = inkWriter
             do { try persistenceQueue.sync { try writer.write(snapshot.dataRepresentation()) }; needsSave = false; return true }
             catch let conflict as PreservedEdit {
@@ -1093,7 +1100,10 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         }
         private func autosave() {
             pendingPersist = nil
-            guard writable, needsSave else { return }
+            // At most one background snapshot per page. Completion picks up
+            // the newest revision, even if several strokes arrived during I/O.
+            guard writable, needsSave, !autosaveInFlight else { return }
+            autosaveInFlight = true
             saveGeneration += 1
             let save = saveGeneration, revision = drawingGeneration
             let snapshot = drawing, writer = inkWriter
@@ -1101,11 +1111,16 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
                 let result = Result { try writer.write(snapshot.dataRepresentation()) }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.saveGeneration == save else { return }
+                    self.autosaveInFlight = false
+                    if self.drawingGeneration != revision {
+                        self.schedulePersist()
+                        return
+                    }
                     switch result {
-                    case .success: if self.drawingGeneration == revision { self.needsSave = false }
+                    case .success: self.needsSave = false
                     case .failure(let error):
                         if error is PreservedEdit {
-                            if self.drawingGeneration == revision { self.needsSave = false }
+                            self.needsSave = false
                             self.commands?.reportError(error.localizedDescription)
                             return
                         }

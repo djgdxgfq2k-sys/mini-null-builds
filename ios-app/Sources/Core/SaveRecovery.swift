@@ -58,10 +58,24 @@ enum SaveRecovery {
             else { _ = try JSONDecoder().decode(ErasedOriginalMask.self, from: contents) }
         }
 
+        static let suffixes = [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"]
+
+        // A layer uses its own drawing key, also when hidden or on a deleted page.
+        // Match the exact key so a removed layer never recreates orphaned files.
+        static func belongs(_ name: String, to item: LibraryItem) -> Bool {
+            guard let suffix = suffixes.first(where: { name.hasSuffix($0) }) else { return false }
+            let key = String(name.dropLast(suffix.count))
+            return (item.pages + (item.deletedPages ?? [])).contains { page in
+                if key == page.id { return true }
+                guard suffix != ".erased-original.json", key.hasPrefix(page.id + "-layer-") else { return false }
+                return page.stackLayers.contains { $0.id != nil && page.layerKey($0) == key }
+            }
+        }
+
         static func validTarget(book: String?, name: String) -> Bool {
             guard let book else { return name == "library.json" }
             return SaveRecovery.validLeaf(book) && SaveRecovery.validLeaf(name) &&
-                [".drawing", ".texts.json", ".images.json", ".shapes.json", ".erased-original.json"].contains { name.hasSuffix($0) }
+                suffixes.contains { name.hasSuffix($0) }
         }
     }
 
@@ -153,11 +167,17 @@ enum SaveRecovery {
                 try fm.removeItem(at: file)
             }
             try NotebookHistory.recoverRestore(root: root)
+            // Parse the recovered index once for the whole journal.
+            var books: [String: LibraryItem] = [:]
+            if records.contains(where: { $0.1.book != nil }), let data = try read(index) {
+                for book in try JSONDecoder().decode([LibraryItem].self, from: data) where !book.folder {
+                    if books[book.id] == nil { books[book.id] = book }
+                }
+            }
             for (file, entry) in records {
                 guard let id = entry.book else { continue }
                 let destination = root.appendingPathComponent(id).appendingPathComponent(entry.name)
-                guard let item = try item(id, root: root),
-                      (item.pages + (item.deletedPages ?? [])).contains(where: { entry.name.hasPrefix($0.id + ".") }),
+                guard let item = books[id], Pending.belongs(entry.name, to: item),
                       fm.fileExists(atPath: destination.deletingLastPathComponent().path) else {
                     warnings.append("Eine Sicherung ohne zugehörige Seite wurde aufbewahrt.")
                     continue
@@ -196,9 +216,13 @@ final class PageFileWriter: @unchecked Sendable {
     private var unreadable = false
     private var lastConflict: Data?
 
-    init(_ url: URL) {
+    convenience init(_ url: URL) {
+        self.init(url, opening: Result { try SaveRecovery.read(url) })
+    }
+
+    init(_ url: URL, opening: Result<Data?, Error>) {
         self.url = url
-        do { expected = SaveRecovery.digest(try SaveRecovery.read(url)) }
+        do { expected = SaveRecovery.digest(try opening.get()) }
         catch { unreadable = true }
     }
 
@@ -214,7 +238,7 @@ final class PageFileWriter: @unchecked Sendable {
             guard SaveRecovery.digest(current) == expected else {
                 if revision == lastConflict { throw PreservedEdit() }
                 guard let item = try SaveRecovery.item(book, root: root),
-                      (item.pages + (item.deletedPages ?? [])).contains(where: { url.lastPathComponent.hasPrefix($0.id + ".") }) else {
+                      SaveRecovery.Pending.belongs(url.lastPathComponent, to: item) else {
                     throw NotebookError.invalid("Datei wurde außerhalb dieser Seite geändert.")
                 }
                 try NotebookHistory.capture(item, root: root, reason: .recovery, overlay: (url.lastPathComponent, data))

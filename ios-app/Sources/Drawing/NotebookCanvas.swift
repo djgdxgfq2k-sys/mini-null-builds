@@ -430,8 +430,6 @@ private final class InfiniteWhiteboardPatternView: UIView {
         changingLayout = true
         defer { changingLayout = false }
         let flowChanged = modeChanged || settings.horizontalPaging != currentSettings.horizontalPaging
-        self.isInfiniteWhiteboard = isInfiniteWhiteboard
-        currentSettings = settings
         var layoutChanged = flowChanged
         var addedIDs: [String] = []
         if changed {
@@ -444,9 +442,15 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 guard let old = entries[page.id]?.page else { return nil }
                 return old.layers != page.layers || old.activeLayer != page.activeLayer ? page.id : nil
             })
+            let leaving = entries.keys.filter { !ids.contains($0) || changedLayers.contains($0) }
+            // Refuse the whole replacement if any outgoing page still has
+            // uncommitted changes. A later synchronize can safely retry.
+            for id in leaving {
+                if let entry = entries[id], !entry.coordinator.checkpoint() { return }
+            }
             if !changedLayers.isEmpty { retainedRange = nil }
-            for id in Array(entries.keys) where !ids.contains(id) || changedLayers.contains(id) {
-                if let entry = entries.removeValue(forKey: id) { entry.coordinator.finishHeldShape(); entry.viewport.endEditing(true); entry.coordinator.persist(force: false); entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
+            for id in leaving {
+                if let entry = entries.removeValue(forKey: id) { entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview() }
                 whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
             }
             for id in Array(placeholders.keys) where !ids.contains(id) { placeholders.removeValue(forKey: id)?.removeFromSuperview() }
@@ -459,6 +463,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 let start = min(activePages.count, max(0, selected - 3))
                 PaperView.prewarm(Array(activePages.dropFirst(start).prefix(12)), directory: directory)
             }
+            self.isInfiniteWhiteboard = isInfiniteWhiteboard
             self.pages = activePages
             if isInfiniteWhiteboard, let board = activePages.first {
                 if boardChanged || whiteboardLogicalSize.width <= 0 || whiteboardLogicalSize.height <= 0 {
@@ -492,6 +497,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
                 }
             }
         }
+        currentSettings = settings
         configureFingerInput(inputPreferences.state)
         if isInfiniteWhiteboard {
             scroll.alwaysBounceVertical = true
@@ -602,8 +608,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
         for id in Array(entries.keys) where !wanted.contains(id) {
             guard let entry = entries[id] else { continue }
             guard !entry.coordinator.usingTool else { retainedRange = nil; continue }
-            entry.viewport.endEditing(true)
-            guard entry.coordinator.persist(force: false) else { retainedRange = nil; continue }
+            guard entry.coordinator.checkpoint() else { retainedRange = nil; continue }
             entry.viewport.canvas.delegate = nil; entry.viewport.content.removeFromSuperview(); entries.removeValue(forKey: id)
             whiteboardPatterns.removeValue(forKey: id)?.removeFromSuperview()
         }
@@ -1178,12 +1183,7 @@ private final class InfiniteWhiteboardPatternView: UIView {
     func coordinator(for pageID: String) -> CanvasSurface.Coordinator? { entries[pageID]?.coordinator }
     func flush() {
         saveReadingPosition()
-        for entry in entries.values {
-            entry.coordinator.finishHeldShape()
-            entry.viewport.endEditing(true)
-            entry.viewport.inkInput.finishPendingStroke()
-            entry.coordinator.persist(force: false)
-        }
+        for entry in entries.values { _ = entry.coordinator.checkpoint() }
     }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { stack }
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
