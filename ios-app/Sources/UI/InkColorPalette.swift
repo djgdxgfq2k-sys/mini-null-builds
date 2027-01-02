@@ -152,6 +152,8 @@ enum InkColorSlots {
     private let width: CGFloat
     @Binding private var paletteOpen: Bool
     /// Closes the row's popovers and runs the action once they are gone.
+    private let dismissRow: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let present: (@escaping @MainActor () -> Void) -> Void
     @State private var slots: [String]
     /// The slot last tapped; tells two slots of the same colour apart.
@@ -159,9 +161,9 @@ enum InkColorSlots {
     /// The swatch the palette hangs on: it stays put while the palette changes the colour.
     @State private var paletteAnchor: Int?
 
-    init(settings: Binding<ToolSettings>, isTape: Bool, width: CGFloat, paletteOpen: Binding<Bool>, present: @escaping (@escaping @MainActor () -> Void) -> Void) {
+    init(settings: Binding<ToolSettings>, isTape: Bool, width: CGFloat, paletteOpen: Binding<Bool>, dismissRow: @escaping () -> Void, present: @escaping (@escaping @MainActor () -> Void) -> Void) {
         _settings = settings; _paletteOpen = paletteOpen
-        self.isTape = isTape; self.width = width; self.present = present
+        self.isTape = isTape; self.width = width; self.dismissRow = dismissRow; self.present = present
         let tool = settings.wrappedValue.tool
         let slotKey = InkColorSlots.key(tool, tape: isTape)
         key = slotKey
@@ -184,11 +186,15 @@ enum InkColorSlots {
                     ForEach(Array(slots.enumerated()), id: \.offset) { index, color in
                         swatch(index, color: color).id(index)
                     }
-                }
+                }.scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
             .frame(width: width, height: 44)
-            .onAppear {
-                if let index = selectedIndex, CGFloat(index) * 44 >= width { proxy.scrollTo(index, anchor: .trailing) }
+            .onAppear { revealSelection(proxy, animated: false) }
+            .onChange(of: width) { _, _ in revealSelection(proxy, animated: false) }
+            .onChange(of: selectedIndex) { _, _ in revealSelection(proxy, animated: true) }
+            .onChange(of: paletteOpen) { _, open in
+                if !open { revealSelection(proxy, animated: true) }
             }
         }
         .onChange(of: active) { old, new in
@@ -199,6 +205,12 @@ enum InkColorSlots {
         }
     }
 
+    private func revealSelection(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard !paletteOpen, let index = selectedIndex else { return }
+        // No explicit anchor means scroll only far enough to reveal the whole slot.
+        withAnimation(animated && !reduceMotion ? EditorMotion.selection : nil) { proxy.scrollTo(index) }
+    }
+
     private func swatch(_ index: Int, color: String) -> some View {
         let selected: Bool = selectedIndex == index
         let shown = Binding<Bool>(get: { paletteAnchor == index && paletteOpen && !isTape }, set: { if !$0 && paletteAnchor == index { paletteOpen = false } })
@@ -207,7 +219,7 @@ enum InkColorSlots {
                 .frame(width: 44, height: 44)
         }
         .accessibilityLabel("Farbe \(color)")
-        .accessibilityHint(selected ? "Öffnet die Farbpalette" : "")
+        .accessibilityHint(selected && !isTape ? (paletteOpen ? "Schließt die Farbpalette" : "Öffnet die Farbpalette") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .goodnotesPopover(isPresented: shown) {
             InkColorPalette(settings: $settings, removeSlot: { removeSlot(index) })
@@ -234,12 +246,14 @@ enum InkColorSlots {
     private func tap(_ index: Int, color: String, selected: Bool) {
         if selected {
             guard !isTape else { return }
+            if paletteOpen && paletteAnchor == index { dismissRow(); return }
             picked = index
             present {
                 paletteAnchor = index
                 paletteOpen = true
             }
         } else {
+            dismissRow()
             picked = index
             if isTape { settings.tapeColor = color } else { settings.color = color }
         }

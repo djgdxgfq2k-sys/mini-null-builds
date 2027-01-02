@@ -756,6 +756,19 @@ extension View {
 
 // MARK: - Pages inside one popover
 
+enum PopoverBackSwipe {
+    static func progress(_ translation: CGSize, rtl: Bool) -> CGFloat {
+        let travel = rtl ? -translation.width : translation.width
+        guard travel > 1.5 * abs(translation.height) else { return 0 }
+        return min(1, max(0, travel / 88))
+    }
+
+    static func shouldReturn(_ drag: CGSize, predicted: CGSize, rtl: Bool) -> Bool {
+        let actual = progress(drag, rtl: rtl)
+        return actual >= 0.75 || (actual >= 0.32 && progress(predicted, rtl: rtl) >= 1)
+    }
+}
+
 /// The original never stacks popovers: a detail page replaces the content of the same one.
 /// The root stays alive underneath, so going back finds its scroll position.
 struct PopoverPages<Page: Hashable, Root: View, Detail: View>: View {
@@ -763,6 +776,24 @@ struct PopoverPages<Page: Hashable, Root: View, Detail: View>: View {
     let root: Root
     let detail: (Page) -> Detail
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Environment(\.layoutDirection) private var direction
+    @GestureState private var swipe: CGFloat = 0
+
+    // Restrict navigation to the margin so sliders keep their drag gestures.
+    private var backEdge: some View {
+        Color.clear.frame(width: 16)
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+            .gesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                .updating($swipe) { value, state, _ in
+                    state = PopoverBackSwipe.progress(value.translation, rtl: direction == .rightToLeft)
+                }
+                .onEnded { value in
+                    if PopoverBackSwipe.shouldReturn(value.translation, predicted: value.predictedEndTranslation,
+                                                    rtl: direction == .rightToLeft) { page = nil }
+                })
+    }
 
     init(page: Binding<Page?>, root: Root, @ViewBuilder detail: @escaping (Page) -> Detail) {
         _page = page
@@ -774,8 +805,8 @@ struct PopoverPages<Page: Hashable, Root: View, Detail: View>: View {
         let atRoot: Bool = page == nil
         ActivePageLayout(active: atRoot ? 0 : 1) {
             root
-                .opacity(atRoot ? 1 : 0)
-                .offset(x: atRoot || reduceMotion ? 0 : -24)
+                .opacity(atRoot ? 1 : (reduceMotion ? 0 : Double(swipe)))
+                .offset(x: atRoot || reduceMotion ? 0 : (direction == .rightToLeft ? 24 : -24) * (1 - swipe))
                 .allowsHitTesting(atRoot)
                 .accessibilityHidden(!atRoot)
             ZStack(alignment: .topLeading) {
@@ -784,7 +815,11 @@ struct PopoverPages<Page: Hashable, Root: View, Detail: View>: View {
                         .overlay(alignment: .topLeading) {
                             PopoverBackButton { self.page = nil }.padding(.leading, 12).padding(.top, 10)
                         }
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.offset(x: 24).combined(with: .opacity))
+                        .opacity(reduceMotion ? 1 : 1 - Double(swipe) * 0.65)
+                        .offset(x: reduceMotion ? 0 : (direction == .rightToLeft ? -32 : 32) * swipe)
+                        .overlay(alignment: .leading) { backEdge.padding(.top, 60) }
+                        .accessibilityAction(.escape) { self.page = nil }
+                        .transition(reduceMotion ? .identity : AnyTransition.offset(x: direction == .rightToLeft ? -24 : 24).combined(with: .opacity))
                 }
             }
             .allowsHitTesting(!atRoot)

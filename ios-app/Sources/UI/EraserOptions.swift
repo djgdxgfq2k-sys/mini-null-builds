@@ -45,6 +45,7 @@ import SwiftUI
         .editorAnimation(EditorMotion.selection, value: settings.eraserSize)
         .frame(width: 362, height: 45).foregroundStyle(.white).buttonStyle(.solidPlain).clipped()
         .onChange(of: popoverEpoch) { _, _ in closeAll() }
+        .onDisappear { pending?.cancel() }
     }
 
     private func closeAll() {
@@ -66,7 +67,7 @@ import SwiftUI
 
     private func sizeButton(_ index: Int, label: String, art: CGFloat, slot: CGFloat) -> some View {
         let selected = settings.eraserSize == index
-        return Button { settings.eraserSize = index } label: {
+        return Button { closeAll(); settings.eraserSize = index } label: {
             ZStack {
                 sizeArt(index, selected: selected, size: art)
                     .id(selected)

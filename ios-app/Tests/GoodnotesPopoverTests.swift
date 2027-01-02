@@ -119,6 +119,19 @@ private struct PopoverHarness: View {
         return !host.isBeingPresented && !host.isBeingDismissed
     }
 
+    func testDetailBackSwipeRequiresIntentionalHorizontalMotion() {
+        let flick = CGSize(width: 34, height: 4)
+        let fast = CGSize(width: 104, height: 10)
+        XCTAssertTrue(PopoverBackSwipe.shouldReturn(flick, predicted: fast, rtl: false))
+        XCTAssertFalse(PopoverBackSwipe.shouldReturn(flick, predicted: flick, rtl: false))
+        XCTAssertFalse(PopoverBackSwipe.shouldReturn(fast, predicted: fast, rtl: true))
+        let vertical = CGSize(width: 72, height: 110)
+        XCTAssertFalse(PopoverBackSwipe.shouldReturn(vertical, predicted: fast, rtl: false))
+        XCTAssertFalse(PopoverBackSwipe.shouldReturn(CGSize(width: 12, height: 0), predicted: fast, rtl: false))
+        let back = CGSize(width: -74, height: 2)
+        XCTAssertTrue(PopoverBackSwipe.shouldReturn(back, predicted: back, rtl: true))
+    }
+
     func testBindingOpensAndClosesAndContentFollowsTheEnvironment() async throws {
         let model = PopoverModel(), environment = PopoverEnvironment(), log = PopoverLog()
         let window = try makeWindow(PopoverHarness(model: model, log: log).environmentObject(environment))

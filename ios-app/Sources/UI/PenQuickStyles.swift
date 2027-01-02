@@ -143,7 +143,7 @@ struct FloatingSubBarDivider: View {
             if layout.narrow { strokeButton } else { widthGroup }
             // Each tool's colours cross-fade on the same place.
             ZStack {
-                InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, present: present)
+                InkColorSlotRow(settings: $settings, isTape: tapeSelected, width: layout.colorsWidth, paletteOpen: $colorPopover, dismissRow: closeAll, present: present)
                     .id(InkColorSlots.key(settings.tool, tape: tapeSelected))
                     .transition(.opacity)
             }
@@ -153,6 +153,8 @@ struct FloatingSubBarDivider: View {
         .foregroundStyle(.white)
         .buttonStyle(.solidPlain)
         .onChange(of: popoverEpoch) { _, _ in closeAll() }
+        .onChange(of: layout.narrow) { _, _ in closeAll() }
+        .onDisappear { pending?.cancel() }
     }
 
     /// Closes this row's popovers and opens the next one as soon as UIKit allows it: one tap, not two.
@@ -252,7 +254,7 @@ struct FloatingSubBarDivider: View {
 
     private func tapTool(_ tool: EditorTool) {
         if isSelected(tool) {
-            if toolOptions { closeAll() } else { present { toolOptions = true } }
+            if toolOptions || optionsRequest.wrappedValue { closeAll() } else { present { toolOptions = true } }
         } else {
             closeAll()
             if tool == .marker { settings.tape = false }
@@ -319,7 +321,7 @@ struct FloatingSubBarDivider: View {
     private func widthButton(_ index: Int, width: CGFloat) -> some View {
         let currentWidth: CGFloat = tapeSelected ? settings.tapeWidth : settings.width
         let selected: Bool = abs(currentWidth - width) < 0.01
-        let shown = Binding<Bool>(get: { !tapeSelected && widthPopover == index }, set: { if !$0 { widthPopover = nil } })
+        let shown = Binding<Bool>(get: { !tapeSelected && widthPopover == index }, set: { if !$0 && widthPopover == index { widthPopover = nil } })
         return Button { tapWidth(index, width: width, selected: selected) } label: {
             widthGlyph(index: index)
                 .frame(width: 37, height: 37)
@@ -335,13 +337,12 @@ struct FloatingSubBarDivider: View {
     }
 
     private func tapWidth(_ index: Int, width: CGFloat, selected: Bool) {
-        if tapeSelected {
-            settings.tapeWidth = width
-        } else if selected {
+        if !tapeSelected && selected && widthPopover != index {
             present { widthPopover = index }
-        } else {
-            settings.width = width
+            return
         }
+        closeAll()
+        if tapeSelected { settings.tapeWidth = width } else { settings.width = width }
     }
 
     /// Narrow capsule: one button for the whole stroke style.

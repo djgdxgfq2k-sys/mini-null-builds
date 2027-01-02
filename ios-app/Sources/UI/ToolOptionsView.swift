@@ -114,9 +114,9 @@ import SwiftUI
                 }
                 penSlider("Strich-Stabilisierung", value: $settings.stabilization)
             }
+            .clipShape(RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             .background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous))
             .padding(.horizontal, 16).padding(.top, 14)
-            .editorAnimation(EditorMotion.options, value: settings.penStyle)
             sectionTitle("Einstellungen").padding(.top, 18).padding(.bottom, 8)
             VStack(spacing: 0) {
                 Button { page = .penSettings } label: { settingsRow("Stift-Einstellungen", chevron: true) }
@@ -141,6 +141,7 @@ import SwiftUI
                 HStack { Text("Palette für Kurzbefehle verwalten"); Spacer(); Text("\(quickStyles.styles.count) \(quickStyles.styles.count == 1 ? "Stil" : "Stile")").foregroundStyle(Theme.secondary); Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary) }.font(.reference(15)).padding(.horizontal, 16).frame(height: 52)
             }.background(cardSurface, in: RoundedRectangle(cornerRadius: PopoverMetrics.cardRadius, style: .continuous)).padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20)
         }
+        .editorAnimation(EditorMotion.options, value: settings.penStyle)
     }
     private var eraserPanel: some View {
         VStack(spacing: 0) {
