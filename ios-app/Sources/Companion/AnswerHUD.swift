@@ -52,9 +52,9 @@ struct LectureSummaryCard: View, Equatable {
                 }
                 .font(CompanionStyle.hudBody)
             }
-            if card.corrected {
-                Text("Korrigiert").font(CompanionStyle.caption).foregroundStyle(CompanionStyle.paperSecondary)
-            }
+            Text(card.anchor.isEmpty ? card.status : card.status + " · " + card.anchor)
+                .font(CompanionStyle.caption).foregroundStyle(CompanionStyle.paperSecondary)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 14).padding(.vertical, CompanionStyle.m)
         .frame(width: CompanionStyle.hudWidth, alignment: .leading)

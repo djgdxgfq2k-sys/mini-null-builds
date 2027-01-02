@@ -161,7 +161,24 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         case notebook(NotebookUndoStep)
     }
 
-    weak var target: CanvasSurface.Coordinator? { didSet { if oldValue !== target { refreshUndo() } } }
+    var onWritablePage: (() -> Void)?
+    var writablePageID: String? { editable?.canvas == nil ? nil : editable?.notebookPageID }
+    weak var target: CanvasSurface.Coordinator? {
+        didSet {
+            if oldValue !== target {
+                refreshUndo()
+                notifyWritablePage()
+            }
+        }
+    }
+
+    func notifyWritablePage() {
+        guard onWritablePage != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.writablePageID != nil else { return }
+            self.onWritablePage?()
+        }
+    }
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     @Published private(set) var drawingRevision = 0
@@ -398,6 +415,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
         var layerWritable: Bool { writable && currentSettings?.readOnly != true }
         private var writable = true
         private let page: NotebookPage
+        var notebookPageID: String { page.id }
         private let directory: URL
         private weak var commands: CanvasCommands?
         weak var canvas: PKCanvasView?
@@ -794,7 +812,9 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             // Do not swap a live Pencil tool during a stroke.
             if usingTool { pendingSettings = settings; return }
             guard settings != currentSettings else { return }
+            let becameWritable = currentSettings?.readOnly != false && !settings.readOnly
             currentSettings = settings
+            if becameWritable && commands?.target === self { commands?.notifyWritablePage() }
             applyTool()
             canvas.drawingPolicy = settings.finger || !settings.pencilConnected ? .anyInput : .pencilOnly
             let drawingTouches = StylusInputPolicy.drawingTouches(finger: settings.finger, pencilConnected: settings.pencilConnected)

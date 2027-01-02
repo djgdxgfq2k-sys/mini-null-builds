@@ -11,12 +11,16 @@ struct SynthInkStyle {
     /// Matches the last written line: its median stroke height, point width and color.
     static func matching(_ drawing: PKDrawing) -> SynthInkStyle {
         var style = SynthInkStyle()
-        let strokes = drawing.strokes.filter { $0.ink.inkType != .marker }
+        let strokes = drawing.strokes.filter { $0.ink.inkType != .marker && !AssistantInk.isMarked($0) }
         guard let bottom = strokes.map(\.renderBounds.maxY).max() else { return style }
         let line = strokes.filter { $0.renderBounds.maxY > bottom - 40 }
         func median(_ v: [CGFloat]) -> CGFloat? { let s = v.sorted(); return s.isEmpty ? nil : s[s.count / 2] }
         if let h = median(line.map(\.renderBounds.height).filter { $0 > 4 }) { style.capHeight = min(36, max(14, h)) }
-        if let w = median(line.compactMap { $0.path.first?.size.width }.filter { $0 > 0.2 }) { style.width = min(6, max(0.8, w)) }
+        let widths = line.compactMap { stroke -> CGFloat? in
+            guard let size = stroke.path.first?.size.width else { return nil }
+            return stroke.ink.inkType == .pen ? PenRasterWidth.visibleWidth(for: size) : size
+        }
+        if let w = median(widths) { style.width = min(6, max(0.8, w)) }
         if let color = line.last?.ink.color { style.color = color }
         return style
     }
@@ -219,7 +223,7 @@ struct SynthInkStyle {
             let n2 = sin(u * 1.7 + phase[2]) * 0.6 + sin(u * 4.1 + phase[3]) * 0.4
             let n3 = sin(u * 3.3 + phase[4])
             let ease = min(1, CGFloat(i) / 3, CGFloat(dense.count - 1 - i) / 3 + 0.35)   // lighter touch-down and lift
-            let width = style.width * (1 + 0.06 * n3) * (0.85 + 0.15 * ease)
+            let width = PenRasterWidth.controlSize(for: style.width * (1 + 0.06 * n3) * (0.85 + 0.15 * ease))
             result.append(PKStrokePoint(
                 location: CGPoint(x: p.x + amp * n1, y: p.y + amp * n2),
                 timeOffset: clock + Double(travelled) / speed,

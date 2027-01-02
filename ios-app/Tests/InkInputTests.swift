@@ -266,6 +266,42 @@ import UIKit
         }
     }
 
+    func testAssistantTargetRequiresWritableCanvas() async throws {
+        let (root, page, commands, coordinator, view) = try workspace()
+        defer { withExtendedLifetime(view) {}; try? FileManager.default.removeItem(at: root) }
+        var settings = ToolSettings()
+        settings.readOnly = true
+        coordinator.configure(settings)
+        commands.target = coordinator
+        XCTAssertNil(commands.writablePageID)
+        var ready = false
+        commands.onWritablePage = { ready = true }
+        settings.readOnly = false
+        coordinator.configure(settings)
+        await drained()
+        XCTAssertTrue(ready)
+        XCTAssertEqual(commands.writablePageID, page.id)
+        commands.target = nil
+        XCTAssertNil(commands.writablePageID)
+    }
+
+    func testFineAssistantInkSurvivesReopeningWithoutChangingUserStyle() throws {
+        let points = (0...20).map { index -> [Double] in
+            let sample = Double(index)
+            return [10 + 10 * sample, 50, sample / 20, 0.5, 0.7]
+        }
+        let frame = try XCTUnwrap(ServerInkDecoder.parse(["type": "ink_strokes", "strokes": [["pts": points]]]))
+        let ink = PKDrawing(strokes: ServerInkDecoder.strokes(from: frame))
+        let saved = try PKDrawing(data: ink.dataRepresentation())
+        XCTAssertTrue(AssistantInk.isMarked(try XCTUnwrap(saved.strokes.first)))
+        let pixels = try raster(saved)
+        var alpha = 0
+        for i in stride(from: 3, to: pixels.count, by: 4) { alpha += Int(pixels[i]) }
+        XCTAssertGreaterThan(alpha, 10000)
+        XCTAssertEqual(SynthInkStyle.matching(saved).width, SynthInkStyle().width)
+        XCTAssertEqual(PenRasterWidth.visibleWidth(for: PenRasterWidth.controlSize(for: 1.5)), 1.5, accuracy: 0.05)
+    }
+
     func testModernInkTypesSurviveNativeSerialization() throws {
         for style in [PenStyle.ballpoint, .fountain] {
             var settings = ToolSettings(); settings.penStyle = style

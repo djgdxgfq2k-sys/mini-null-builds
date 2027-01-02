@@ -47,7 +47,7 @@ enum ServerInkDecoder {
         guard json["type"] as? String == "ink_strokes", let raw = json["strokes"] as? [[String: Any]] else { return nil }
         func double(_ any: Any?) -> Double? { (any as? NSNumber)?.doubleValue }
         let size = (json["page_size"] as? [Any]).flatMap { a -> CGSize? in
-            guard a.count == 2, let w = double(a[0]), let h = double(a[1]), w > 0, h > 0 else { return nil }
+            guard a.count == 2, let w = double(a[0]), let h = double(a[1]), w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }
             return CGSize(width: w, height: h)
         } ?? .zero
         var strokes: [ServerInkStroke] = []
@@ -127,7 +127,9 @@ enum ServerInkDecoder {
             var lastTime = 0.0
             let controls = stroke.points.map { p -> PKStrokePoint in
                 lastTime = max(lastTime, p.t)             // PencilKit needs non-decreasing time offsets
-                let width = max(InkBuilder.minimumWidth(ink.inkType), CGFloat(p.width) * (sx + sy) / 2)
+                let scaled = CGFloat(p.width) * (sx + sy) / 2
+                let width = isMarker ? max(InkBuilder.minimumWidth(.marker), scaled)
+                                     : PenRasterWidth.controlSize(for: min(64, max(0.6, scaled)))
                 let angle = CGFloat(p.azimuth) + rotation
                 let azimuth = angle < 0 ? angle + 2 * .pi : angle.truncatingRemainder(dividingBy: 2 * .pi)
                 return PKStrokePoint(location: CGPoint(x: CGFloat(p.x) * sx, y: CGFloat(p.y) * sy).applying(pageTransform), timeOffset: lastTime,

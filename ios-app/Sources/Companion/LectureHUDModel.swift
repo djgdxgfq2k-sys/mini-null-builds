@@ -11,6 +11,13 @@ import SwiftUI
         /// The quick answer is on screen, the checked one is still being written.
         var checking: Bool
         var corrected: Bool
+        var anchor = ""
+        var source: String?
+        var status: String {
+            if checking { return "Wird geprüft" }
+            guard let source else { return "Vorläufig" }
+            return (corrected ? "Korrigiert" : "Geprüft") + " · " + source
+        }
     }
 
     /// nil = nothing to show, no view exists.
@@ -27,9 +34,9 @@ import SwiftUI
         case .flash, .verified:
             guard state.questionID != dismissedID else { return true }
             show(Card(questionID: state.questionID, headline: state.headline, bullets: Array(state.bullets.prefix(3)),
-                      checking: state.phase == .flash, corrected: state.corrected))
-        case .failed: stopChecking()
-        case .idle, .pending: break
+                      checking: state.phase == .flash, corrected: state.corrected, anchor: state.anchor, source: state.source?.label))
+        case .failed, .pending: stopChecking()
+        case .idle: break
         }
         return true
     }

@@ -28,6 +28,7 @@ struct AnswerHUDState: Equatable {
     mutating func apply(_ frame: [String: Any]) -> Bool {
         guard let kind = frame["type"] as? String, let id = frame["question_id"] as? String, !id.isEmpty else { return false }
         if kind == "question" {
+            guard id != questionID else { return false }
             self = AnswerHUDState()
             questionID = id
             phase = .pending

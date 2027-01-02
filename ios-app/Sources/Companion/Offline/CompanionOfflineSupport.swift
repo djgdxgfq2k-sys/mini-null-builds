@@ -226,12 +226,15 @@ final class ParkedInkStore: @unchecked Sendable {
     /// Queues a `solve_page` / `write_text` message and returns its id (= `request_id`). Sent right away when the
     /// link is up; otherwise kept on disk and sent in order after the reconnect.
     @discardableResult
-    func enqueueInkJob(_ message: [String: Any], kind: OfflineQueueItem.Kind) -> String? {
+    func enqueueInkJob(_ message: [String: Any], kind: OfflineQueueItem.Kind, pageID: String? = nil) -> String? {
         var message = message
         let id = (message["request_id"] as? String).flatMap { $0.count >= 8 ? $0 : nil } ?? OfflineQueueItem.makeID(prefix: kind == .scan ? "scan" : "ink")
         message["request_id"] = id
+        // The stable local page ID belongs to the queue only, never the network payload.
+        var metadata = ["page_index": String(describing: message["page_index"] ?? "")]
+        metadata["target_page_id"] = pageID
         guard JSONSerialization.isValidJSONObject(message), let data = try? JSONSerialization.data(withJSONObject: message),
-              (try? store.enqueue(kind: kind, payload: data, id: id, metadata: ["page_index": String(describing: message["page_index"] ?? "")])) != nil
+              (try? store.enqueue(kind: kind, payload: data, id: id, metadata: metadata)) != nil
         else { return nil }
         connectInkIfNeeded()
         drainer?.kickAll()

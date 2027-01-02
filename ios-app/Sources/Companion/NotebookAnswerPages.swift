@@ -26,10 +26,18 @@ struct NotebookAnswerPages {
         return true
     }
 
-    func resolve(_ frame: [String: Any], pages: [NotebookPage]) -> [String: Any]? {
-        guard frame["notebook_page"] as? Bool == true else { return frame }
-        guard let key = Key(frame), let id = ids[key],
-              let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
+    func resolve(_ frame: [String: Any], pages: [NotebookPage], requestedID: String? = nil) -> [String: Any]? {
+        let id: String
+        if frame["notebook_page"] as? Bool == true {
+            guard let key = Key(frame), let appended = ids[key] else { return nil }
+            id = appended
+        } else if let pinned = requestedID ?? (frame["target_page_id"] as? String) {
+            id = pinned
+        } else {
+            guard let index = frame["page_index"] as? Int, pages.indices.contains(index) else { return nil }
+            id = pages[index].id
+        }
+        guard let index = pages.firstIndex(where: { $0.id == id }) else { return nil }
         var local = frame
         local["page_index"] = index
         local["target_page_id"] = id

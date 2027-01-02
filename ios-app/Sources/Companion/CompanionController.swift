@@ -22,7 +22,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 /// - `/ws/audio`: microphone frames out; transcript, question and progressive HUD frames in.
 /// - `/ws/ink`: `solve_page` / `write_text` out; `explanation` and paced `ink_strokes` in -> HUD + canvas.
 @MainActor final class CompanionController: ObservableObject {
-    struct SolveOffer: Equatable { var image: UIImage; var pageIndex: Int }
+    struct SolveOffer: Equatable { var image: UIImage; var pageIndex: Int; var pageID: String }
 
     /// Live transcript: changes several times per second and nothing on the page shows it, so it is not published.
     private(set) var transcript = ""
@@ -64,7 +64,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private var activeJob: String?
     @Published var worksheetReview: WorksheetReview?
     private var pendingReview: (id: String, review: WorksheetReview)?
-    private var reviewedTargets: [String: String] = [:]
+    private var requestedTargets: [String: String] = [:]
     private var lastAnswerPageIndex = 0
     private var indicatorUpdates: AnyCancellable?
     private var diagJob: (id: String, started: Date)?
@@ -100,6 +100,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
 
     func attach(commands: CanvasCommands, pageIndex: Int, pageSource: @escaping () -> (pages: [NotebookPage], directory: URL)?) {
         self.commands = commands; self.currentPageIndex = pageIndex; self.pageSource = pageSource
+        commands.onWritablePage = { [weak self] in
+            guard let self, !self.pendingInk.isEmpty else { return }
+            self.pageChanged(to: self.currentPageIndex)
+        }
         restoreParkedInk()
         sendPageContext()
     }
@@ -109,6 +113,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         appendAnswerPage = nil
         pageContextTask?.cancel()
         streamer.stop(); audioSocket.disconnect(); inkSocket.disconnect()
+        commands?.onWritablePage = nil
         pendingInk.removeAll()
     }
 
@@ -123,6 +128,8 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                 if let id = pendingInk[i].targetPageID { pendingInk[i].pageIndex = indices[id] ?? -1 }
             }
         }
+        guard !pendingInk.isEmpty, let pages = pageSource?()?.pages, pages.indices.contains(index),
+              commands?.writablePageID == pages[index].id else { return }
         let (ready, remaining) = InkParkingPolicy.release(pendingInk, page: { $0.pageIndex }, currentPage: index, zen: quick.zen)
         pendingInk = remaining
         ready.forEach(applyInk)
@@ -206,7 +213,7 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             let t = text("text")
             transcript = String(t.suffix(220))
         case "question":
-            hud.apply(frame)
+            guard hud.apply(frame) else { return }
             answer = ""; explanation = ""
             statusMessage = "Frage erkannt …"
         case "hud_flash", "hud_verified":
@@ -275,22 +282,23 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         Task {
             do {
                 let image = try await Task.detached(priority: .userInitiated) { try NotebookThumbnail.render(page: page, directory: directory, width: 1240) }.value
-                await sendSolve(image: image, pageIndex: index, pageSize: page.size, prompt: prompt)
+                await sendSolve(image: image, pageIndex: index, pageSize: page.size, prompt: prompt, sourceID: page.id)
             } catch { statusMessage = error.localizedDescription }
         }
     }
 
     /// Called by `EditorPageImport` after a scan/camera import created a page at `pageIndex`.
     func offerSolve(images: [UIImage], pageIndex: Int) {
-        guard let first = images.first else { return }
+        guard let first = images.first, let pages = pageSource?()?.pages, pages.indices.contains(pageIndex) else { return }
+        let pageID = pages[pageIndex].id
         switch SolveOnImportMode.current {
         case .off: return
         case .auto:
-            Task { await sendSolveForImported(first, pageIndex: pageIndex) }
+            Task { await sendSolveForImported(first, pageID: pageID) }
         case .prompt:
             Task {
                 try? await Task.sleep(for: .milliseconds(700))   // the scanner is still closing
-                solveOffer = SolveOffer(image: first, pageIndex: pageIndex)
+                solveOffer = SolveOffer(image: first, pageIndex: pageIndex, pageID: pageID)
             }
         }
     }
@@ -298,16 +306,19 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     func acceptOffer() {
         guard let offer = solveOffer else { return }
         solveOffer = nil
-        Task { await sendSolveForImported(offer.image, pageIndex: offer.pageIndex) }
+        Task { await sendSolveForImported(offer.image, pageID: offer.pageID) }
     }
     func declineOffer() { solveOffer = nil }
 
-    private func sendSolveForImported(_ image: UIImage, pageIndex: Int) async {
-        let size = pageSource?().flatMap { $0.pages.indices.contains(pageIndex) ? $0.pages[pageIndex].size : nil } ?? CGSize(width: 595, height: 842)
-        await sendSolve(image: image, pageIndex: pageIndex, pageSize: size, prompt: "")
+    private func sendSolveForImported(_ image: UIImage, pageID: String) async {
+        guard let pages = pageSource?()?.pages, let index = pages.firstIndex(where: { $0.id == pageID }) else {
+            statusMessage = "Die importierte Seite fehlt."
+            return
+        }
+        await sendSolve(image: image, pageIndex: index, pageSize: pages[index].size, prompt: "", sourceID: pageID)
     }
 
-    private func sendSolve(image: UIImage, pageIndex: Int, pageSize: CGSize, prompt: String, preview: NotebookPage? = nil, review: WorksheetReview? = nil) async {
+    private func sendSolve(image: UIImage, pageIndex: Int, pageSize: CGSize, prompt: String, preview: NotebookPage? = nil, review: WorksheetReview? = nil, sourceID: String? = nil) async {
         // Resize + JPEG + base64 of a full scan takes ~100 ms: keep it off the main thread (Pencil latency).
         let encoded = await Task.detached(priority: .userInitiated) { CompanionController.jpegBase64(image) }.value
         guard let b64 = encoded else { statusMessage = "Bild konnte nicht kodiert werden."; return }
@@ -321,14 +332,16 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
         } else if let review {
             message["reviewed_cells"] = review.fields.map(\.payload)
             message["notebook_pages"] = false
-            reviewedTargets[id] = review.page.id
         }
+        requestedTargets[id] = review?.page.id ?? preview?.id ?? sourceID
         if !prompt.isEmpty { message["prompt"] = prompt }
         message.merge(StudyContextDefaults.messageFields()) { current, _ in current }
         activeJob = id; inkJobRunning = true
         // Through the offline queue: sent at once when the link is up, otherwise kept on disk and sent in order
         // after the reconnect (same request_id, so the server never solves it twice).
-        guard offline.enqueueInkJob(message, kind: .scan) != nil else {
+        guard offline.enqueueInkJob(message, kind: .scan, pageID: requestedTargets[id]) != nil else {
+            requestedTargets[id] = nil
+            if pendingReview?.id == id { pendingReview = nil }
             inkJobRunning = false; activeJob = nil; statusMessage = "Seite konnte nicht gespeichert werden."; return
         }
         if inkSocket.state != .connected { statusMessage = "Warteschlange – wartet auf Server" }
@@ -349,7 +362,9 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
                                       "origin": [Double(anchor.x), Double(anchor.y)], "size": Double(style.capHeight * 0.85),
                                       "neatness": HandwritingNeatness.current]
         activeJob = id; inkJobRunning = true
-        guard offline.enqueueInkJob(message, kind: .inkJob) != nil else {
+        requestedTargets[id] = page.id
+        guard offline.enqueueInkJob(message, kind: .inkJob, pageID: page.id) != nil else {
+            requestedTargets[id] = nil
             inkJobRunning = false; activeJob = nil; statusMessage = "Auftrag konnte nicht gespeichert werden."; return
         }
         if inkSocket.state != .connected { statusMessage = "Warteschlange – wartet auf Server" }
@@ -375,7 +390,12 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
     private func handleInk(_ frame: [String: Any]) {
         func text(_ key: String) -> String { (frame[key] as? String) ?? "" }
         // Any frame for a queued job proves the server has it: the queue entry is done.
-        if let rid = (frame["request_id"] as? String) ?? (frame["job_id"] as? String) { offline.serverAcknowledged(requestID: rid) }
+        if let rid = (frame["request_id"] as? String) ?? (frame["job_id"] as? String) {
+            if requestedTargets[rid] == nil {
+                requestedTargets[rid] = offline.store.item(rid)?.metadata["target_page_id"]
+            }
+            offline.serverAcknowledged(requestID: rid)
+        }
         if statusMessage.hasPrefix("Warteschlange"), offline.queuedJobs == 0 { statusMessage = "" }
         switch frame["type"] as? String {
         case "duplicate": return
@@ -390,6 +410,11 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             worksheetReview = pending.review
             statusMessage = ""
         case "notebook_page":
+            if let sourceID = requestedTargets[text("job_id")],
+               pageSource?()?.pages.contains(where: { $0.id == sourceID }) != true {
+                statusMessage = "Die Ausgangsseite fehlt."
+                return
+            }
             guard let append = appendAnswerPage, answerPages.register(frame, append: append) else {
                 statusMessage = "Lösungsseite konnte nicht angelegt werden."
                 return
@@ -408,43 +433,43 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             }
             if let warning = frame["warning"] as? String, !warning.isEmpty { statusMessage = warning }
         case "ink_strokes":
-            guard var local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? []) else {
+            let requested = requestedTargets[text("job_id")] ?? requestedTargets[text("request_id")]
+            guard let local = answerPages.resolve(frame, pages: pageSource?()?.pages ?? [], requestedID: requested) else {
                 statusMessage = "Die Lösungsseite fehlt. Bitte erneut lösen."
                 return
-            }
-            if let pageID = reviewedTargets[text("job_id")] ?? reviewedTargets[text("request_id")] {
-                guard let index = pageSource?()?.pages.firstIndex(where: { $0.id == pageID }) else { return }
-                local["page_index"] = index
             }
             if let parsed = ServerInkDecoder.parse(local) {
                 if let job = diagJob, parsed.jobID == job.id, diagFirstInkMillis == nil {
                     diagFirstInkMillis = Int(Date().timeIntervalSince(job.started) * 1000)
                 }
                 lastAnswerPageIndex = parsed.pageIndex
-                if InkParkingPolicy.shouldPark(framePage: parsed.pageIndex, currentPage: currentPageIndex, zen: quick.zen),
+                if shouldPark(parsed),
                    let notebook = notebookKey {
                     offline.parkedInk.park(local, notebook: notebook)   // survives a crash or background kill
                 }
                 applyInk(parsed)
             }
-        case "done", "cancelled":
-            reviewedTargets[text("request_id")] = nil
-            if pendingReview?.id == text("request_id") { pendingReview = nil }
-            answerPages.finish(text("request_id"))
+        case "done", "cancelled", "error":
+            let id = text("request_id").isEmpty ? text("job_id") : text("request_id")
+            requestedTargets[id] = nil
+            if pendingReview?.id == id { pendingReview = nil }
+            answerPages.finish(id)
+            guard activeJob == nil || id.isEmpty || activeJob == id else { return }
             inkJobRunning = false; activeJob = nil
             if statusMessage.hasPrefix("Seite") || statusMessage.hasSuffix("…") { statusMessage = "" }
-        case "error":
-            reviewedTargets[text("request_id")] = nil
-            if pendingReview?.id == text("request_id") { pendingReview = nil }
-            answerPages.finish(text("request_id"))
-            inkJobRunning = false; activeJob = nil; statusMessage = text("message")
+            if text("type") == "error" { statusMessage = text("message") }
         default: break
         }
     }
 
+    private func shouldPark(_ frame: ServerInkFrame) -> Bool {
+        guard let id = commands?.writablePageID else { return true }
+        if let target = frame.targetPageID, id != target { return true }
+        return InkParkingPolicy.shouldPark(framePage: frame.pageIndex, currentPage: currentPageIndex, zen: quick.zen)
+    }
+
     private func applyInk(_ frame: ServerInkFrame) {
-        guard let commands else { return }
-        guard !InkParkingPolicy.shouldPark(framePage: frame.pageIndex, currentPage: currentPageIndex, zen: quick.zen) else {
+        guard let commands, !shouldPark(frame) else {
             if !pendingInk.contains(where: { Self.parkKey($0) == Self.parkKey(frame) }) { pendingInk.append(frame) }
             if pendingInk.count > 4000 { pendingInk.removeFirst() }
             if !quick.zen { statusMessage = "Antwort wartet auf Seite \(frame.pageIndex + 1)" }
@@ -573,7 +598,10 @@ enum SolveOnImportMode: String, CaseIterable, Identifiable {
             if let b64 { message["image_b64"] = b64 }
             message.merge(StudyContextDefaults.messageFields()) { current, _ in current }
             activeJob = id; inkJobRunning = true
+            requestedTargets[id] = page.id
             let sent = await inkSocket.sendJSONWhenConnected(message)
+            if !sent { requestedTargets[id] = nil }
+            guard activeJob == id else { return }
             if !sent { inkJobRunning = false; activeJob = nil; statusMessage = "Server nicht erreichbar" }
         }
     }

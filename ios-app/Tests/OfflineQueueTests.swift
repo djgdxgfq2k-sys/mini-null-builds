@@ -27,6 +27,18 @@ import XCTest
 
     // MARK: Store
 
+    func testQueuedPageIdentitySurvivesRelaunchAndStaysLocal() throws {
+        let directory = tempDir()
+        let offline = CompanionOfflineSupport(store: OfflineQueueStore(directory: directory),
+                                              parkedInk: ParkedInkStore(directory: tempDir()))
+        let id = try XCTUnwrap(offline.enqueueInkJob(["type": "write_text", "page_index": 1],
+                                                     kind: .inkJob, pageID: "page-local-only"))
+        let restored = OfflineQueueStore(directory: directory)
+        XCTAssertEqual(restored.item(id)?.metadata["target_page_id"], "page-local-only")
+        let data = try XCTUnwrap(restored.payload(for: id))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("page-local-only"))
+    }
+
     func testStoreOrdersByCaptureTimeNotByEnqueueOrder() throws {
         let store = OfflineQueueStore(directory: tempDir())
         try store.enqueue(kind: .scan, payload: Data("b".utf8), id: "item-bbbbbbbb", createdAt: t0.addingTimeInterval(10))

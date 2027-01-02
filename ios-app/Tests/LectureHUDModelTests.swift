@@ -23,6 +23,28 @@ import XCTest
         XCTAssertEqual(hud.card?.bullets.count, 2)
     }
 
+    func testQuestionReplayCannotReplaceCheckedAnswer() {
+        let hud = LectureHUDModel()
+        let question = ["type": "question", "question_id": "q1"]
+        hud.apply(question)
+        hud.apply(flash)
+        XCTAssertEqual(hud.card?.status, "Wird geprüft")
+        hud.apply(verified)
+        XCTAssertFalse(hud.apply(question))
+        XCTAssertFalse(hud.apply(flash))
+        XCTAssertEqual(hud.card?.status, "Korrigiert · Blatt")
+        XCTAssertEqual(hud.card?.anchor, "Osmose")
+    }
+
+    func testSupersededFlashIsStillReadableButNoLongerChecking() {
+        let hud = LectureHUDModel()
+        hud.apply(["type": "question", "question_id": "q1"])
+        hud.apply(flash)
+        hud.apply(["type": "question", "question_id": "q2"])
+        XCTAssertEqual(hud.card?.status, "Vorläufig")
+        XCTAssertFalse(hud.apply(verified))
+    }
+
     func testDismissedAnswerStaysAwayAndTheNextOneShows() {
         let hud = LectureHUDModel()
         hud.apply(["type": "question", "question_id": "q1"]); hud.apply(flash)

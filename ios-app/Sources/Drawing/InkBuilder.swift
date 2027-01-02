@@ -424,7 +424,7 @@ enum InkBuilder {
 
 /// A PencilKit pen point includes the transparent border of its brush. Measure
 /// actual coverage once on this OS, including sub-point strokes that render blank.
-private enum PenRasterWidth {
+enum PenRasterWidth {
     private static let table: [CGFloat] = {
         let count = 48, spacing = 20, height = 48
         let width = count * spacing
@@ -456,6 +456,16 @@ private enum PenRasterWidth {
         }
         return widths
     }()
+
+    static func visibleWidth(for control: CGFloat) -> CGFloat {
+        guard control.isFinite, control > 0 else { return 0 }
+        guard let last = table.last, last > 1 else { return max(0, control - 2) }
+        let position = control * 4
+        if position >= CGFloat(table.count) { return last + control - CGFloat(table.count) / 4 }
+        let index = Int(position)
+        let lower = index == 0 ? 0 : table[index - 1]
+        return lower + (table[index] - lower) * (position - CGFloat(index))
+    }
 
     static func controlSize(for visible: CGFloat) -> CGFloat {
         guard let last = table.last, last > 1 else { return visible + 2 }
