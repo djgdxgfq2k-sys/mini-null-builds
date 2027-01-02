@@ -8,6 +8,51 @@ import UIKit
         let line = StrokeFactory.stroke(points: [CGPoint(x: 20, y: y), CGPoint(x: 160, y: y)], color: color, width: 10)
         return PKStroke(ink: PKInk(type, color: color), path: line.path)
     }
+    func testFastSwipeHitsSmallTargetsAndRespectsRoundedCorners() {
+        let swipe = [CGPoint(x: 0, y: 50), CGPoint(x: 300, y: 50)]
+        let box = CGRect(x: 36, y: 40, width: 10, height: 20)
+        XCTAssertTrue(FilteredEraser.hitsRect(box, points: swipe, diameter: 8))
+        XCTAssertFalse(FilteredEraser.hitsRect(box, points: [CGPoint(x: 32.5, y: 36.5)], diameter: 8))
+        let line = CGMutablePath()
+        line.move(to: CGPoint(x: 25, y: 10))
+        line.addLine(to: CGPoint(x: 25, y: 90))
+        var ink = OriginalInk()
+        ink.strokes = [OriginalStroke(path: line, color: .black, width: 1, filled: false)]
+        ink.images = [.init(attachment: "test", center: CGPoint(x: 240, y: 70),
+                            size: CGSize(width: 60, height: 8), rotation: .pi / 2)]
+        let mask = FilteredEraser.hitOriginalElements(in: ink, existingMask: ErasedOriginalMask(), points: swipe, diameter: 8)
+        XCTAssertEqual(mask.strokeIndices, [0])
+        XCTAssertEqual(mask.imageIndices, [0])
+    }
+
+    func testStationaryPrecisionTapCutsACircle() throws {
+        let drawing = PKDrawing(strokes: [stroke(.pen, y: 50, color: .black)])
+        let center = CGPoint(x: 90, y: 50)
+        let cut = try XCTUnwrap(FilteredEraser.erase(drawing, points: [center], diameter: 16,
+                                                   style: .precision, filters: EraserFilters()))
+        let mask = try XCTUnwrap(cut.strokes.first?.mask)
+        XCTAssertFalse(mask.contains(center))
+        XCTAssertTrue(mask.contains(CGPoint(x: 110, y: 50)))
+    }
+
+    func testSegmentSweepMatchesExhaustiveCrossingSearch() {
+        let points = (0..<320).map { i -> CGPoint in
+            let t = CGFloat(i) / 15
+            return CGPoint(x: 50 * sin(t), y: 75 * sin(2 * t + 0.2))
+        }
+        var expected = Set<Int>()
+        for i in 1..<points.count {
+            for j in stride(from: i + 12, to: points.count, by: 1) {
+                if FilteredEraser.segmentsCross(points[i - 1], points[i], points[j - 1], points[j]) {
+                    expected.insert(i)
+                    expected.insert(j)
+                }
+            }
+        }
+        XCTAssertFalse(expected.isEmpty)
+        XCTAssertEqual(FilteredEraser.crossingIndices(of: points, crossers: []), expected)
+    }
+
     func testStrokeFilterPreservesExcludedInkAndUndoRestoresWholeDrawing() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

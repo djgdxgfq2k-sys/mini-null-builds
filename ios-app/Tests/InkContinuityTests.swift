@@ -98,6 +98,83 @@ import XCTest
         }
     }
 
+    func testLongPenReusesFrozenLayersAndCommitsOnlyRealSamples() throws {
+        let surface = LiveStrokePreviewView()
+        let input = HoldShapePreviewRecognizer(coordinateView: surface)
+        var settings = ToolSettings()
+        settings.penStyle = .brush
+        settings.width = 3
+        input.liveSettings = settings
+        input.onLiveTakeover = { true }
+        input.onLiveChanged = { surface.show($0) }
+        input.onLiveSection = { surface.showSection($0, freeze: $1) }
+        var commits: [[PKStroke]] = []
+        input.onLiveCommit = { commits.append($0) }
+        let samples = (0...520).map { i -> InkSample in
+            let point = CGPoint(x: CGFloat(i), y: 80 + sin(CGFloat(i) / 18) * 10)
+            return InkSample(point: point, time: Double(i) / 240, force: 0.4, measuredPressure: true)
+        }
+        input.begin(samples[0])
+        input.move(Array(samples[1...200]))
+        XCTAssertEqual(surface.strokeLayers.count, 2)
+        let first = try XCTUnwrap(surface.strokeLayers.first)
+        let path = try XCTUnwrap(first.path)
+        input.move(Array(samples[201...519]), predicted: [samples[520]])
+        XCTAssertTrue(surface.strokeLayers.first === first)
+        XCTAssertEqual(first.path?.boundingBoxOfPath, path.boundingBoxOfPath)
+        XCTAssertEqual(surface.strokeLayers.count, 4)
+        input.end()
+        XCTAssertEqual(commits.count, 1)
+        let saved = try XCTUnwrap(commits.first)
+        XCTAssertEqual(saved.count, 1)
+        let expected = InkBuilder.liveStrokes(Array(samples.dropLast()), settings: settings, creationDate: Date(), seed: 1)
+        XCTAssertEqual(saved[0].path.map(\.location), expected[0].path.map(\.location))
+        XCTAssertEqual(saved[0].path.map(\.size), expected[0].path.map(\.size))
+        XCTAssertEqual(surface.strokeLayers.count, 1)
+    }
+
+    func testLatePencilPressureChangesWidthWithoutMovingStroke() throws {
+        let view = UIView()
+        let input = HoldShapePreviewRecognizer(coordinateView: view)
+        var settings = ToolSettings()
+        settings.penStyle = .fountain
+        settings.sharpness = 0
+        settings.width = 5
+        input.liveSettings = settings
+        input.onLiveTakeover = { true }
+        input.begin(InkSample(point: .zero, time: 0, force: 0.05, estimateID: 7, awaitingUpdate: true, measuredPressure: true))
+        input.move([InkSample(point: CGPoint(x: 50, y: 0), time: 0.1, force: 0.2, measuredPressure: true)])
+        let before = try XCTUnwrap(input.liveStrokes.first?.path.first)
+        input.correctPressure(InkSample(point: CGPoint(x: 100, y: 100), time: 1, force: 0.95, estimateID: 7, measuredPressure: true))
+        let after = try XCTUnwrap(input.releaseLive()?.first?.path.first)
+        XCTAssertEqual(before.location, after.location)
+        XCTAssertEqual(before.timeOffset, after.timeOffset)
+        XCTAssertGreaterThan(after.size.width, before.size.width)
+    }
+
+    func testLongInterruptedStrokeExcludesPredictionAndRulerUsesWholeStroke() throws {
+        let view = UIView()
+        let input = HoldShapePreviewRecognizer(coordinateView: view)
+        var settings = ToolSettings()
+        settings.penStyle = .fountain
+        input.liveSettings = settings
+        input.onLiveTakeover = { true }
+        var sections = 0
+        input.onLiveSection = { _, _ in sections += 1 }
+        let line = (0...301).map { i in InkSample(point: CGPoint(x: i, y: 20), time: Double(i) / 120) }
+        for ruler in [false, true] {
+            sections = 0
+            input.rulerVisible = { ruler }
+            input.begin(line[0])
+            input.move(Array(line[1...300]), predicted: [line[301]])
+            XCTAssertEqual(sections > 0, !ruler)
+            let saved = try XCTUnwrap(input.releaseLive())
+            XCTAssertEqual(saved.count, 1)
+            XCTAssertEqual(try XCTUnwrap(saved.first?.path.last).location.x, 300, accuracy: 0.01)
+            XCTAssertNil(input.releaseLive())
+        }
+    }
+
     func testWritingGuidesFitPortraitAndLandscape() {
         for size in [CGSize(width: 595, height: 842), CGSize(width: 842, height: 595)] {
             let bounds = CGRect(origin: .zero, size: size)

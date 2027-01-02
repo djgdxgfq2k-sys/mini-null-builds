@@ -204,7 +204,9 @@ enum InkBuilder {
                 let b = path[min(path.count - 1, i + 1)].location
                 let angle = atan2(b.y - a.y, b.x - a.x) - p.azimuth
                 let projected = hypot(p.size.width * sin(angle), p.size.height * cos(angle))
-                let visible = max(minimum, projected)
+                // Blend light contact into the visibility floor. A hard clamp
+                // made the lower end of the pressure range feel unresponsive.
+                let visible = projected >= 2 * minimum ? projected : minimum + projected * projected / (4 * minimum)
                 let width = vectorPreview ? visible : PenRasterWidth.controlSize(for: visible)
                 return PKStrokePoint(location: p.location, timeOffset: p.timeOffset,
                                      size: CGSize(width: width, height: width), opacity: p.opacity,

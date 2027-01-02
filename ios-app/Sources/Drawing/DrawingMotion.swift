@@ -95,7 +95,18 @@ final class LiveStrokePreviewView: UIView {
 
     var strokeLayers: [CAShapeLayer] { (current.sublayers ?? []).compactMap { $0 as? CAShapeLayer } }
 
+    private weak var movingTip: CAShapeLayer?
+    func showSection(_ stroke: PKStroke, freeze: Bool) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let shape = movingTip ?? CAShapeLayer()
+        if shape.superlayer !== current { current.addSublayer(shape) }
+        Self.configure(shape, stroke: stroke, scale: renderScale)
+        movingTip = freeze ? nil : shape
+    }
+
     func show(_ strokes: [PKStroke]) {
+        movingTip = nil
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         var existing = strokeLayers
@@ -117,6 +128,7 @@ final class LiveStrokePreviewView: UIView {
     /// The stroke is committed: keep showing it until the canvas has drawn it.
     func retire() {
         guard !strokeLayers.isEmpty else { return }
+        movingTip = nil
         let done = current
         retired.append(done)
         current = CALayer()
@@ -134,6 +146,7 @@ final class LiveStrokePreviewView: UIView {
 
     /// The preview gives way to a snapped shape.
     func dissolve() {
+        movingTip = nil
         let done = current
         current = CALayer()
         layer.addSublayer(current)
@@ -141,6 +154,7 @@ final class LiveStrokePreviewView: UIView {
     }
 
     func clear() {
+        movingTip = nil
         for item in retired { item.removeFromSuperlayer() }
         retired.removeAll()
         CATransaction.begin(); CATransaction.setDisableActions(true)

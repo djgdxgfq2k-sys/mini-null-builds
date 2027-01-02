@@ -1210,6 +1210,12 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     var onLiveTakeover: (() -> Bool)?
     var onLiveChanged: (([PKStroke]) -> Void)?
     var onLiveCommit: (([PKStroke]) -> Void)?
+    // Only the moving end is replaced. Completed sections are display-only.
+    var onLiveSection: ((PKStroke, Bool) -> Void)?
+    var rulerVisible: (() -> Bool)?
+    private var sectionStart = 0
+    private var pendingForces: [Int: Int] = [:]
+    private var forceChanged = false
     var finishLive: (([PKStroke]) -> [PKStroke])?
     /// A shape snapped: the wet stroke's points, and whether the live preview was showing them.
     var onSnapMotion: (([CGPoint], Bool) -> Void)?
@@ -1258,6 +1264,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         liveSnappedShape = nil
         onPreviewChanged?(nil)
         inkSamples.removeAll(keepingCapacity: true)
+        resetSections()
         liveStrokes = []
         if ownsLive { ownsLive = false; onLiveChanged?([]); onCancel?() }
         if ownsStroke { ownsStroke = false; onCancel?() }
@@ -1274,7 +1281,10 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         if #available(iOS 17.5, macCatalyst 17.5, *), touch.type == .pencil { roll = touch.rollAngle }
         let altitude: CGFloat = touch.type == .pencil && touch.altitudeAngle > 0 ? touch.altitudeAngle : .pi / 2
         let azimuth: CGFloat = touch.type == .pencil ? touch.azimuthAngle(in: coordinateView ?? view) : 0
-        return InkSample(point: location(of: touch), time: touch.timestamp, force: force ?? 0.5, altitude: altitude, azimuth: azimuth, roll: roll, measuredPressure: force != nil)
+        return InkSample(point: location(of: touch), time: touch.timestamp, force: force ?? 0.5, altitude: altitude, azimuth: azimuth, roll: roll,
+                         estimateID: touch.estimationUpdateIndex?.intValue,
+                         awaitingUpdate: touch.estimatedPropertiesExpectingUpdates.contains(.force),
+                         measuredPressure: force != nil)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -1309,7 +1319,9 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         generation += 1
         holdTask?.cancel(); holdTask = nil
         samples = [sample.point]
+        resetSections()
         inkSamples = [sample]
+        trackForce(sample, at: 0)
         liveStrokes = []
         hasPredictedTip = false
         travelled = 0
@@ -1326,7 +1338,10 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         for sample in added {
             if let last = samples.last { travelled += hypot(sample.point.x - last.x, sample.point.y - last.y) }
             samples.append(sample.point)
-            if sample.time > (inkSamples.last?.time ?? -.infinity) { inkSamples.append(sample) }
+            if sample.time > (inkSamples.last?.time ?? -.infinity) {
+                trackForce(sample, at: inkSamples.count)
+                inkSamples.append(sample)
+            }
         }
         guard let latest = samples.last else { return }
         if let base = baseShape {
@@ -1341,7 +1356,62 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
         scheduleHoldCheck()
     }
 
-    private func refreshLive(predicted: [InkSample]) {
+    private func resetSections() {
+        sectionStart = 0
+        pendingForces.removeAll(keepingCapacity: true)
+        forceChanged = false
+    }
+
+    private func trackForce(_ sample: InkSample, at index: Int) {
+        if sample.awaitingUpdate, let id = sample.estimateID { pendingForces[id] = index }
+    }
+
+    override func touchesEstimatedPropertiesUpdated(_ touches: Set<UITouch>) {
+        guard strokeSettings?.tool == .pen, !pendingForces.isEmpty else { return }
+        for touch in touches { correctPressure(inkSample(of: touch)) }
+    }
+
+    // Keep the original timestamp and position. Apply late pressure on the next
+    // move or lift without stalling the UI to wait for an estimate.
+    func correctPressure(_ sample: InkSample) {
+        guard let id = sample.estimateID, let i = pendingForces[id],
+              sample.measuredPressure == true, sample.force.isFinite else { return }
+        if !sample.awaitingUpdate { pendingForces[id] = nil }
+        guard inkSamples[i].force != sample.force || inkSamples[i].measuredPressure != true else { return }
+        inkSamples[i].force = sample.force
+        inkSamples[i].measuredPressure = true
+        forceChanged = true
+        if i < sectionStart { sectionStart = 0 }
+    }
+
+    // Use real samples on both sides of each join so smoothing, pressure and
+    // taper settle before a section is frozen. A lift still saves one stroke.
+    private func showSections(_ settings: ToolSettings, ahead: [InkSample]) -> Bool {
+        guard let onLiveSection, settings.tool == .pen, settings.strokePattern == .solid,
+              !settings.customNib, rulerVisible?() != true,
+              sectionStart > 0 || inkSamples.count >= 192 else { return false }
+        if sectionStart == 0 { onLiveChanged?([]) }
+        while true {
+            let start = max(0, sectionStart - 48)
+            let freeze = inkSamples.count - sectionStart >= 192
+            let stop = freeze ? sectionStart + 192 : inkSamples.count
+            var window = Array(inkSamples[start..<stop])
+            if !freeze { window.append(contentsOf: ahead) }
+            guard let stroke = InkBuilder.renderedStrokes(window, settings: settings, creationDate: strokeDate,
+                                                           seed: strokeSeed, vectorPreview: true).first,
+                  stroke.path.count == window.count else { return false }
+            let lower = sectionStart - start
+            let upper = freeze ? lower + 129 : stroke.path.count
+            let points = Array(stroke.path[lower..<upper])
+            let path = PKStrokePath(controlPoints: points, creationDate: strokeDate)
+            let piece = PKStroke(ink: stroke.ink, path: path, randomSeed: strokeSeed)
+            onLiveSection(piece.densified(), freeze)
+            if !freeze { return true }
+            sectionStart += 128
+        }
+    }
+
+    private func refreshLive(predicted: [InkSample], final: Bool = false) {
         guard let settings = strokeSettings else { return }
         // A predicted endpoint would rotate an entire straight highlight. For writing,
         // limit the speculative tail to one frame and a few page points.
@@ -1357,6 +1427,12 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
             }
         }
         hasPredictedTip = !ahead.isEmpty
+        forceChanged = false
+        if !final, showSections(settings, ahead: ahead) {
+            liveStrokes = []
+            return
+        }
+        sectionStart = 0
         let made = InkBuilder.liveStrokes(inkSamples + ahead, settings: settings, creationDate: strokeDate, seed: strokeSeed)
         liveStrokes = finishLive?(made) ?? made
         onLiveChanged?(liveStrokes)
@@ -1374,12 +1450,15 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
                 // A stationary zero-force lift must not move the taper or smooth the last corner again.
                 if sample.point != inkSamples.last?.point { inkSamples.append(sample) }
             }
-            if hasPredictedTip || previousCount != inkSamples.count { refreshLive(predicted: []) }
+            if hasPredictedTip || forceChanged || sectionStart > 0 || previousCount != inkSamples.count {
+                refreshLive(predicted: [], final: true)
+            }
             ownsLive = false
             onLiveCommit?(liveStrokes)
         }
         samples.removeAll(keepingCapacity: true)
         inkSamples.removeAll(keepingCapacity: true)
+        resetSections()
         liveStrokes = []
         strokeSettings = nil
         if ownsStroke, let shape = liveSnappedShape {
@@ -1427,7 +1506,7 @@ final class HoldShapePreviewRecognizer: UIGestureRecognizer, UIGestureRecognizer
     /// Stops following a live stroke without waiting for the lift and hands over what the preview shows.
     func releaseLive() -> [PKStroke]? {
         guard ownsLive else { return nil }
-        if hasPredictedTip { refreshLive(predicted: []) }
+        if hasPredictedTip || forceChanged || sectionStart > 0 { refreshLive(predicted: [], final: true) }
         let strokes = liveStrokes
         ownsLive = false
         resetPreview()

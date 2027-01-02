@@ -104,9 +104,10 @@ enum FilteredEraser {
                 if touches(stroke, path: path, radius: radius) { changed = true } else { result.append(stroke) }
             case .standard:
                 // Goodnotes' segment eraser removes the stretch of the stroke up to the next crossing line.
-                guard touches(stroke, path: path, radius: radius) else { result.append(stroke); continue }
+                let sampled = samples(stroke, path: path, radius: radius)
+                guard sampled.hit.contains(true) else { result.append(stroke); continue }
                 let crossers = drawing.strokes.enumerated().filter { $0.offset != strokeIndex && $0.element.renderBounds.intersects(stroke.renderBounds) }.map { worldPolyline($0.element) }
-                guard let pieces = cut(stroke, path: path, radius: radius, crossers: crossers) else { result.append(stroke); continue }
+                guard let pieces = cut(stroke, sampled: sampled, radius: radius, crossers: crossers) else { result.append(stroke); continue }
                 changed = true; result.append(contentsOf: pieces)
             case .precision:
                 guard let masked = mask(stroke, path: path, radius: radius) else { result.append(stroke); continue }
@@ -117,17 +118,14 @@ enum FilteredEraser {
     }
 
     static func hitsRect(_ rect: CGRect, points: [CGPoint], diameter: CGFloat) -> Bool {
-        guard !points.isEmpty, diameter > 0 else { return false }
+        guard !points.isEmpty, diameter > 0, !rect.isEmpty else { return false }
         let radius = diameter / 2
-        let expanded = rect.insetBy(dx: -radius, dy: -radius)
-        for p in points { if expanded.contains(p) { return true } }
-        if points.count >= 2 {
-            for i in 1..<points.count {
-                let mid = CGPoint(x: (points[i - 1].x + points[i].x) / 2, y: (points[i - 1].y + points[i].y) / 2)
-                if expanded.contains(mid) { return true }
-            }
-        }
-        return false
+        let box = rect.insetBy(dx: -radius, dy: -radius)
+        let reach = points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+        guard reach.maxX >= box.minX, reach.minX <= box.maxX,
+              reach.maxY >= box.minY, reach.minY <= box.maxY else { return false }
+        let sweep = ShapeCut(points: points.map(PageShapePoint.init), diameter: diameter).path
+        return !sweep.intersection(CGPath(rect: rect, transform: nil), using: .winding).isEmpty
     }
 
     /// Keep surviving outline fragments as editable page objects. Sample the sweep
@@ -208,17 +206,23 @@ enum FilteredEraser {
         let radius = diameter / 2
         let path = points.count == 1 ? [points[0], points[0]] : points
         let reach = path.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -radius, dy: -radius)
+        let sweep = ShapeCut(points: points.map(PageShapePoint.init), diameter: diameter).path
         for (i, stroke) in ink.strokes.enumerated() where !next.strokeIndices.contains(i) {
             let box = stroke.path.boundingBoxOfPath.insetBy(dx: -stroke.width / 2 - radius, dy: -stroke.width / 2 - radius)
             guard box.intersects(reach) else { continue }
-            let stroked = stroke.filled ? stroke.path : stroke.path.copy(strokingWithWidth: max(2, stroke.width + diameter), lineCap: .round, lineJoin: .round, miterLimit: 2)
-            if points.contains(where: { stroked.contains($0, using: .winding) }) {
+            let stroked = stroke.filled ? stroke.path : stroke.path.copy(strokingWithWidth: max(0.1, stroke.width), lineCap: .round, lineJoin: .round, miterLimit: 2)
+            if !stroked.intersection(sweep, using: .winding).isEmpty {
                 next.strokeIndices.insert(i)
             }
         }
         for (i, img) in ink.images.enumerated() where !next.imageIndices.contains(i) {
             let rect = CGRect(x: img.center.x - img.size.width / 2, y: img.center.y - img.size.height / 2, width: img.size.width, height: img.size.height)
-            if hitsRect(rect, points: points, diameter: diameter) {
+            let local = img.rotation == 0 ? points : points.map { point -> CGPoint in
+                let delta = CGPoint(x: point.x - img.center.x, y: point.y - img.center.y)
+                let rotated = delta.applying(CGAffineTransform(rotationAngle: -img.rotation))
+                return CGPoint(x: img.center.x + rotated.x, y: img.center.y + rotated.y)
+            }
+            if hitsRect(rect, points: local, diameter: diameter) {
                 next.imageIndices.insert(i)
             }
         }
@@ -240,7 +244,8 @@ enum FilteredEraser {
     }
     /// Dense samples in stroke space plus whether each lies under the eraser (in page space).
     private static func samples(_ stroke: PKStroke, path: [CGPoint], radius: CGFloat) -> (points: [PKStrokePoint], hit: [Bool]) {
-        let points = Array(stroke.path.interpolatedPoints(by: .distance(1.5)))
+        var points = Array(stroke.path.interpolatedPoints(by: .distance(1.5)))
+        if let end = stroke.path.last, points.last?.location != end.location { points.append(end) }
         let hit = points.map { point -> Bool in
             let world = point.location.applying(stroke.transform)
             let half = max(point.size.width, point.size.height) / 2
@@ -254,7 +259,11 @@ enum FilteredEraser {
 
     /// Remaining pieces of a stroke after cutting out the touched samples, or nil when untouched.
     static func cut(_ stroke: PKStroke, path: [CGPoint], radius: CGFloat, crossers: [[CGPoint]]? = nil) -> [PKStroke]? {
-        let sampled = samples(stroke, path: path, radius: radius)
+        cut(stroke, sampled: samples(stroke, path: path, radius: radius), radius: radius, crossers: crossers)
+    }
+
+    private static func cut(_ stroke: PKStroke, sampled: (points: [PKStrokePoint], hit: [Bool]),
+                            radius: CGFloat, crossers: [[CGPoint]]?) -> [PKStroke]? {
         let points = sampled.points
         var hit = sampled.hit
         guard hit.contains(true) else { return nil }
@@ -282,11 +291,11 @@ enum FilteredEraser {
     /// Precision erasing: subtract the swept circle from the stroke's mask. Outer nil = untouched, inner nil = fully erased.
     private static func mask(_ stroke: PKStroke, path: [CGPoint], radius: CGFloat) -> PKStroke?? {
         guard touches(stroke, path: path, radius: radius) else { return nil }
-        let line = CGMutablePath(); line.move(to: path[0]); for point in path.dropFirst() { line.addLine(to: point) }
-        let sweep = line.copy(strokingWithWidth: radius * 2, lineCap: .round, lineJoin: .round, miterLimit: 1)
+        let sweep = ShapeCut(points: path.map(PageShapePoint.init), diameter: radius * 2).path
         var inverse = stroke.transform.inverted()
         guard let localSweep = sweep.copy(using: &inverse) else { return nil }
         let base = stroke.mask?.cgPath ?? CGPath(rect: stroke.renderBounds.applying(inverse).insetBy(dx: -2, dy: -2), transform: nil)
+        if stroke.mask != nil, base.intersection(localSweep, using: .winding).isEmpty { return nil }
         let remaining = base.subtracting(localSweep, using: .winding)
         guard !remaining.isEmpty else { return .some(nil) }
         return .some(PKStroke(ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: UIBezierPath(cgPath: remaining), randomSeed: stroke.randomSeed))
@@ -319,9 +328,19 @@ enum FilteredEraser {
         // Self crossings: segments more than about 18 pt of path apart (12 samples of 1.5 pt).
         let gap = 12
         if world.count > gap + 1 {
-            for i in 1 ..< world.count {
-                for k in stride(from: i + gap, to: world.count, by: 1) where segmentsCross(world[i - 1], world[i], world[k - 1], world[k]) {
-                    result.insert(i); result.insert(k)
+            // Sweep along the longer axis. Only overlapping intervals can cross.
+            let bounds = world.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
+            let horizontal = bounds.width >= bounds.height
+            func axis(_ i: Int) -> CGFloat { horizontal ? world[i].x : world[i].y }
+            func lower(_ i: Int) -> CGFloat { min(axis(i - 1), axis(i)) }
+            let sorted = (1..<world.count).sorted { lower($0) < lower($1) }
+            for (offset, i) in sorted.enumerated() {
+                let upper = max(axis(i - 1), axis(i))
+                for k in sorted[(offset + 1)...] {
+                    if lower(k) > upper { break }
+                    if abs(k - i) >= gap && segmentsCross(world[i - 1], world[i], world[k - 1], world[k]) {
+                        result.insert(i); result.insert(k)
+                    }
                 }
             }
         }

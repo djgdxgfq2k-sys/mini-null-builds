@@ -559,6 +559,7 @@ enum EraserStyle: String, CaseIterable, Codable { case precision = "Präzisionsr
             view.holdPreview.onCancel = { [weak self] in self?.cancelHeldShape() }
             view.holdPreview.onLiveTakeover = { [weak self] in self?.takeOverStrokeForLiveLook() ?? false }
             view.holdPreview.onLiveCommit = { [weak self] strokes in self?.commitLiveStrokes(strokes) }
+            view.holdPreview.rulerVisible = { [weak self] in self?.commands?.ruler.visible == true }
             view.holdPreview.finishLive = { [weak self] strokes in self?.rulerAligned(strokes) ?? strokes }
             // The stroke being written or held never counts: its own ends would pull the shape off its place.
             let snapHandler: (RecognizedShape) -> RecognizedShape = { [weak self] shape in
@@ -1638,6 +1639,7 @@ final class PageViewport: UIView, UITextViewDelegate, UIScrollViewDelegate {
             let preview = shape.flatMap { PageShape.fromRecognized($0, settings: self.shapeSettings) }
             self.holdShapeView.sync(preview.map { [$0] } ?? [])
         }
+        holdPreview.onLiveSection = { [weak self] stroke, freeze in self?.liveInk.showSection(stroke, freeze: freeze) }
         holdPreview.onLiveChanged = { [weak self] strokes in self?.liveInk.show(strokes) }
         holdPreview.onSnapMotion = { [weak self] wet, wasLive in self?.animateSnap(from: wet, wasLive: wasLive) }
         textChrome.paperColorProvider = { [weak self] in self?.pageMetadata?.paperColor }
